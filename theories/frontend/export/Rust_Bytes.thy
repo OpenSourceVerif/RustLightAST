@@ -87,9 +87,6 @@ pub fn uncons<T: Clone>(mut xs: List<T>) -> crate::RustLight::Option<(T, List<T>
     }
 }
 \<close> for type_constructor list constant uncons
-| type_constructor list \<rightharpoonup> (Rust) "!crate::Bytes::List<_>"
-| constant Nil \<rightharpoonup> (Rust) "crate::Bytes::List::nil'(')"
-| constant Cons \<rightharpoonup> (Rust) "!crate::Bytes::List::cons'(_, _')"
 | constant uncons \<rightharpoonup> (Rust) "!crate::Bytes::uncons'(_')"
 
 code_printing
@@ -106,6 +103,9 @@ ML \<open>
       (Code_Target.set_printings (Code_Symbol.Constant
         (\<^const_name>\<open>Code.abort\<close>,
           [("Rust", SOME (Code_Printer.complex_const_syntax (2, render_abort)))]))
+      #> Code_Rust.map_runtime_type
+        {tyco = \<^type_name>\<open>list\<close>, arity = 1, path = "crate::Bytes::List",
+         calls = [(\<^const_name>\<open>Nil\<close>, "nil", 0), (\<^const_name>\<open>Cons\<close>, "cons", 2)]}
       #> Literal.add_code "Rust");
   end;
 \<close>

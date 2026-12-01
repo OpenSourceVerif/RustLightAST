@@ -36,6 +36,11 @@ for the generated files and the smaller syntax-only check.
 
 ## RustLight frontend from Isabelle
 
+Both Isabelle exports use the BigInt numeric profile. The frontend must
+preserve the exact value of integer literals during parsing and printing,
+including magnitudes above `u128::MAX`. Range checks for a Rust integer type
+belong to type checking or evaluation.
+
 `theories/frontend/` parses Rust source into the `RL_Syntax` AST and prints
 Rust back from that AST. Run the frontend checks with sibling checkouts of
 Isabelle2Rust and RustLightOA.

@@ -43,19 +43,23 @@ fun wf_mono_lit :: "lit \<Rightarrow> bool" where
 | "wf_mono_lit _ = False"
 
 definition all_opt :: "('a \<Rightarrow> bool) \<Rightarrow> 'a option \<Rightarrow> bool" where
-  "all_opt f = case_option True f"
+  "all_opt f x = (case x of None \<Rightarrow> True | Some y \<Rightarrow> f y)"
 
-primrec wf_mono_pat :: "pat \<Rightarrow> bool" where
+lemma all_opt_cong [fundef_cong]:
+  "xs = ys \<Longrightarrow> (\<And>x. x \<in> set_option ys \<Longrightarrow> f x = g x) \<Longrightarrow> all_opt f xs = all_opt g ys"
+  by (cases ys) (simp_all add: all_opt_def)
+
+fun wf_mono_pat :: "pat \<Rightarrow> bool" where
   "wf_mono_pat PWild = (True)"
 | "wf_mono_pat (PRawIdent s) = (True)"
 | "wf_mono_pat (PVar m x) = (True)"
 | "wf_mono_pat (PAt m x p) = (wf_mono_pat p)"
 | "wf_mono_pat (PLit l) = (wf_mono_lit l)"
 | "wf_mono_pat (PRef m p) = (wf_mono_pat p)"
-| "wf_mono_pat (PTuple ps) = (list_all id (map wf_mono_pat ps))"
-| "wf_mono_pat (PCtor path ps) = (list_all id (map wf_mono_pat ps))"
-| "wf_mono_pat (PStruct path fs rest) = (list_all snd (map (map_prod id wf_mono_pat) fs))"
-| "wf_mono_pat (POr ps) = (list_all id (map wf_mono_pat ps))"
+| "wf_mono_pat (PTuple ps) = (list_all wf_mono_pat ps)"
+| "wf_mono_pat (PCtor path ps) = (list_all wf_mono_pat ps)"
+| "wf_mono_pat (PStruct path fs rest) = (list_all (\<lambda>(s,x). wf_mono_pat x) fs)"
+| "wf_mono_pat (POr ps) = (list_all wf_mono_pat ps)"
 | "wf_mono_pat (PRange lo k hi) = (all_opt wf_mono_lit lo \<and> all_opt wf_mono_lit hi)"
 
 primrec wf_mono_fields :: "fields \<Rightarrow> bool" where
@@ -66,7 +70,7 @@ primrec wf_mono_fields :: "fields \<Rightarrow> bool" where
 primrec wf_mono_fn_sig :: "fn_sig \<Rightarrow> bool" where
   "wf_mono_fn_sig (FnSig s gs args ret ws) = (gs = [] \<and> list_all (\<lambda>(p,t). wf_mono_pat p \<and> wf_mono_ty t) args \<and> all_opt wf_mono_ty ret \<and> ws = [])"
 
-primrec wf_mono_expr :: "expr \<Rightarrow> bool"
+fun wf_mono_expr :: "expr \<Rightarrow> bool"
 and wf_mono_ekind :: "ekind \<Rightarrow> bool"
 and wf_mono_arm :: "arm \<Rightarrow> bool"
 and wf_mono_blk :: "blk \<Rightarrow> bool"
@@ -76,17 +80,17 @@ and wf_mono_fn_decl :: "fn_decl \<Rightarrow> bool" where
 | "wf_mono_ekind (ELit l) = (wf_mono_lit l)"
 | "wf_mono_ekind (EVar x) = (True)"
 | "wf_mono_ekind (EPath path ts) = (ts = [])"
-| "wf_mono_ekind (ETuple es) = (list_all id (map wf_mono_expr es))"
+| "wf_mono_ekind (ETuple es) = (list_all wf_mono_expr es)"
 | "wf_mono_ekind (EArray es) = (False)"
-| "wf_mono_ekind (ECtor path ts es) = (ts = [] \<and> list_all id (map wf_mono_expr es))"
-| "wf_mono_ekind (EStruct path ts fs) = (ts = [] \<and> list_all snd (map (map_prod id wf_mono_expr) fs))"
+| "wf_mono_ekind (ECtor path ts es) = (ts = [] \<and> list_all wf_mono_expr es)"
+| "wf_mono_ekind (EStruct path ts fs) = (ts = [] \<and> list_all (\<lambda>(s,x). wf_mono_expr x) fs)"
 | "wf_mono_ekind (EField e fld) = (wf_mono_expr e)"
 | "wf_mono_ekind (EIndex e i) = (False)"
 | "wf_mono_ekind (EUnOp opr e) = (wf_mono_expr e)"
 | "wf_mono_ekind (EBinOp opr e e') = (wf_mono_expr e \<and> wf_mono_expr e')"
 | "wf_mono_ekind (ECast e t) = (wf_mono_expr e \<and> wf_mono_ty t)"
 | "wf_mono_ekind (EBorrow m e) = (wf_mono_expr e)"
-| "wf_mono_ekind (ECall e ts args) = (wf_mono_expr e \<and> ts = [] \<and> list_all id (map wf_mono_expr args))"
+| "wf_mono_ekind (ECall e ts args) = (wf_mono_expr e \<and> ts = [] \<and> list_all wf_mono_expr args)"
 | "wf_mono_ekind (EMethod e s ts args target) = (wf_mono_expr e \<and> ts = [] \<and> s = SYM_CLONE \<and> args = [])"
 | "wf_mono_ekind (ETraitCall tr t s ts args) = (False)"
 | "wf_mono_ekind (EBoxNew e) = (wf_mono_expr e)"
@@ -94,36 +98,36 @@ and wf_mono_fn_decl :: "fn_decl \<Rightarrow> bool" where
 | "wf_mono_ekind (EPanic msg) = (True)"
 | "wf_mono_ekind (EClosure mv args ret e) = (False)"
 | "wf_mono_ekind (EBlock b) = (wf_mono_blk b)"
-| "wf_mono_ekind (EIf c b alt) = (wf_mono_expr c \<and> wf_mono_blk b \<and> all_opt id (map_option wf_mono_expr alt))"
-| "wf_mono_ekind (EMatch e arms) = (wf_mono_expr e \<and> list_all id (map wf_mono_arm arms))"
+| "wf_mono_ekind (EIf c b alt) = (wf_mono_expr c \<and> wf_mono_blk b \<and> all_opt wf_mono_expr alt)"
+| "wf_mono_ekind (EMatch e arms) = (wf_mono_expr e \<and> list_all wf_mono_arm arms)"
 | "wf_mono_ekind (ELoop b) = (False)"
 | "wf_mono_ekind (EAssign e rhs) = (wf_mono_expr e \<and> wf_mono_expr rhs)"
-| "wf_mono_arm (Arm p guard e) = (wf_mono_pat p \<and> all_opt id (map_option wf_mono_expr guard) \<and> wf_mono_expr e)"
-| "wf_mono_blk (Body ss tail) = (list_all id (map wf_mono_stmt ss) \<and> all_opt id (map_option wf_mono_expr tail))"
-| "wf_mono_stmt (SLet p ann init) = (wf_mono_pat p \<and> all_opt wf_mono_ty ann \<and> all_opt id (map_option wf_mono_expr init))"
+| "wf_mono_arm (Arm p guard e) = (wf_mono_pat p \<and> all_opt wf_mono_expr guard \<and> wf_mono_expr e)"
+| "wf_mono_blk (Body ss tail) = (list_all wf_mono_stmt ss \<and> all_opt wf_mono_expr tail)"
+| "wf_mono_stmt (SLet p ann init) = (wf_mono_pat p \<and> all_opt wf_mono_ty ann \<and> all_opt wf_mono_expr init)"
 | "wf_mono_stmt (SExpr e semi) = (wf_mono_expr e)"
-| "wf_mono_stmt (SReturn e) = (all_opt id (map_option wf_mono_expr e))"
+| "wf_mono_stmt (SReturn e) = (all_opt wf_mono_expr e)"
 | "wf_mono_stmt SBreak = (False)"
 | "wf_mono_stmt SContinue = (False)"
 | "wf_mono_stmt (SLocalFn f) = (wf_mono_fn_decl f)"
 | "wf_mono_fn_decl (FnDecl attrs v sig b) = (wf_mono_fn_sig sig \<and> wf_mono_blk b)"
 
-primrec wf_mono_item :: "item \<Rightarrow> bool" where
+fun wf_mono_item :: "item \<Rightarrow> bool" where
   "wf_mono_item (IFn f) = (wf_mono_fn_decl f)"
 | "wf_mono_item (IStruct attrs v s gs ws fs) = (gs = [] \<and> ws = [] \<and> wf_mono_fields fs)"
 | "wf_mono_item (IEnum attrs v s gs ws variants) = (gs = [] \<and> ws = [] \<and> list_all (\<lambda>(s,fs). wf_mono_fields fs) variants)"
 | "wf_mono_item (ITrait attrs v tr gs bs ws sigs) = (False)"
-| "wf_mono_item (IImpl attrs gs tr t ws fns) = (gs = [] \<and> tr = None \<and> wf_mono_ty t \<and> ws = [] \<and> list_all id (map wf_mono_fn_decl fns))"
+| "wf_mono_item (IImpl attrs gs tr t ws fns) = (gs = [] \<and> tr = None \<and> wf_mono_ty t \<and> ws = [] \<and> list_all wf_mono_fn_decl fns)"
 | "wf_mono_item (IAlias v s gs ws t) = (gs = [] \<and> ws = [] \<and> wf_mono_ty t)"
 | "wf_mono_item (IConst v s t e) = (wf_mono_ty t \<and> wf_mono_expr e)"
 | "wf_mono_item (IUse v tree) = (True)"
-| "wf_mono_item (IMod v s items) = (all_opt (list_all id) (map_option (map wf_mono_item) items))"
+| "wf_mono_item (IMod v s items) = (all_opt (list_all wf_mono_item) items)"
 
 primrec wf_mono_module :: "module \<Rightarrow> bool" where
-  "wf_mono_module (Module path items) = (list_all id (map wf_mono_item items))"
+  "wf_mono_module (Module path items) = (list_all wf_mono_item items)"
 
 primrec wf_mono_crate :: "crate \<Rightarrow> bool" where
-  "wf_mono_crate (Crate names modules) = (list_all id (map wf_mono_module modules))"
+  "wf_mono_crate (Crate names modules) = (list_all wf_mono_module modules)"
 
 abbreviation wf_mono :: "crate \<Rightarrow> bool" where "wf_mono \<equiv> wf_mono_crate"
 
