@@ -22,3 +22,6 @@ target
 
 .codex
 TODOLIST.md
+
+# Isabelle exports from the RustLight frontend experiment
+/theories/frontend/generated/

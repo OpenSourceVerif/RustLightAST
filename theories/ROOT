@@ -1,0 +1,19 @@
+session RustLight_Syntax = Rust +
+  options [timeout = 600, quick_and_dirty = false]
+  sessions "HOL-Library"
+  directories "base" "syntax" "frontend"
+  theories RL_Syntax_Test Frontend_Test
+
+session RustLight_Semantics in "semantics" = RustLight_Syntax +
+  options [timeout = 600, quick_and_dirty = false]
+  directories "../elab"
+
+session RustLight_TV in "tv" = RustLight_Semantics +
+  options [timeout = 600, quick_and_dirty = false]
+
+session RustLight_Frontend_Export in "frontend/export" = RustLight_Syntax +
+  options [timeout = 600, quick_and_dirty = false]
+  sessions "HOL-Library"
+  theories Export_RustLight
+  export_files (in "../generated") [2]
+    "RustLight_Frontend_Export.Export_RustLight:code/**"
