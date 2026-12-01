@@ -2,12 +2,15 @@ theory Parser
   imports Parse_Items
 begin
 
+fun inner_lint_group :: "lexeme \<Rightarrow> bool" where
+  "inner_lint_group (Group Square [name, Group Round args]) = ty_same_atom name (Atom NameTok ''allow'')"
+| "inner_lint_group _ = False"
+
 fun strip_inner_lints :: "lexeme list \<Rightarrow> lexeme list" where
-  "strip_inner_lints (Atom PunctTok hash # Atom PunctTok bang #
-      Group Square [Atom NameTok lint, Group Round args] # ts) =
-    (if hash = ''#'' \<and> bang = ''!'' \<and> lint = ''allow'' then strip_inner_lints ts
-     else Atom PunctTok hash # Atom PunctTok bang # Group Square [Atom NameTok lint, Group Round args] # ts)"
-| "strip_inner_lints ts = ts"
+  "strip_inner_lints ts = (case ts of [] \<Rightarrow> [] | t # rest \<Rightarrow>
+     if ty_same_atom t (ty_sym ''#'') \<and> ty_starts (ty_sym ''!'') rest
+       \<and> lx_starts inner_lint_group (drop 1 rest)
+     then strip_inner_lints (drop 2 rest) else ts)"
 
 definition parse_module :: "symtab \<Rightarrow> byte list \<Rightarrow> (symtab \<times> module) option" where
   "parse_module tab source = do {

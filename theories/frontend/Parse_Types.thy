@@ -219,18 +219,25 @@ fun take_mut :: "lexeme list \<Rightarrow> mut \<times> lexeme list" where
     (if s = ''mut'' then (Mut, ts) else (Shared, Atom NameTok s # ts))"
 | "take_mut ts = (Shared, ts)"
 
+definition named_type :: "string \<Rightarrow> path_id \<Rightarrow> ty list \<Rightarrow> ty" where
+  "named_type s path args =
+    (if s = ''bool'' then TyBool else if s = ''Self'' then TySelf
+     else if s = ''BigInt'' then TyBigInt else if s = ''str'' then TyStr
+     else case map_of int_types s of Some t \<Rightarrow> TyInt t | None \<Rightarrow>
+       (case args of [t] \<Rightarrow> if s = ''Box'' then TyBox t else if s = ''Rc'' then TyRc t
+         else if s = ''PhantomData'' then TyPhantom t else TyAdt path args
+       | _ \<Rightarrow> TyAdt path args))"
+
+definition qualified_type :: "string list \<Rightarrow> path_id \<Rightarrow> ty list \<Rightarrow> ty" where
+  "qualified_type names path args = (case args of [t] \<Rightarrow>
+     (let segments = (if take 1 names = [[]] then tl names else names) in
+        if segments = [''std'',''boxed'',''Box''] then TyBox t
+        else if segments = [''std'',''rc'',''Rc''] then TyRc t else TyAdt path args)
+   | _ \<Rightarrow> TyAdt path args)"
+
 definition path_type :: "symtab \<Rightarrow> path_id \<Rightarrow> ty list \<Rightarrow> ty" where
-  "path_type tab path args = (case path_names tab path of
-      [''bool''] \<Rightarrow> TyBool | [''Self''] \<Rightarrow> TySelf
-    | [''BigInt''] \<Rightarrow> TyBigInt | [''str''] \<Rightarrow> TyStr
-    | [s] \<Rightarrow> (case map_of int_types s of Some t \<Rightarrow> TyInt t | None \<Rightarrow>
-         (case args of [t] \<Rightarrow> if s = ''Box'' then TyBox t else if s = ''Rc'' then TyRc t
-           else if s = ''PhantomData'' then TyPhantom t else TyAdt path args
-         | _ \<Rightarrow> TyAdt path args))
-    | names \<Rightarrow> (case args of [t] \<Rightarrow>
-        if names \<in> set [['''',''std'',''boxed'',''Box''], [''std'',''boxed'',''Box'']] then TyBox t
-        else if names \<in> set [['''',''std'',''rc'',''Rc''], [''std'',''rc'',''Rc'']] then TyRc t
-        else TyAdt path args | _ \<Rightarrow> TyAdt path args))"
+  "path_type tab path args = (let names = path_names tab path in case names of
+      [s] \<Rightarrow> named_type s path args | _ \<Rightarrow> qualified_type names path args)"
 
 primrec read_type :: "nat \<Rightarrow> symtab \<Rightarrow> ty reader" where
   "read_type 0 tab ts = None"

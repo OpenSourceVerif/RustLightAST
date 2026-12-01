@@ -14,6 +14,24 @@ lemma canonical_precedence:
     Some (source_bytes (''pub fn f(x: u32) -> u32 { (x + 1) * (x - 2) }'' @ newline))"
   by eval
 
+lemma type_name_classification:
+  "named_type ''Self'' [] [] = TySelf \<and> named_type ''BigInt'' [] [] = TyBigInt \<and>
+   named_type ''u32'' [] [] = TyInt U32 \<and> named_type ''Box'' [1] [] = TyAdt [1] [] \<and>
+   named_type ''PhantomData'' [] [TyBool] = TyPhantom TyBool \<and>
+   qualified_type [[],''std'',''boxed'',''Box''] [] [TyBool] = TyBox TyBool \<and>
+   qualified_type [''std'',''rc'',''Rc''] [] [TyBool] = TyRc TyBool \<and>
+   qualified_type [''other'',''rc'',''Rc''] [1] [TyBool] = TyAdt [1] [TyBool]"
+  by eval
+
+lemma inner_lint_prefix:
+  "let attr = (\<lambda>s. [ty_sym ''#'', ty_sym ''!'', Group Square [Atom NameTok s, Group Round []]]);
+       outer = [ty_sym ''#'', Group Square [Atom NameTok ''derive'', Group Round []]];
+       ordinary = [Atom NameTok ''fn'']
+   in strip_inner_lints (attr ''allow'' @ attr ''allow'' @ ordinary) = ordinary \<and>
+      strip_inner_lints (attr ''allow'' @ attr ''warn'' @ ordinary) = attr ''warn'' @ ordinary \<and>
+      strip_inner_lints outer = outer \<and> strip_inner_lints [ty_sym ''#''] = [ty_sym ''#'']"
+  by eval
+
 lemma decoded_literals:
   "stable (''fn f() -> char { '' @ [CHR 0x27, CHR 0x5C] @ ''u{1f980}'' @ [CHR 0x27] @ '' }'') \<and>
    read_lit (Atom LiteralTok (''br#'' @ [CHR 0x22] @ ''hello'' @ [CHR 0x22] @ ''#'')) =
