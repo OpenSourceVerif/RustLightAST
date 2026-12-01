@@ -12,15 +12,18 @@ fun strip_inner_lints :: "lexeme list \<Rightarrow> lexeme list" where
        \<and> lx_starts inner_lint_group (drop 1 rest)
      then strip_inner_lints (drop 2 rest) else ts)"
 
-definition parse_module :: "symtab \<Rightarrow> byte list \<Rightarrow> (symtab \<times> module) option" where
-  "parse_module tab source = do {
-     tokens \<leftarrow> lex_source source;
+definition parse_text :: "symtab \<Rightarrow> string \<Rightarrow> (symtab \<times> module) option" where
+  "parse_text tab source = do {
+     tokens \<leftarrow> lex_text source;
      let body = strip_inner_lints tokens;
      let tab' = intern_tokens tab body;
      let fuel = Suc (ty_fuel body);
      items \<leftarrow> read_many fuel (read_item fuel tab') body;
      Some (tab', Module [] items)
    }"
+
+definition parse_module :: "symtab \<Rightarrow> byte list \<Rightarrow> (symtab \<times> module) option" where
+  "parse_module tab source = parse_text tab (source_chars source)"
 
 fun parse_modules :: "symtab \<Rightarrow> (byte list list \<times> byte list) list \<Rightarrow> (symtab \<times> module list) option" where
   "parse_modules tab [] = Some (tab, [])"

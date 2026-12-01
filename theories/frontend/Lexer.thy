@@ -171,11 +171,10 @@ definition lx_punctuation :: "string \<Rightarrow> lx_chunk option" where
     else if lx_starts (\<lambda>c. c \<in> set ''()[]{};,:.@#!$?=<>+-*/%&|^~'') cs
       then Some (take 1 cs, drop 1 cs) else None)"
 
-fun lx_next :: "string \<Rightarrow> (lex_kind \<times> lx_chunk) option" where
-  "lx_next [] = None"
-| "lx_next (c # cs) =
-    (if lx_name_start c then lx_word (c # cs)
-     else if lx_digit c then map_option (Pair LiteralTok) (lx_numeric (c # cs))
+definition lx_next :: "string \<Rightarrow> (lex_kind \<times> lx_chunk) option" where
+  "lx_next input = (case input of [] \<Rightarrow> None | c # cs \<Rightarrow>
+    if lx_name_start c then lx_word input
+     else if lx_digit c then map_option (Pair LiteralTok) (lx_numeric input)
      else if c = CHR 0x22 then Option.bind (lx_quoted False c cs) (\<lambda>chunk.
        map_option (Pair LiteralTok) (lx_no_suffix (lx_prepend [c] chunk)))
      else if c = CHR 0x27 then lx_apo cs
@@ -183,7 +182,7 @@ fun lx_next :: "string \<Rightarrow> (lex_kind \<times> lx_chunk) option" where
        Some (CommentTok, lx_prepend ''//'' (lx_span (\<lambda>d. d \<noteq> CHR 0x0A) (tl cs)))
      else if c = CHR ''/'' \<and> lx_starts ((=) (CHR ''*'')) cs then
        map_option (\<lambda>chunk. (CommentTok, lx_prepend ''/*'' chunk)) (lx_block_comment 0 (tl cs))
-     else map_option (Pair PunctTok) (lx_punctuation (c # cs)))"
+     else map_option (Pair PunctTok) (lx_punctuation input))"
 
 subsection \<open>Delimiter grouping\<close>
 
@@ -195,6 +194,11 @@ fun lx_close :: "delim \<Rightarrow> string" where
   "lx_close Round = '')''"
 | "lx_close Square = '']''"
 | "lx_close Curly = ''}''"
+
+text \<open>The Rust export can retain the matching range of the lexer input
+  for this spelling. Both representations contain exactly the same bytes.\<close>
+definition spelling_view :: "string \<Rightarrow> string \<Rightarrow> string" where
+  "spelling_view source chars = chars"
 
 fun lx_scan :: "nat \<Rightarrow> string \<Rightarrow> lexeme list \<Rightarrow>
     (delim \<times> lexeme list) list \<Rightarrow> lexeme list option" where
@@ -211,14 +215,16 @@ fun lx_scan :: "nat \<Rightarrow> string \<Rightarrow> lexeme list \<Rightarrow>
                 (case stk of [] \<Rightarrow> None | (d, outer) # frames \<Rightarrow>
                    if s = lx_close d then lx_scan (fuel - 1) tail (Group d (rev acc) # outer) frames
                    else None)
-              else lx_scan (fuel - 1) tail (Atom PunctTok s # acc) stk)
-       | Some (k, s, tail) \<Rightarrow> lx_scan (fuel - 1) tail (Atom k s # acc) stk)"
+              else lx_scan (fuel - 1) tail (Atom PunctTok (spelling_view cs s) # acc) stk)
+       | Some (k, s, tail) \<Rightarrow> lx_scan (fuel - 1) tail (Atom k (spelling_view cs s) # acc) stk)"
+
+definition lex_text :: "string \<Rightarrow> lexeme list option" where
+  "lex_text cs =
+    (let src = (case lx_strip [CHR 0xEF, CHR 0xBB, CHR 0xBF] cs of None \<Rightarrow> cs | Some rest \<Rightarrow> rest)
+     in lx_scan (length src) src [] [])"
 
 definition lex_source :: "byte list \<Rightarrow> lexeme list option" where
-  "lex_source bytes =
-    (let cs = source_chars bytes;
-         src = (case lx_strip [CHR 0xEF, CHR 0xBB, CHR 0xBF] cs of None \<Rightarrow> cs | Some rest \<Rightarrow> rest)
-     in lx_scan (length src) src [] [])"
+  "lex_source bytes = lex_text (source_chars bytes)"
 
 fun token_names :: "lexeme \<Rightarrow> string list" where
   "token_names (Atom NameTok s) = [if hd s = CHR 0x27 then tl s else s]"

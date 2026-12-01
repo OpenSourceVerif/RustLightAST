@@ -1,5 +1,61 @@
 # RustLight change history
 
+## 2026-12-02 — Native characters and source-backed token text
+
+This round follows frontend commit `babdb1b` and uses the local Isabelle2Rust
+commit `1c5b6ab`. The frontend export opts into Isabelle's abstract character
+equations. Its Rust setup emits HOL characters as `u8`, compacts closed HOL
+strings into static byte string literals, and uses native byte comparison,
+length, prefix splitting and scanning for text. Generic HOL lists and
+computed character lists can still use shared cons cells.
+
+The slice entry point takes one owned copy into `Rc<[u8]>` so generated
+closures can retain it. Tokens use ranges of that buffer. The original
+`parse_module` and `parse_crate` word-list interface remains available and
+collects input into contiguous bytes. Escaped and computed spellings may use
+temporary lists. AST Unicode character literals still store scalar values.
+The printer still returns the existing HOL word list at its public boundary.
+
+During verification, an address comparison caught reconstructed cons cells
+after whitespace and punctuation. Specializing text splits retained the
+original suffix. Compiling the optimized frontend then exposed an extra
+borrow at calls taking a byte slice. The backend now preserves a literal's
+existing coercion for a parameter originally declared by reference.
+The driver uses the existing owned/borrowed list conversion at the shared
+Stage 1 and Stage 2 entry point.
+
+The four acceptance commands listed below in the first frontend entry each
+passed again. All 19 files from seven packages matched the baseline digests
+and each printed package compiled. Both stages passed the five new byte-text
+integration tests as well as the four existing frontend tests. The root
+crate passed 30 tests. Additional commands and checks:
+
+- `python3 prototype/check.py` built the syntax-only export and exercised its
+  separately optimized Stage 2 crate.
+- `cargo +1.94.0 test --all-targets --locked --manifest-path optimize/Cargo.toml`
+  from Isabelle2Rust passed 175 library tests and four binary tests.
+- An isolated Isabelle export generated Rust functions for bit construction,
+  pattern matching, integer conversion and character ordering. Executing the
+  Rust probe checked all 256 values and all 65,536 ordered pairs. Inspecting
+  the high-bit-only case showed one mask operation.
+- The token tests compare addresses and bytes for names, punctuation and
+  quoted text, cover the compatibility word-list entry, Unicode scalars, the
+  UTF-8 BOM, invalid input, escapes, and large signed integer conversions.
+
+The full frontend's generated `RustLight.rs` went from 905,028 to
+656,881 bytes in this round. The 1,875 remaining `Char::Char` occurrences
+went to zero. The file size covers this module only.
+
+| Stage 1 release benchmark | After function changes | After byte-text changes |
+| --- | ---: | ---: |
+| Parse, ms | 162.485 | 81.395 |
+| Print, ms | 37.352 | 23.430 |
+
+Values are separate medians of seven in-process passes on an Apple M5 with
+Rust 1.94.0. Each pass processes the same 19 files (31,207 input bytes).
+Input loading and process startup are outside both timers. These measurements
+cover this corpus and include the driver conversions; peak memory was not measured.
+
 ## 2026-12-02 — Stage 1 frontend equations
 
 The baseline is RustLightAST `bef9e32` with Isabelle2Rust `6e0babb`.

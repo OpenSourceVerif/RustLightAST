@@ -1,11 +1,8 @@
 use isabelle_exported::{Bytes, RustLight as code};
-use num_bigint::BigInt;
 
 pub fn parse(source: &[u8]) -> Option<(code::Symtab, code::Module)> {
-    let input = source.iter().rev().fold(Bytes::List::nil(), |tail, byte| {
-        Bytes::List::cons(code::frontend_byte(BigInt::from(*byte)), tail)
-    });
-    match code::parse_module(code::initial_symtab(), input) {
+    let input = Bytes::List::from_source(source);
+    match code::parse_text(code::initial_symtab(), (&input).into()) {
         code::Option::Some(result) => Some(result),
         code::Option::None => None,
     }
