@@ -2,6 +2,15 @@
 
 ## 2026-12-02 — Native bytes and bounded IDs in the split frontend export
 
+Frontend commit `635208a` is published on `rustlight-theories`.
+Isabelle2Rust's branch of the same name is at `d27f873`. Its two generic
+changes cover runtime type names, byte literals at borrowed parameters,
+and import resolution for generated identity calls. Both commits also
+landed on Isabelle2Rust `main` (`8a0722a`), `dev` (`766d005`) and `afp`
+(`c3b6418`). The RustLight export setup and AST definitions live in this
+repository. Each backend branch passed its optimizer tests and both
+identity import regression tests before publication.
+
 The default frontend crate is now `theories/frontend/generated/split/export1`.
 Its parser, printer and AST follow their theory modules. The merged export
 remains available through the separate `RustLight_Frontend_Export` session.
