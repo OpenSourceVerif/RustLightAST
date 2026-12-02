@@ -38,17 +38,6 @@ definition byte_cons :: "char \<Rightarrow> string \<Rightarrow> string" where
 
 declare byte_cons_def[symmetric, code_unfold]
 
-definition collect_text :: "('a \<Rightarrow> char) \<Rightarrow> 'a list \<Rightarrow> string" where
-  "collect_text f xs = map f xs"
-
-lemma source_chars_buffer [code]:
-  "source_chars bytes = collect_text (\<lambda>w. char_of (unat w)) bytes"
-  by (simp add: source_chars_def collect_text_def comp_def)
-
-lemma source_bytes_code [code]:
-  "source_bytes cs = map (\<lambda>c. word_of_nat (of_char c)) cs"
-  by (simp add: source_bytes_def comp_def)
-
 definition text_split :: "nat \<Rightarrow> string \<Rightarrow> string \<times> string" where
   "text_split n cs = (take n cs, drop n cs)"
 
@@ -164,9 +153,10 @@ impl List<u8> {
     }
 }
 
-pub fn collect_text<T: Clone>(convert: Rc<dyn Fn(T) -> u8>, mut input: List<T>) -> List<u8> {
+pub fn contiguous(mut input: List<u8>) -> List<u8> {
+    if input.as_slice().is_some() { return input; }
     let mut bytes = Vec::new();
-    while let Some(value) = input.pop() { bytes.push(convert(value)); }
+    while let Some(byte) = input.pop() { bytes.push(byte); }
     List::view(Buffer::Source(bytes.into()))
 }
 
@@ -247,8 +237,7 @@ pub fn uncons<T: Clone>(mut xs: List<T>) -> crate::RustLight::Option<(T, List<T>
         Some(value) => crate::RustLight::Option::Some((value, xs)),
     }
 }
-\<close> for type_constructor list constant uncons byte_cons lx_span spelling_view collect_text text_split text_equal text_length
-| constant collect_text \<rightharpoonup> (Rust) "crate::Bytes::collect'_text"
+\<close> for type_constructor list constant uncons byte_cons lx_span spelling_view text_split text_equal text_length
 | constant text_split \<rightharpoonup> (Rust) "crate::Bytes::text'_split"
 | constant text_length \<rightharpoonup> (Rust) "crate::Bytes::text'_length"
 | constant text_equal \<rightharpoonup> (Rust) "crate::Bytes::text'_equal"

@@ -1,4 +1,12 @@
-use isabelle_exported::{Bytes, Rust_Char, RustLight as code};
+use isabelle_exported::{
+    Bytes,
+    Lexer::{LexKind, Lexeme, lex_text, source_bytes, source_chars},
+    Parse_Types::read_lit,
+    RL_Ops::Lit,
+    Rust_Char,
+    RustLight::Option as HolOption,
+    RustLight_Export_Setup::{frontend_byte, frontend_byte_value},
+};
 use num_bigint::BigInt;
 use rustlight_frontend::{parse, print};
 
@@ -33,11 +41,11 @@ fn integer_conversion_uses_all_eight_bits() {
 fn lexer_atoms_share_exact_source_ranges() {
     let source = Bytes::List::from_source(br#"name += "a\n";"#);
     let buffer = source.as_slice().unwrap();
-    let code::Option::Some(mut tokens) = code::lex_text((&source).into()) else {
+    let HolOption::Some(mut tokens) = lex_text((&source).into()) else {
         panic!("expected four tokens");
     };
     for range in [0..4, 5..7, 8..13, 13..14] {
-        let Some(code::Lexeme::Atom(_, text)) = tokens.pop() else {
+        let Some(Lexeme::Atom(_, text)) = tokens.pop() else {
             panic!("expected an atom");
         };
         let slice = text.as_slice().expect("expected source-backed text");
@@ -48,13 +56,21 @@ fn lexer_atoms_share_exact_source_ranges() {
 }
 
 #[test]
-fn word_list_input_produces_contiguous_text() {
-    let source = [0xffu8, 0, 92, 128];
-    let words = source.iter().rev().fold(Bytes::List::nil(), |tail, &byte| {
-        Bytes::List::cons(code::frontend_byte(BigInt::from(byte)), tail)
+fn all_byte_values_roundtrip_through_text() {
+    let source: Vec<u8> = (0..=255).collect();
+    let bytes = source.iter().rev().fold(Bytes::List::nil(), |tail, &byte| {
+        Bytes::List::cons(frontend_byte(BigInt::from(byte)), tail)
     });
-    let text = code::source_chars((&words).into());
+    let text = source_chars((&bytes).into());
     assert_eq!(text.as_slice(), Some(source.as_slice()));
+    let back = source_bytes((&text).into());
+    assert_eq!(back.as_slice(), Some(source.as_slice()));
+    for b in source {
+        assert_eq!(
+            frontend_byte_value(frontend_byte(BigInt::from(b))),
+            BigInt::from(b)
+        );
+    }
 }
 
 #[test]
@@ -66,14 +82,12 @@ fn unicode_and_byte_literals_keep_distinct_values() {
     let printed = print(symbols, module);
     let (symbols, module) = parse(&printed).unwrap();
     assert_eq!(print(symbols, module), printed);
-    let token = |text: &'static [u8]| {
-        code::Lexeme::Atom(code::LexKind::LiteralTok, Bytes::List::literal(text))
-    };
+    let token = |text: &'static [u8]| Lexeme::Atom(LexKind::LiteralTok, Bytes::List::literal(text));
     assert!(
-        matches!(code::read_lit(token("'中'".as_bytes())), code::Option::Some(code::Lit::LChar(n)) if n == BigInt::from(0x4e2du32))
+        matches!(read_lit(token("'中'".as_bytes())), HolOption::Some(Lit::LChar(n)) if n == BigInt::from(0x4e2du32))
     );
     assert!(
-        matches!(code::read_lit(token(br"b'\xff'")), code::Option::Some(code::Lit::LByte(b)) if code::frontend_byte_value(b) == BigInt::from(255))
+        matches!(read_lit(token(br"b'\xff'")), HolOption::Some(Lit::LByte(b)) if frontend_byte_value(b) == BigInt::from(255))
     );
 }
 
@@ -82,4 +96,21 @@ fn rejects_invalid_scalar_but_accepts_bom() {
     assert!(parse(b"fn f() -> char { '\xff' }").is_none());
     assert!(parse(br"fn f() -> char { '\u{d800}' }").is_none());
     assert!(parse(b"\xef\xbb\xbffn f() {}").is_some());
+}
+
+#[test]
+fn panic_payload_is_a_native_byte_list() {
+    use isabelle_exported::{Parse_Expr::parse_panic, RL_Syntax::Ekind};
+
+    let token = Lexeme::Atom(LexKind::LiteralTok, Bytes::List::literal(br#""a\0b""#));
+    let args = Bytes::List::cons(token, Bytes::List::nil());
+    let HolOption::Some(Ekind::EPanic(HolOption::Some(message))) = parse_panic((&args).into())
+    else {
+        panic!("expected a panic expression with a decoded message")
+    };
+    let mut message: Bytes::List<u8> = message;
+    assert_eq!(
+        [message.pop(), message.pop(), message.pop(), message.pop()],
+        [Some(b'a'), Some(0), Some(b'b'), None]
+    );
 }

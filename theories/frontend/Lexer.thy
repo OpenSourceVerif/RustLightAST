@@ -7,10 +7,10 @@ datatype lex_kind = NameTok | LiteralTok | PunctTok | CommentTok
 datatype lexeme = Atom lex_kind string | Group delim "lexeme list"
 
 definition source_bytes :: "string \<Rightarrow> byte list" where
-  "source_bytes = map (word_of_nat \<circ> of_char)"
+  "source_bytes = map byte_of_char"
 
 definition source_chars :: "byte list \<Rightarrow> string" where
-  "source_chars = map (char_of \<circ> unat)"
+  "source_chars = map char_of_byte"
 
 subsection \<open>Words, literals and punctuation\<close>
 
@@ -231,8 +231,9 @@ fun token_names :: "lexeme \<Rightarrow> string list" where
 | "token_names (Atom _ _) = []"
 | "token_names (Group _ ts) = concat (map token_names ts)"
 
-definition intern_tokens :: "symtab \<Rightarrow> lexeme list \<Rightarrow> symtab" where
+definition intern_tokens :: "symtab \<Rightarrow> lexeme list \<Rightarrow> symtab option" where
   "intern_tokens tab ts =
-    fold (\<lambda>s t. fst (intern t (source_bytes s))) ([] # concat (map token_names ts)) tab"
+    fold (\<lambda>s state. Option.bind state (\<lambda>t. map_option fst (intern t (source_bytes s))))
+      ([] # concat (map token_names ts)) (Some tab)"
 
 end

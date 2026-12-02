@@ -1,5 +1,54 @@
 # RustLight change history
 
+## 2026-12-02 — Native bytes and bounded IDs in the split frontend export
+
+The default frontend crate is now `theories/frontend/generated/split/export1`.
+Its parser, printer and AST follow their theory modules. The merged export
+remains available through the separate `RustLight_Frontend_Export` session.
+Both entries import `RustLight_Export_Setup`. The driver, optimizer and
+round-trip checks consume the split crate.
+
+RustLight bytes wrap an Isabelle `8 word`. The setup represents them as Rust
+`u8` and proves that both HOL character/byte conversions are inverses.
+`EPanic` therefore carries `Option<List<u8>>`. A source-backed byte list
+retains its buffer when entering the lexer. A linked byte list is collected
+once. Reading or printing an ordinary byte list no longer converts each byte
+through `BigInt`.
+
+The AST uses a 64-bit index for symbol IDs, type variables, local and
+generated IDs, and tuple projections. The Rust representation is `u64`.
+`intern` now returns an optional table/ID pair. Callers propagate exhaustion
+through the parser. The last representable position is valid, including for
+lookup of an existing symbol. A larger tuple projection is rejected at parse
+time. Integer literal parsing and printing retain arbitrary precision. The
+three AST constructors that still contain a `BigInt` field are `LInt`,
+`LChar` and `TyArray`. Parser fuel, text lengths and other unrestricted
+HOL natural numbers continue to use the existing numeric setup.
+
+Verification used Isabelle2025 and Rust 1.94.0. The limit check uses HOL
+`integer` for the comparison against 2^64 so executable theory tests can
+retain their existing natural-number patterns. The split export contains 28
+Rust files. The optimizer processed all of them. Both builds passed 11
+frontend tests, including all 256 byte values, a decoded panic payload,
+indices at and above the u64 limit, and literals beyond 128 bits.
+All 19 files in the seven-package corpus compiled after reprinting and
+matched both the optimized frontend and their previous SHA-256 digests.
+
+Commands run from the repository root:
+
+```sh
+isabelle build -e -d ../Isabelle2Rust -d theories RustLight_Frontend_Split RustLight_Semantics RustLight_TV
+python3 experiments/check_new_frontend.py --stage2
+python3 prototype/check_frontend.py
+python3 prototype/check.py
+cargo +1.94.0 test --all-targets --locked
+```
+
+The syntax, semantics and TV sessions built. The root crate passed all 30
+tests. The independent syntax-only prototype passed its two tests at both
+stages. The optional merged export also passed a locked offline Cargo check
+in a temporary directory.
+
 ## 2026-12-02 — Native characters and source-backed token text
 
 This round follows frontend commit `babdb1b` and uses the local Isabelle2Rust

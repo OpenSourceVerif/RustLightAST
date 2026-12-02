@@ -49,10 +49,12 @@ Isabelle2Rust and RustLightOA.
 python3 experiments/check_new_frontend.py
 ```
 
-The script builds `RustLight_Frontend_Export` with Isabelle2025, then uses
+The script builds `RustLight_Frontend_Split` with Isabelle2025, then uses
 Rust 1.94.0 to test the exported AST and check that the reprinted benchmark
 crates compile. The generated Rust crate is under
-`theories/frontend/generated/export1/`. Add `--stage2` to run the existing
+`theories/frontend/generated/split/export1/`, with one module per theory.
+The optional `RustLight_Frontend_Export` session produces the merged crate
+under `theories/frontend/generated/export1/`. Add `--stage2` to run the existing
 optimizer on the full export and compare both frontends on the same corpus.
 
 To use the same parser in a theory, import `RustLight_Syntax.Rust_Import` and

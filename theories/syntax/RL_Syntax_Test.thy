@@ -5,7 +5,7 @@ begin
 text \<open>Each example extends the predefined symbols in declaration order.\<close>
 
 definition sample_names :: "string list \<Rightarrow> symtab" where
-  "sample_names ns = fold (\<lambda>s tab. fst (intern tab (map of_char s))) ns initial_symtab"
+  "sample_names ns = fold (\<lambda>s tab. fst (the (intern tab (map byte_of_char s)))) ns initial_symtab"
 
 abbreviation bare :: "ekind \<Rightarrow> expr" where "bare k \<equiv> Expr k None"
 abbreviation var :: "sym_id \<Rightarrow> expr" where "var s \<equiv> bare (EVar (Raw s))"
@@ -64,16 +64,16 @@ lemma reject_reserved_slots:
   by eval
 
 lemma builtin_symbols:
-  "lookup_symbol initial_symtab (map of_char ''clone'') = Some SYM_CLONE \<and>
-   spelling initial_symtab SYM_COPY = Some (map of_char ''Copy'') \<and>
-   spelling initial_symtab SYM_BOX = Some (map of_char ''Box'') \<and>
-   spelling initial_symtab SYM_RC = Some (map of_char ''Rc'') \<and>
-   spelling initial_symtab SYM_IDENTITY = Some (map of_char ''identity'')"
+  "lookup_symbol initial_symtab (map byte_of_char ''clone'') = Some SYM_CLONE \<and>
+   spelling initial_symtab SYM_COPY = Some (map byte_of_char ''Copy'') \<and>
+   spelling initial_symtab SYM_BOX = Some (map byte_of_char ''Box'') \<and>
+   spelling initial_symtab SYM_RC = Some (map byte_of_char ''Rc'') \<and>
+   spelling initial_symtab SYM_IDENTITY = Some (map byte_of_char ''identity'')"
   by eval
 
 lemma intern_reuses_id:
-  "(let name = map of_char ''tree''; (tab,i) = intern initial_symtab name
-    in spelling tab i = Some name \<and> intern tab name = (tab,i))"
+  "(let name = map byte_of_char ''tree''; (tab,i) = the (intern initial_symtab name)
+    in spelling tab i = Some name \<and> intern tab name = Some (tab,i))"
   by eval
 
 lemma scoped_traversal:

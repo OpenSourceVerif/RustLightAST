@@ -59,7 +59,7 @@ def build_driver(project, target_dir, env):
 
 
 def optimize_frontend(work, target_dir, env):
-    export = REPO / "theories/frontend/generated/export1"
+    export = REPO / "theories/frontend/generated/split/export1"
     stage2 = work / "stage2"
     log = target_dir / "stage2.log"
     optimizer = BACKEND / "optimize/Cargo.toml"
@@ -72,10 +72,12 @@ def optimize_frontend(work, target_dir, env):
             stderr=subprocess.STDOUT,
         )
     lines = log.read_text().splitlines()
-    if "optimized src/RustLight.rs" not in lines or any(
-        "src/RustLight.rs" in line and "through unoptimized" in line for line in lines
-    ):
-        raise ValueError(f"Stage-2 did not optimize the frontend module. See {log}")
+    for source in sorted((export / "src").rglob("*.rs")):
+        path = source.relative_to(export).as_posix()
+        if f"optimized {path}" not in lines or any(
+            path in line and "through unoptimized" in line for line in lines
+        ):
+            raise ValueError(f"Stage-2 did not optimize {path}. See {log}")
 
     driver = work / "driver"
     driver.mkdir()
@@ -84,7 +86,7 @@ def optimize_frontend(work, target_dir, env):
     shutil.copy2(DRIVER / "Cargo.lock", driver)
     manifest = (DRIVER / "Cargo.toml").read_text()
     (driver / "Cargo.toml").write_text(
-        manifest.replace("../../theories/frontend/generated/export1", "../stage2")
+        manifest.replace("../../theories/frontend/generated/split/export1", "../stage2")
     )
     print(f"Stage-2 optimizer log: {log}", flush=True)
     return build_driver(driver, target_dir / "stage2", env)
@@ -104,7 +106,7 @@ def main():
         run(
             [
                 env.get("ISABELLE", "isabelle"), "build", "-e",
-                "-d", BACKEND, "-d", REPO / "theories", "RustLight_Frontend_Export",
+                "-d", BACKEND, "-d", REPO / "theories", "RustLight_Frontend_Split",
             ],
             env,
         )

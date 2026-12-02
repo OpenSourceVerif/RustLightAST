@@ -4,5 +4,5 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-isabelle_exported = { path = "../../theories/frontend/generated/export1" }
+isabelle_exported = { path = "../../theories/frontend/generated/split/export1" }
 num-bigint = "0.4.6"

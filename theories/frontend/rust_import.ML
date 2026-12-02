@@ -39,7 +39,7 @@ fun inputs path =
 
 fun byte_list text =
   HOLogic.mk_list \<^typ>\<open>byte\<close>
-    (map (HOLogic.mk_number \<^typ>\<open>byte\<close> o Char.ord) (String.explode text));
+    (map (fn c => \<^const>\<open>byte_of_char\<close> $ HOLogic.mk_char (Char.ord c)) (String.explode text));
 
 fun define_crate (binding, input) lthy =
   let

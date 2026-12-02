@@ -59,7 +59,7 @@ fun ident_text :: "symtab \<Rightarrow> ident \<Rightarrow> string" where
   "ident_text tab (Raw s) = name_text tab s"
 | "ident_text tab (Local s _) = name_text tab s"
 | "ident_text tab (Global p) = path_text tab p"
-| "ident_text tab (Gen n) = ''__rustlight_gen_'' @ decimal_text n"
+| "ident_text tab (Gen n) = ''__rustlight_gen_'' @ decimal_text (index_value n)"
 
 definition angles :: "string list \<Rightarrow> string" where
   "angles xs = (if xs = [] then [] else enclosure ''<'' ''>'' (comma_join xs))"
@@ -103,7 +103,7 @@ fun literal_text :: "lit \<Rightarrow> string" where
 | "literal_text (LBool b) = (if b then ''true'' else ''false'')"
 | "literal_text (LInt n t) = integer_text n @ optional_text [] integer_type_text t"
 | "literal_text (LChar n) =
-    (if n < 128 then quoted_bytes False (CHR 0x27) [word_of_nat n]
+    (if n < 128 then quoted_bytes False (CHR 0x27) [byte_of_char (char_of n)]
      else [CHR 0x27, CHR 0x5C] @ ''u{'' @
        (let hex = ''0123456789abcdef'' in
           dropWhile ((=) (CHR ''0'')) (map (\<lambda>i. hex ! (n div (16 ^ i) mod 16)) [5,4,3,2,1,0]))
@@ -162,7 +162,7 @@ fun signature_text :: "symtab \<Rightarrow> fn_sig \<Rightarrow> string" where
 
 fun member_text :: "symtab \<Rightarrow> member \<Rightarrow> string" where
   "member_text tab (NamedField n) = name_text tab n"
-| "member_text tab (TupleIdx n) = decimal_text n"
+| "member_text tab (TupleIdx n) = decimal_text (index_value n)"
 
 fun unary_text :: "uop \<Rightarrow> string" where
   "unary_text OpNeg = ''-''" | "unary_text OpNot = ''!''" | "unary_text OpDeref = ''*''"

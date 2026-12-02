@@ -1,5 +1,5 @@
 theory Rust_Char
-  imports "Rust.Rust_BigInt_WordU128_Setup" "HOL-Library.Code_Abstract_Char"
+  imports "Rust.Rust_BigInt_Setup" "HOL-Library.Code_Abstract_Char"
 begin
 
 text \<open>HOL characters range over all 256 byte values. The abstract-character

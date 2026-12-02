@@ -191,7 +191,7 @@ definition read_literal_text :: "string \<Rightarrow> lit option" where
        if q = CHR 0x22 \<or> q = CHR 0x27 then do {
          chars \<leftarrow> escaped_chars (length body) bytes (butlast body);
          if q = CHR 0x22 then Some (string_lit bytes chars)
-         else if bytes then (case chars of [c] \<Rightarrow> Some (LByte (word_of_nat (of_char c))) | _ \<Rightarrow> None)
+         else if bytes then (case chars of [c] \<Rightarrow> Some (LByte (byte_of_char c)) | _ \<Rightarrow> None)
          else map_option LChar (utf8_scalar chars)
        } else if q = CHR ''r'' then
          (let (hashes, contents) = lx_span ((=) (CHR ''#'')) body in

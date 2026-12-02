@@ -56,7 +56,7 @@ definition take_block :: "lexeme list \<Rightarrow> (lexeme list \<times> lexeme
 fun member_of :: "symtab \<Rightarrow> lexeme \<Rightarrow> member option" where
   "member_of tab (Atom NameTok n) = (if decl_name n then map_option NamedField (symbol tab n) else None)"
 | "member_of tab (Atom LiteralTok n) =
-     (case decode_integer n of Some (i,None) \<Rightarrow> Some (TupleIdx (nat i)) | _ \<Rightarrow> None)"
+     (case decode_integer n of Some (i,None) \<Rightarrow> map_option TupleIdx (checked_index (nat i)) | _ \<Rightarrow> None)"
 | "member_of tab _ = None"
 
 definition read_closure_param :: "nat \<Rightarrow> symtab \<Rightarrow> lexeme list \<Rightarrow> (pat \<times> ty option) option" where

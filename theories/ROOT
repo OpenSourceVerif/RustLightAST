@@ -11,9 +11,19 @@ session RustLight_Semantics in "semantics" = RustLight_Syntax +
 session RustLight_TV in "tv" = RustLight_Semantics +
   options [timeout = 600, quick_and_dirty = false]
 
-session RustLight_Frontend_Export in "frontend/export" = RustLight_Syntax +
+session RustLight_Export_Common in "frontend/export" = RustLight_Syntax +
   options [timeout = 600, quick_and_dirty = false]
   sessions "HOL-Library"
+  theories RustLight_Export_Setup
+
+session RustLight_Frontend_Export in "frontend/export_merged" = RustLight_Export_Common +
+  options [timeout = 600, quick_and_dirty = false]
   theories Export_RustLight
   export_files (in "../generated") [2]
     "RustLight_Frontend_Export.Export_RustLight:code/**"
+
+session RustLight_Frontend_Split in "frontend/export_split" = RustLight_Export_Common +
+  options [timeout = 600, quick_and_dirty = false]
+  theories Export_RustLight_Split
+  export_files (in "../generated/split") [2]
+    "RustLight_Frontend_Split.Export_RustLight_Split:code/**"
