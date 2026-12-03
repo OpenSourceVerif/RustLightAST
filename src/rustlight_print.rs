@@ -57,6 +57,7 @@ fn expr_precedence(expr: &Expr) -> Precedence {
         | Expr::MethodCall(_, _, _)
         | Expr::Index(_, _)
         | Expr::Await(_)
+        | Expr::Try(_)
         | Expr::Path(_, PathType::Member) => Precedence::Postfix,
 
         Expr::Ident(_)
@@ -64,6 +65,7 @@ fn expr_precedence(expr: &Expr) -> Precedence {
         | Expr::Path(_, PathType::Namespace)
         | Expr::Array(_)
         | Expr::Tuple(_)
+        | Expr::StructLiteral { .. }
         | Expr::Macro(_)
         | Expr::Parenthesized(_) => Precedence::Atom,
 
@@ -93,6 +95,7 @@ enum PostfixKind {
     MethodCall,
     Index,
     Await,
+    Try,
 }
 
 // Rust code generator
@@ -629,6 +632,25 @@ impl RustCodeGenerator {
                 }
                 self.write(")");
             }
+            Expr::StructLiteral { path, fields } => {
+                self.write(&path.join("::"));
+                if fields.is_empty() {
+                    self.write(" {}");
+                } else {
+                    self.write(" { ");
+                    for (i, field) in fields.iter().enumerate() {
+                        if i > 0 {
+                            self.write(", ");
+                        }
+                        self.write(&field.name);
+                        if let Some(value) = &field.value {
+                            self.write(": ");
+                            self.generate_expr_in(value, ExprContext::Root);
+                        }
+                    }
+                    self.write(" }");
+                }
+            }
             Expr::Call(callee, args) => {
                 self.generate_expr_in(callee, ExprContext::Postfix(PostfixKind::Call));
                 self.write("(");
@@ -695,6 +717,10 @@ impl RustCodeGenerator {
             Expr::Await(expr) => {
                 self.generate_expr_in(expr, ExprContext::Postfix(PostfixKind::Await));
                 self.write(".await");
+            }
+            Expr::Try(expr) => {
+                self.generate_expr_in(expr, ExprContext::Postfix(PostfixKind::Try));
+                self.write("?");
             }
             // The call chain for creating threads inside a process is currently hard-coded
             Expr::BuilderChain(methods) => {
@@ -1283,8 +1309,8 @@ mod tests {
     use super::RustCodeGenerator;
     use crate::rustlight_ast::{
         Block, CallableTraitQualifier, CallableTraitType, ClosureParam, Expr, FunctionDef,
-        GenericParam, Item, Literal, Param, PathType, RustModule, Statement, Type, TypeAlias,
-        Visibility,
+        GenericParam, Item, Literal, Param, PathType, RustModule, Statement, StructLiteralField,
+        Type, TypeAlias, Visibility,
     };
 
     fn callable_target() -> Type {
@@ -1335,6 +1361,157 @@ mod tests {
             target,
         );
         assert!(printed.contains("f as Rc<dyn Fn(Int) -> Int>"));
+    }
+
+    #[test]
+    fn prints_try_operator_after_function_call() {
+        let printed = print_function_body(
+            Expr::Try(Box::new(Expr::Call(
+                Box::new(Expr::Ident("foo".to_string())),
+                vec![],
+            ))),
+            Type::Unit,
+        );
+
+        assert!(printed.contains("\n    foo()?\n"));
+    }
+
+    #[test]
+    fn parenthesizes_binary_expression_before_try_operator() {
+        let printed = print_function_body(
+            Expr::Try(Box::new(Expr::BinaryOp(
+                Box::new(Expr::Ident("a".to_string())),
+                "+".to_string(),
+                Box::new(Expr::Ident("b".to_string())),
+            ))),
+            Type::Unit,
+        );
+
+        assert!(printed.contains("\n    (a + b)?\n"));
+    }
+
+    #[test]
+    fn prints_try_operator_in_postfix_chain() {
+        let make_future = Expr::MethodCall(
+            Box::new(Expr::Try(Box::new(Expr::Ident("result".to_string())))),
+            "make_future".to_string(),
+            vec![],
+        );
+        let awaited = Expr::Await(Box::new(Expr::Try(Box::new(make_future))));
+        let printed = print_function_body(Expr::Try(Box::new(awaited)), Type::Unit);
+
+        assert!(printed.contains("\n    result?.make_future()?.await?\n"));
+    }
+
+    #[test]
+    fn preserves_try_operator_precedence_with_unary_operator() {
+        let result = Expr::Ident("result".to_string());
+        let try_of_unary = Expr::Try(Box::new(Expr::UnaryOp(
+            "-".to_string(),
+            Box::new(result.clone()),
+        )));
+        let unary_of_try = Expr::UnaryOp("-".to_string(), Box::new(Expr::Try(Box::new(result))));
+
+        assert!(print_function_body(try_of_unary, Type::Unit).contains("\n    (-result)?\n"));
+        assert!(print_function_body(unary_of_try, Type::Unit).contains("\n    -result?\n"));
+    }
+
+    #[test]
+    fn preserves_explicit_parentheses_before_try_operator() {
+        let printed = print_function_body(
+            Expr::Try(Box::new(Expr::Parenthesized(Box::new(Expr::Ident(
+                "result".to_string(),
+            ))))),
+            Type::Unit,
+        );
+
+        assert!(printed.contains("\n    (result)?\n"));
+    }
+
+    #[test]
+    fn prints_named_struct_literal_with_shorthand_field() {
+        let printed = print_function_body(
+            Expr::StructLiteral {
+                path: vec!["PlusOneOut".to_string()],
+                fields: vec![StructLiteralField {
+                    name: "v".to_string(),
+                    value: None,
+                }],
+            },
+            Type::Named("PlusOneOut".to_string()),
+        );
+
+        assert!(printed.contains("\n    PlusOneOut { v }\n"));
+    }
+
+    #[test]
+    fn prints_named_struct_literal_with_explicit_field_value() {
+        let printed = print_function_body(
+            Expr::StructLiteral {
+                path: vec!["PlusOneOut".to_string()],
+                fields: vec![StructLiteralField {
+                    name: "v".to_string(),
+                    value: Some(Expr::Ident("value".to_string())),
+                }],
+            },
+            Type::Named("PlusOneOut".to_string()),
+        );
+
+        assert!(printed.contains("\n    PlusOneOut { v: value }\n"));
+    }
+
+    #[test]
+    fn prints_named_struct_literal_inside_function_call() {
+        let printed = print_function_body(
+            Expr::Call(
+                Box::new(Expr::Ident("Ok".to_string())),
+                vec![Expr::StructLiteral {
+                    path: vec!["PlusOneOut".to_string()],
+                    fields: vec![StructLiteralField {
+                        name: "v".to_string(),
+                        value: None,
+                    }],
+                }],
+            ),
+            Type::Named("Result<PlusOneOut, ()>".to_string()),
+        );
+
+        assert!(printed.contains("\n    Ok(PlusOneOut { v })\n"));
+    }
+
+    #[test]
+    fn prints_qualified_named_struct_literal_with_mixed_fields() {
+        let printed = print_function_body(
+            Expr::StructLiteral {
+                path: vec!["model".to_string(), "PlusOneOut".to_string()],
+                fields: vec![
+                    StructLiteralField {
+                        name: "v".to_string(),
+                        value: None,
+                    },
+                    StructLiteralField {
+                        name: "name".to_string(),
+                        value: Some(Expr::Ident("user_name".to_string())),
+                    },
+                ],
+            },
+            Type::Named("model::PlusOneOut".to_string()),
+        );
+
+        assert!(printed.contains("\n    model::PlusOneOut { v, name: user_name }\n"));
+    }
+
+    #[test]
+    fn prints_empty_named_struct_literal() {
+        let printed = print_function_body(
+            Expr::StructLiteral {
+                path: vec!["PlusOneOut".to_string()],
+                fields: vec![],
+            },
+            Type::Named("PlusOneOut".to_string()),
+        );
+
+        assert!(printed.contains("\n    PlusOneOut {}\n"));
     }
 
     #[test]

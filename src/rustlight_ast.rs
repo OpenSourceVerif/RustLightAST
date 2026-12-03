@@ -188,6 +188,11 @@ pub enum Expr {
     Literal(Literal),
     Array(Vec<Expr>),
     Tuple(Vec<Expr>),
+    /// A named struct literal, e.g. `PlusOneOut { v }`.
+    StructLiteral {
+        path: Vec<String>,
+        fields: Vec<StructLiteralField>,
+    },
     Call(Box<Expr>, Vec<Expr>),
     MethodCall(Box<Expr>, String, Vec<Expr>),
     Block(Block),
@@ -202,6 +207,8 @@ pub enum Expr {
         body: Block,
     },
     Await(Box<Expr>),
+    /// Error propagation operator: `expr?`.
+    Try(Box<Expr>),
     /// `(params, body, is_move)` — third field is `true` for `move |…| …` closures.
     Closure(Vec<ClosureParam>, Box<Expr>, bool),
     /// A closure whose explicit Rust return type must survive parse/print.
@@ -230,6 +237,14 @@ pub enum Expr {
     Parenthesized(Box<Expr>),         // (expr), e.g., (a + b)
     Cast(Box<Expr>, Type),            // expr as Type
     Assign(Box<Expr>, Box<Expr>), // left = right, e.g., state = State::S0 // lazy_static! macro support
+}
+
+#[derive(Debug, Clone)]
+pub struct StructLiteralField {
+    pub name: String,
+    /// `None` means shorthand initialization (`v`), and `Some(expr)` means
+    /// explicit initialization (`v: expr`).
+    pub value: Option<Expr>,
 }
 
 // Match expression arm
