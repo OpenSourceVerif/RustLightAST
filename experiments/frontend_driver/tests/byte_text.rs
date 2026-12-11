@@ -99,18 +99,23 @@ fn rejects_invalid_scalar_but_accepts_bom() {
 }
 
 #[test]
-fn panic_payload_is_a_native_byte_list() {
-    use isabelle_exported::{Parse_Expr::parse_panic, RL_Syntax::Ekind};
+fn panic_payload_keeps_token_spelling_and_decoded_bytes() {
+    use isabelle_exported::{
+        Parse_Expr::parse_panic,
+        RL_Syntax::{Ekind, MacroStringLiteral},
+    };
 
-    let token = Lexeme::Atom(LexKind::LiteralTok, Bytes::List::literal(br#""a\0b""#));
+    let source = br#""a\0b""#;
+    let token = Lexeme::Atom(LexKind::LiteralTok, Bytes::List::literal(source));
     let args = Bytes::List::cons(token, Bytes::List::nil());
     let HolOption::Some(Ekind::EPanic(HolOption::Some(message))) = parse_panic((&args).into())
     else {
         panic!("expected a panic expression with a decoded message")
     };
-    let mut message: Bytes::List<u8> = message;
+    let MacroStringLiteral::MacroStringLiteral(spelling, mut decoded) = message;
+    assert_eq!(spelling.as_slice(), Some(source.as_slice()));
     assert_eq!(
-        [message.pop(), message.pop(), message.pop(), message.pop()],
+        [decoded.pop(), decoded.pop(), decoded.pop(), decoded.pop()],
         [Some(b'a'), Some(0), Some(b'b'), None]
     );
 }

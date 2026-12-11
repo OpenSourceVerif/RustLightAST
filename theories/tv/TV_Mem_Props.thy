@@ -1,0 +1,392 @@
+theory TV_Mem_Props
+  imports RustLight_Semantics.RL_Semantics
+begin
+
+section \<open>Fuel and sequential composition\<close>
+
+definition action_mono :: "'a action \<Rightarrow> 'a action \<Rightarrow> bool" where
+  "action_mono a b \<longleftrightarrow> (\<forall>s r t. run_action a s = (r,t) \<longrightarrow> r \<noteq> ResTimeout \<longrightarrow> run_action b s = (r,t))"
+
+named_theorems tv_struct "rules for structural traversal of evaluator actions"
+
+lemma action_mono_refl[tv_struct]: "action_mono a a"
+  by (simp add: action_mono_def)
+
+lemma timeout_mono[tv_struct]: "action_mono (emit ResTimeout) a"
+  by (simp add: action_mono_def emit_def)
+
+lemma action_mono_if[tv_struct]:
+  "(b \<Longrightarrow> action_mono a a') \<Longrightarrow> (\<not>b \<Longrightarrow> action_mono c c') \<Longrightarrow>
+    action_mono (if b then a else c) (if b then a' else c')"
+  by simp
+
+lemma bind_v_mono[tv_struct]:
+  "action_mono a b \<Longrightarrow> (\<And>x. action_mono (f x) (g x)) \<Longrightarrow> action_mono (bind_v a f) (bind_v b g)"
+  unfolding action_mono_def bind_v_def
+  by (fastforce split: prod.splits outcome.splits)
+
+lemma list_v_mono[tv_struct]:
+  "(\<And>x. action_mono (f x) (g x)) \<Longrightarrow> action_mono (list_v f xs) (list_v g xs)"
+  by (induction xs) (auto intro!: tv_struct)
+
+lemma first_plan_mono[tv_struct]:
+  "(\<And>x. action_mono (f x) (g x)) \<Longrightarrow> action_mono (first_plan f xs) (first_plan g xs)"
+  by (induction xs) (auto intro!: tv_struct split: option.splits)
+
+lemma catch_return_mono[tv_struct]: "action_mono a b \<Longrightarrow> action_mono (catch_return a) (catch_return b)"
+  unfolding action_mono_def catch_return_def
+  by (fastforce split: prod.splits outcome.splits)
+
+lemma fuel_pair_induct[consumes 1, case_names zero step]:
+  "k \<le> l \<Longrightarrow> (\<And>l. P 0 l) \<Longrightarrow> (\<And>k l. k \<le> l \<Longrightarrow> P k l \<Longrightarrow> P (Suc k) (Suc l)) \<Longrightarrow> P k l"
+  by (induction k arbitrary: l) (auto, metis Suc_le_D Suc_le_mono)
+
+text \<open>Traverse only the outer action. A case split is needed when the next action
+  depends on a constructor. Branches under a bind are visited after its continuation
+  has supplied the intermediate value.\<close>
+
+method_setup action_structure = \<open>
+  Attrib.thms >> (fn extra => fn ctxt =>
+    let
+      fun step i = Subgoal.FOCUS (fn {context = cx, prems, concl, ...} =>
+        let
+          val (_, args) = Term.strip_comb (HOLogic.dest_Trueprop (Thm.term_of concl))
+          val act = List.last args
+          val (head, xs) = Term.strip_comb act
+          fun branch () =
+            let
+              val name = fst (dest_Const head)
+              val (scrut, simps) =
+                if name = @{const_name If} then (hd xs, @{thms if_True if_False})
+                else let val sugar = the (Ctr_Sugar.ctr_sugar_of_case cx name)
+                     in (nth xs (length (#ctrs sugar)), #case_thms sugar) end
+              val ss = put_simpset HOL_basic_ss cx addsimps simps
+            in Induct.cases_tac cx false [[SOME scrut]] NONE [] 1
+               THEN ALLGOALS (asm_full_simp_tac ss) end
+        in FIRST [assume_tac cx 1,
+          resolve_tac cx (prems @ extra @ Named_Theorems.get cx @{named_theorems tv_struct}) 1,
+          fn st => (branch () st handle Option.Option => Seq.empty | TERM _ => Seq.empty)]
+        end) ctxt i
+    in SIMPLE_METHOD (REPEAT_DETERM (step 1)) end)
+\<close>
+
+lemma clone_val_mono[tv_struct]:
+  "k \<le> l \<Longrightarrow> action_mono (clone_val k v) (clone_val l v)"
+  apply (induction k l arbitrary: v rule: fuel_pair_induct)
+   apply (simp only: clone_val.simps timeout_mono)
+  apply (simp only: clone_val.simps case_prod_beta)
+  by action_structure
+
+lemma clone_receiver_mono[tv_struct]:
+  "k \<le> l \<Longrightarrow> action_mono (clone_receiver k u t v) (clone_receiver l u t v)"
+  apply (induction k l arbitrary: u v rule: fuel_pair_induct)
+   apply (simp only: clone_receiver.simps timeout_mono)
+  apply (simp only: clone_receiver.simps Let_def case_prod_beta)
+  by (action_structure Suc_le_mono[THEN iffD2])
+
+lemma auto_field_mono[tv_struct]:
+  "k \<le> l \<Longrightarrow> action_mono (auto_field k p f) (auto_field l p f)"
+  apply (induction k l arbitrary: p rule: fuel_pair_induct)
+   apply (simp only: auto_field.simps timeout_mono)
+  apply (simp only: auto_field.simps Let_def case_prod_beta)
+  by (action_structure Suc_le_mono[THEN iffD2])
+
+lemma match_pattern_mono[tv_struct]:
+  "k \<le> l \<Longrightarrow> action_mono (match_pattern k ge pat t p) (match_pattern l ge pat t p)"
+  apply (induction k l arbitrary: pat t p rule: fuel_pair_induct)
+   apply (simp only: match_pattern.simps timeout_mono)
+  apply (simp only: match_pattern.simps Let_def case_prod_beta)
+  by (action_structure Suc_le_mono[THEN iffD2])
+
+lemma bind_value_mono[tv_struct]:
+  "k \<le> l \<Longrightarrow> action_mono (bind_value k ge pat t p) (bind_value l ge pat t p)"
+  unfolding bind_value_def by action_structure
+
+definition evaluator_mono where
+  "evaluator_mono a next \<longleftrightarrow>
+    (\<forall>ge fr e. action_mono (eval_expr_at a ge fr e) (eval_expr_at next ge fr e)) \<and>
+    (\<forall>ge fr e. action_mono (eval_place_at a ge fr e) (eval_place_at next ge fr e)) \<and>
+    (\<forall>ge fr b. action_mono (eval_block_at a ge fr b) (eval_block_at next ge fr b)) \<and>
+    (\<forall>ge fr st. action_mono (eval_stmt_at a ge fr st) (eval_stmt_at next ge fr st)) \<and>
+    (\<forall>ge p vs. action_mono (eval_call_at a ge p vs) (eval_call_at next ge p vs)) \<and>
+    (\<forall>ge fr p t arms. action_mono (eval_arms_at a ge fr p t arms) (eval_arms_at next ge fr p t arms))"
+
+lemma evaluator_mono_expr[tv_struct]: "evaluator_mono a next \<Longrightarrow> action_mono (eval_expr_at a ge fr e) (eval_expr_at next ge fr e)"
+  by (simp add: evaluator_mono_def)
+
+lemma evaluator_mono_place[tv_struct]: "evaluator_mono a next \<Longrightarrow> action_mono (eval_place_at a ge fr e) (eval_place_at next ge fr e)"
+  by (simp add: evaluator_mono_def)
+
+lemma evaluator_mono_block[tv_struct]: "evaluator_mono a next \<Longrightarrow> action_mono (eval_block_at a ge fr b) (eval_block_at next ge fr b)"
+  by (simp add: evaluator_mono_def)
+
+lemma evaluator_mono_stmt[tv_struct]: "evaluator_mono a next \<Longrightarrow> action_mono (eval_stmt_at a ge fr st) (eval_stmt_at next ge fr st)"
+  by (simp add: evaluator_mono_def)
+
+lemma evaluator_mono_call[tv_struct]: "evaluator_mono a next \<Longrightarrow> action_mono (eval_call_at a ge p vs) (eval_call_at next ge p vs)"
+  by (simp add: evaluator_mono_def)
+
+lemma evaluator_mono_arms[tv_struct]: "evaluator_mono a next \<Longrightarrow> action_mono (eval_arms_at a ge fr p t arms) (eval_arms_at next ge fr p t arms)"
+  by (simp add: evaluator_mono_def)
+
+
+lemma eval_fuel_mono:
+  "k \<le> l \<Longrightarrow> evaluator_mono (eval_fuel k) (eval_fuel l)"
+proof (induction k l rule: fuel_pair_induct)
+  case (zero l)
+  show ?case by (simp add: evaluator_mono_def timeout_mono)
+next
+  case (step k l)
+  show ?case
+    unfolding eval_fuel.simps(2) evaluator_mono_def
+    apply (intro conjI allI)
+    unfolding eval_step_def evaluator.select_convs
+      eval_expr_step_def eval_place_step_def eval_block_step_def eval_stmt_step_def eval_call_step_def eval_arms_step_def
+    apply (simp_all only: Let_def case_prod_beta)
+    using step by action_structure
+qed
+
+lemma eval_expr_mono: "k \<le> l \<Longrightarrow> action_mono (eval_expr k ge fr e) (eval_expr l ge fr e)"
+  unfolding eval_expr_def by (rule evaluator_mono_expr[OF eval_fuel_mono])
+
+lemma eval_place_mono: "k \<le> l \<Longrightarrow> action_mono (eval_place k ge fr e) (eval_place l ge fr e)"
+  unfolding eval_place_def by (rule evaluator_mono_place[OF eval_fuel_mono])
+
+lemma eval_block_mono: "k \<le> l \<Longrightarrow> action_mono (eval_block k ge fr b) (eval_block l ge fr b)"
+  unfolding eval_block_def by (rule evaluator_mono_block[OF eval_fuel_mono])
+
+lemma eval_stmt_mono: "k \<le> l \<Longrightarrow> action_mono (eval_stmt k ge fr st) (eval_stmt l ge fr st)"
+  unfolding eval_stmt_def by (rule evaluator_mono_stmt[OF eval_fuel_mono])
+
+lemma eval_call_mono: "k \<le> l \<Longrightarrow> action_mono (eval_call k ge p vs) (eval_call l ge p vs)"
+  unfolding eval_call_def by (rule evaluator_mono_call[OF eval_fuel_mono])
+
+lemma eval_arms_mono: "k \<le> l \<Longrightarrow> action_mono (eval_arms k ge fr p t arms) (eval_arms l ge fr p t arms)"
+  unfolding eval_arms_def by (rule evaluator_mono_arms[OF eval_fuel_mono])
+
+section \<open>Memory extension and local frames\<close>
+
+definition mem_extends :: "memory \<Rightarrow> memory \<Rightarrow> bool" where
+  "mem_extends s t \<longleftrightarrow> length (stack_slots s) \<le> length (stack_slots t) \<and> length (heap_cells s) \<le> length (heap_cells t)"
+definition valid_stack :: "memory \<Rightarrow> slot_id set \<Rightarrow> bool" where
+  "valid_stack s S \<longleftrightarrow> (\<forall>i\<in>S. i < length (stack_slots s))"
+definition valid_heap :: "memory \<Rightarrow> heap_id set \<Rightarrow> bool" where
+  "valid_heap s H \<longleftrightarrow> (\<forall>h\<in>H. h < length (heap_cells s))"
+definition stack_agrees_on :: "slot_id set \<Rightarrow> memory \<Rightarrow> memory \<Rightarrow> bool" where
+  "stack_agrees_on S s t \<longleftrightarrow> (\<forall>i\<in>S. at_nat (stack_slots t) i = at_nat (stack_slots s) i)"
+definition heap_agrees_on :: "heap_id set \<Rightarrow> memory \<Rightarrow> memory \<Rightarrow> bool" where
+  "heap_agrees_on H s t \<longleftrightarrow> (\<forall>h\<in>H. at_nat (heap_cells t) h = at_nat (heap_cells s) h)"
+
+lemma mem_extends_refl[simp]: "mem_extends s s" by (simp add: mem_extends_def)
+lemma mem_extends_trans[trans]: "mem_extends s t \<Longrightarrow> mem_extends t u \<Longrightarrow> mem_extends s u"
+  unfolding mem_extends_def by auto
+
+lemma stack_agrees_on_refl[simp]: "stack_agrees_on H s s" by (simp add: stack_agrees_on_def)
+lemma stack_agrees_on_trans[trans]: "stack_agrees_on H s t \<Longrightarrow> stack_agrees_on H t u \<Longrightarrow> stack_agrees_on H s u"
+  unfolding stack_agrees_on_def by (fastforce simp del: at_nat.simps)
+lemma stack_agrees_on_subset: "G \<subseteq> H \<Longrightarrow> stack_agrees_on H s t \<Longrightarrow> stack_agrees_on G s t"
+  unfolding stack_agrees_on_def by (fastforce simp del: at_nat.simps)
+lemma valid_stack_subset: "G \<subseteq> H \<Longrightarrow> valid_stack s H \<Longrightarrow> valid_stack s G"
+  unfolding valid_stack_def by auto
+lemma valid_stack_extends: "valid_stack s H \<Longrightarrow> mem_extends s t \<Longrightarrow> valid_stack t H"
+  unfolding valid_stack_def mem_extends_def by auto
+
+lemma heap_agrees_on_refl[simp]: "heap_agrees_on H s s" by (simp add: heap_agrees_on_def)
+lemma heap_agrees_on_trans[trans]: "heap_agrees_on H s t \<Longrightarrow> heap_agrees_on H t u \<Longrightarrow> heap_agrees_on H s u"
+  unfolding heap_agrees_on_def by (fastforce simp del: at_nat.simps)
+lemma heap_agrees_on_subset: "G \<subseteq> H \<Longrightarrow> heap_agrees_on H s t \<Longrightarrow> heap_agrees_on G s t"
+  unfolding heap_agrees_on_def by (fastforce simp del: at_nat.simps)
+lemma valid_heap_subset: "G \<subseteq> H \<Longrightarrow> valid_heap s H \<Longrightarrow> valid_heap s G"
+  unfolding valid_heap_def by auto
+lemma valid_heap_extends: "valid_heap s H \<Longrightarrow> mem_extends s t \<Longrightarrow> valid_heap t H"
+  unfolding valid_heap_def mem_extends_def by auto
+
+lemma alloc_heap_frame:
+  assumes "run_action (alloc_heap v) s = (ResVal h,t)" "valid_heap s H"
+  shows "h = length (heap_cells s)" "h \<notin> H" "mem_extends s t"
+    "stack_agrees_on UNIV s t" "heap_agrees_on H s t" "heap_cells t ! h = Alive v"
+  using assms unfolding alloc_heap_def valid_heap_def mem_extends_def heap_agrees_on_def stack_agrees_on_def
+  by (auto simp: nth_append)
+
+lemma alloc_slot_frame:
+  assumes "run_action (alloc_slot v) s = (ResVal p,t)" "valid_stack s S"
+  shows "p = Place (StackSlot (length (stack_slots s))) []" "length (stack_slots s) \<notin> S"
+    "mem_extends s t" "stack_agrees_on S s t" "heap_agrees_on UNIV s t"
+  using assms unfolding alloc_slot_def valid_stack_def mem_extends_def heap_agrees_on_def stack_agrees_on_def
+  by (auto simp: nth_append)
+
+definition preserves :: "(memory \<Rightarrow> memory \<Rightarrow> bool) \<Rightarrow> 'a action \<Rightarrow> bool" where
+  "preserves M a \<longleftrightarrow> (\<forall>s. M s (snd (run_action a s)))"
+
+lemma require_state[simp]: "snd (run_action (require_v opt) s) = s"
+  by (cases opt) (simp_all add: pure_v_def emit_def)
+lemma peek_place_state[simp]: "snd (run_action (peek_place p) s) = s"
+  by (cases p) simp
+lemma read_place_state[simp]: "snd (run_action (read_place p) s) = s"
+proof -
+  obtain r where eq: "run_action (peek_place p) s = (r,s)"
+    by (metis peek_place_state prod.collapse)
+  show ?thesis by (cases r) (simp_all add: read_place_def bind_v_def eq pure_v_def emit_def)
+qed
+
+locale memory_preorder =
+  fixes M :: "memory \<Rightarrow> memory \<Rightarrow> bool"
+  assumes refl: "\<And>s. M s s" and trans: "\<And>s t u. M s t \<Longrightarrow> M t u \<Longrightarrow> M s u"
+begin
+lemma primitives:
+  "preserves M (emit r)" "preserves M (pure_v v)" "preserves M (require_v opt)"
+  "preserves M (peek_place p)" "preserves M (read_place p)"
+  unfolding preserves_def by (cases opt; simp add: refl emit_def pure_v_def)+
+lemma bind:
+  assumes "preserves M a" "\<And>x. preserves M (f x)"
+  shows "preserves M (bind_v a f)"
+proof (unfold preserves_def, intro allI)
+  fix s
+  obtain r t where eq: "run_action a s = (r,t)" by fastforce
+  have st: "M s t" using assms(1)[unfolded preserves_def, rule_format, of s] by (simp add: eq)
+  have cont: "\<And>x. M s (snd (run_action (f x) t))"
+    by (rule trans[OF st]) (use assms(2) in \<open>simp add: preserves_def\<close>)
+  show "M s (snd (run_action (bind_v a f) s))"
+    by (cases r) (simp_all add: bind_v_def eq st cont)
+qed
+lemma conditional:
+  "(b \<Longrightarrow> preserves M a) \<Longrightarrow> (\<not>b \<Longrightarrow> preserves M c) \<Longrightarrow> preserves M (if b then a else c)"
+  by simp
+lemma list: "(\<And>x. preserves M (f x)) \<Longrightarrow> preserves M (list_v f xs)"
+  by (induction xs) (auto intro!: bind primitives)
+lemma first: "(\<And>x. preserves M (f x)) \<Longrightarrow> preserves M (first_plan f xs)"
+  by (induction xs) (auto intro!: bind primitives split: option.split)
+lemma catch_state: "snd (run_action (catch_return a) s) = snd (run_action a s)"
+  unfolding catch_return_def by (simp split: prod.split outcome.split)
+lemma catch: "preserves M a \<Longrightarrow> preserves M (catch_return a)"
+  unfolding preserves_def by (simp add: catch_state)
+end
+
+lemma write_place_frame:
+  "preserves (\<lambda>s t. mem_extends s t \<and> stack_agrees_on S s t \<and> heap_agrees_on H s t)
+    (write_place (Place a path) v)"
+  if "case a of StackSlot i \<Rightarrow> i \<notin> S | HeapCell h \<Rightarrow> h \<notin> H"
+  using that by (cases a)
+    (auto simp: preserves_def mem_extends_def stack_agrees_on_def heap_agrees_on_def
+      nth_list_update split: option.splits)
+
+lemma move_place_frame:
+  assumes "case a of StackSlot i \<Rightarrow> i \<notin> S | HeapCell h \<Rightarrow> h \<notin> H"
+  shows "preserves (\<lambda>s t. mem_extends s t \<and> stack_agrees_on S s t \<and> heap_agrees_on H s t)
+    (move_place (Place a path))"
+proof -
+  interpret P: memory_preorder "\<lambda>s t. mem_extends s t \<and> stack_agrees_on S s t \<and> heap_agrees_on H s t"
+    by unfold_locales (auto intro: mem_extends_trans stack_agrees_on_trans heap_agrees_on_trans)
+  show ?thesis unfolding move_place_def by (intro P.bind P.primitives write_place_frame[OF assms])
+qed
+
+definition clone_frame where
+  "clone_frame s t \<longleftrightarrow> stack_slots t = stack_slots s \<and> (\<exists>xs. heap_cells t = heap_cells s @ xs)"
+interpretation clone_frame: memory_preorder clone_frame
+  by unfold_locales (auto simp: clone_frame_def)
+lemma alloc_heap_clone_frame: "preserves clone_frame (alloc_heap x)"
+  by (auto simp: preserves_def clone_frame_def alloc_heap_def)
+lemma clone_val_frame:
+  "preserves clone_frame (clone_val k v)"
+  apply (induction k arbitrary: v)
+   apply (simp only: clone_val.simps clone_frame.primitives)
+  apply (simp only: clone_val.simps)
+  by (action_structure clone_frame.primitives clone_frame.bind clone_frame.list clone_frame.conditional alloc_heap_clone_frame)
+
+lemma clone_frame_agrees:
+  "clone_frame s t \<Longrightarrow> valid_heap s H \<Longrightarrow>
+   mem_extends s t \<and> stack_agrees_on UNIV s t \<and> heap_agrees_on H s t"
+  by (auto simp: clone_frame_def valid_heap_def mem_extends_def stack_agrees_on_def heap_agrees_on_def nth_append)
+
+interpretation growth: memory_preorder mem_extends
+  by unfold_locales (auto intro: mem_extends_trans)
+lemmas [tv_struct] = growth.primitives growth.bind growth.list growth.catch growth.first growth.conditional
+
+lemma growth_alloc[tv_struct]: "preserves mem_extends (alloc_heap x)" "preserves mem_extends (alloc_slot v)"
+  by (simp_all add: preserves_def mem_extends_def alloc_heap_def alloc_slot_def)
+
+lemma growth_write[tv_struct]: "preserves mem_extends (write_place p v)"
+proof -
+  obtain a path where p: "p = Place a path" by (cases p) simp
+  show ?thesis unfolding p by (cases a) (auto simp: preserves_def mem_extends_def split: option.split)
+qed
+lemma growth_read_or_move[tv_struct]: "preserves mem_extends (read_or_move ge t p)"
+  unfolding read_or_move_def move_place_def by action_structure
+lemma growth_clone[tv_struct]: "preserves mem_extends (clone_val k v)"
+  unfolding preserves_def by (intro allI; use clone_val_frame[of k v, unfolded preserves_def, rule_format] in \<open>metis clone_frame_agrees valid_heap_def empty_iff\<close>)
+
+lemma growth_receiver[tv_struct]: "preserves mem_extends (clone_receiver k u t v)"
+  by (induction k arbitrary: u v) (simp only: clone_receiver.simps; action_structure)+
+lemma growth_field[tv_struct]: "preserves mem_extends (auto_field k p f)"
+  by (induction k arbitrary: p) (simp only: auto_field.simps; action_structure)+
+lemma growth_pattern[tv_struct]: "preserves mem_extends (match_pattern k ge pat t p)"
+  by (induction k arbitrary: pat t p) (simp only: match_pattern.simps Let_def; action_structure)+
+lemma growth_commit[tv_struct]: "preserves mem_extends (commit_bindings ge plan)"
+  unfolding commit_bindings_def by action_structure
+lemma growth_binding[tv_struct]: "preserves mem_extends (bind_value k ge pat t p)"
+  unfolding bind_value_def by action_structure
+lemma growth_ctor[tv_struct]: "preserves mem_extends (make_ctor ge p xs)"
+  by (simp only: make_ctor.simps; action_structure)
+
+definition evaluator_extends where
+  "evaluator_extends ev \<longleftrightarrow>
+    (\<forall>ge fr e. preserves mem_extends (eval_expr_at ev ge fr e)) \<and>
+    (\<forall>ge fr e. preserves mem_extends (eval_place_at ev ge fr e)) \<and>
+    (\<forall>ge fr b. preserves mem_extends (eval_block_at ev ge fr b)) \<and>
+    (\<forall>ge fr st. preserves mem_extends (eval_stmt_at ev ge fr st)) \<and>
+    (\<forall>ge p vs. preserves mem_extends (eval_call_at ev ge p vs)) \<and>
+    (\<forall>ge fr p t arms. preserves mem_extends (eval_arms_at ev ge fr p t arms))"
+lemma extends_expr_at[tv_struct]: "evaluator_extends ev \<Longrightarrow> preserves mem_extends (eval_expr_at ev ge fr e)"
+  by (simp add: evaluator_extends_def)
+lemma extends_place_at[tv_struct]: "evaluator_extends ev \<Longrightarrow> preserves mem_extends (eval_place_at ev ge fr e)"
+  by (simp add: evaluator_extends_def)
+lemma extends_block_at[tv_struct]: "evaluator_extends ev \<Longrightarrow> preserves mem_extends (eval_block_at ev ge fr b)"
+  by (simp add: evaluator_extends_def)
+lemma extends_stmt_at[tv_struct]: "evaluator_extends ev \<Longrightarrow> preserves mem_extends (eval_stmt_at ev ge fr st)"
+  by (simp add: evaluator_extends_def)
+lemma extends_call_at[tv_struct]: "evaluator_extends ev \<Longrightarrow> preserves mem_extends (eval_call_at ev ge p vs)"
+  by (simp add: evaluator_extends_def)
+lemma extends_arms_at[tv_struct]: "evaluator_extends ev \<Longrightarrow> preserves mem_extends (eval_arms_at ev ge fr p t arms)"
+  by (simp add: evaluator_extends_def)
+
+lemma eval_fuel_extends: "evaluator_extends (eval_fuel k)"
+proof (induction k)
+  case 0
+  show ?case by (simp add: evaluator_extends_def growth.primitives)
+next
+  case (Suc k)
+  show ?case
+    unfolding evaluator_extends_def eval_fuel.simps(2)
+    apply (intro conjI allI)
+    unfolding eval_step_def evaluator.select_convs
+      eval_expr_step_def eval_place_step_def eval_block_step_def eval_stmt_step_def eval_call_step_def eval_arms_step_def
+    apply (simp_all only: Let_def case_prod_beta)
+    using Suc by action_structure
+qed
+lemma eval_expr_extends: "run_action (eval_expr k ge fr e) s = (r,t') \<Longrightarrow> mem_extends s t'"
+  unfolding eval_expr_def by (metis extends_expr_at eval_fuel_extends preserves_def snd_conv)
+lemma eval_place_extends: "run_action (eval_place k ge fr e) s = (r,t') \<Longrightarrow> mem_extends s t'"
+  unfolding eval_place_def by (metis extends_place_at eval_fuel_extends preserves_def snd_conv)
+lemma eval_block_extends: "run_action (eval_block k ge fr b) s = (r,t') \<Longrightarrow> mem_extends s t'"
+  unfolding eval_block_def by (metis extends_block_at eval_fuel_extends preserves_def snd_conv)
+lemma eval_stmt_extends: "run_action (eval_stmt k ge fr st) s = (r,t') \<Longrightarrow> mem_extends s t'"
+  unfolding eval_stmt_def by (metis extends_stmt_at eval_fuel_extends preserves_def snd_conv)
+lemma eval_call_extends: "run_action (eval_call k ge p vs) s = (r,t') \<Longrightarrow> mem_extends s t'"
+  unfolding eval_call_def by (metis extends_call_at eval_fuel_extends preserves_def snd_conv)
+lemma eval_arms_extends: "run_action (eval_arms k ge fr p t arms) s = (r,t') \<Longrightarrow> mem_extends s t'"
+  unfolding eval_arms_def by (metis extends_arms_at eval_fuel_extends preserves_def snd_conv)
+
+lemma stack_write_heap_frame:
+  "run_action (write_place (Place (StackSlot i) path) v) s = (r,t) \<Longrightarrow> heap_agrees_on UNIV s t"
+  using write_place_frame[where a="StackSlot i" and S="{}" and H=UNIV and path=path and v=v]
+  unfolding preserves_def by (metis address.simps empty_iff snd_conv)
+lemma stack_move_heap_frame:
+  "run_action (move_place (Place (StackSlot i) path)) s = (r,t) \<Longrightarrow> heap_agrees_on UNIV s t"
+  using move_place_frame[where a="StackSlot i" and S="{}" and H=UNIV and path=path]
+  unfolding preserves_def by (metis address.simps empty_iff snd_conv)
+lemma heap_move_frame:
+  "h \<notin> H \<Longrightarrow> run_action (move_place (Place (HeapCell h) path)) s = (r,t) \<Longrightarrow> heap_agrees_on H s t"
+  using move_place_frame[where a="HeapCell h" and S="{}" and H=H and path=path]
+  unfolding preserves_def by (metis address.simps snd_conv)
+
+end

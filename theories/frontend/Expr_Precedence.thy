@@ -1,4 +1,4 @@
-theory Rust_Syntax
+theory Expr_Precedence
   imports Parse_Types
 begin
 
@@ -37,7 +37,8 @@ lemma read_write_operator:
 
 fun block_expression :: "expr \<Rightarrow> bool" where
   "block_expression (Expr k _) = (case k of EBlock _ \<Rightarrow> True | EIf _ _ _ \<Rightarrow> True
-     | EMatch _ _ \<Rightarrow> True | ELoop _ \<Rightarrow> True | _ \<Rightarrow> False)"
+     | EIfLet _ _ _ _ \<Rightarrow> True | EIfLetChain _ _ _ \<Rightarrow> True | EMatch _ _ \<Rightarrow> True
+     | ELoop _ \<Rightarrow> True | EWhile _ _ \<Rightarrow> True | _ \<Rightarrow> False)"
 
 definition cast_precedence :: nat where "cast_precedence = 11"
 definition unary_precedence :: nat where "unary_precedence = 12"

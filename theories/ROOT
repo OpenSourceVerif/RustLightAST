@@ -7,9 +7,11 @@ session RustLight_Syntax = Rust +
 session RustLight_Semantics in "semantics" = RustLight_Syntax +
   options [timeout = 600, quick_and_dirty = false]
   directories "../elab"
+  theories RL_Elab_Print RL_Elab_Test RL_Memory_Test RL_Diff_Export
 
 session RustLight_TV in "tv" = RustLight_Semantics +
   options [timeout = 600, quick_and_dirty = false]
+  theories TV_Mem_Props TV_Refine TV_F1_Test
 
 session RustLight_Export_Common in "frontend/export" = RustLight_Syntax +
   options [timeout = 600, quick_and_dirty = false]
@@ -27,3 +29,7 @@ session RustLight_Frontend_Split in "frontend/export_split" = RustLight_Export_C
   theories Export_RustLight_Split
   export_files (in "../generated/split") [2]
     "RustLight_Frontend_Split.Export_RustLight_Split:code/**"
+
+session RustLight_Subtraction_Check in "frontend/parser_correctness" = RustLight_Syntax +
+  options [quick_and_dirty = false]
+  theories Subtraction_Correctness Subtraction_Roundtrip

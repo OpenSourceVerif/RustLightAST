@@ -4,9 +4,10 @@ begin
 
 definition read_vis :: "vis reader" where
   "read_vis ts = (if ty_starts (token_name ''pub'') ts then
-    (case tl ts of Group Round [Atom NameTok s] # rest \<Rightarrow>
-       (if s = ''crate'' then Some (PubCrate, rest) else None)
-     | rest \<Rightarrow> Some (Pub, rest))
+    (case tl ts of [] \<Rightarrow> Some (Pub, [])
+     | head # rest \<Rightarrow>
+       (if head = Group Round [token_name ''crate''] then Some (PubCrate, rest)
+        else Some (Pub, head # rest)))
     else Some (Priv, ts))"
 
 definition read_derive :: "lexeme list \<Rightarrow> derive option" where
@@ -14,12 +15,30 @@ definition read_derive :: "lexeme list \<Rightarrow> derive option" where
      map_of [(''Clone'', DClone), (''Copy'', DCopy), (''PartialEq'', DPartialEq),
              (''Eq'', DEq), (''Debug'', DDebug)] s | _ \<Rightarrow> None)"
 
-definition read_attr :: "lexeme list \<Rightarrow> attr option option" where
+fun read_lint_path :: "lexeme list \<Rightarrow> string list option" where
+  "read_lint_path [Atom NameTok n] = (if ty_ident n then Some [n] else None)"
+| "read_lint_path (Atom NameTok n # Atom PunctTok sep # more) =
+     (if ty_ident n \<and> sep = ''::'' then map_option ((#) n) (read_lint_path more) else None)"
+| "read_lint_path _ = None"
+
+definition read_lint_settings :: "lexeme list \<Rightarrow> lint_settings option" where
+  "read_lint_settings tokens =
+     (let paths = (\<lambda>args. ty_map_options (map_option LintPath \<circ> read_lint_path) args);
+          args = ty_csv tokens
+      in case rev args of [Atom NameTok n, Atom PunctTok sep, s] # rest \<Rightarrow>
+           (if n = ''reason'' \<and> sep = ''='' then
+              (case read_lit s of Some (LStr msg) \<Rightarrow>
+                map_option (\<lambda>ps. LintSettings ps (Some msg)) (paths (rev rest))
+               | _ \<Rightarrow> None)
+            else map_option (\<lambda>ps. LintSettings ps None) (paths args))
+         | _ \<Rightarrow> map_option (\<lambda>ps. LintSettings ps None) (paths args))"
+
+definition read_attr :: "lexeme list \<Rightarrow> attr option" where
   "read_attr ts = (case ts of
-    [Atom NameTok s] \<Rightarrow> if s = ''inline'' then Some (Some Inline) else None
+    [Atom NameTok s] \<Rightarrow> if s = ''inline'' then Some Inline else None
   | [Atom NameTok s, Group Round args] \<Rightarrow>
-      if s = ''derive'' then map_option (Some \<circ> Derive) (ty_map_options read_derive (ty_csv args))
-      else if s = ''allow'' then Some None
+      if s = ''derive'' then map_option Derive (ty_map_options read_derive (ty_csv args))
+      else if s = ''allow'' then map_option Allow (read_lint_settings args)
       else None
   | _ \<Rightarrow> None)"
 
@@ -29,10 +48,25 @@ fun read_attrs :: "nat \<Rightarrow> attr list reader" where
      (if hash = ''#'' then do {
         a \<leftarrow> read_attr spec;
         (as, rest) \<leftarrow> read_attrs fuel ts;
-        Some (case a of None \<Rightarrow> as | Some x \<Rightarrow> x # as, rest)
+        Some (a # as, rest)
       } else Some ([], Atom PunctTok hash # Group Square spec # ts))"
 | "read_attrs (Suc fuel) ts = Some ([],ts)"
 
+fun is_allow :: "attr \<Rightarrow> bool" where
+  "is_allow (Allow _) = True"
+| "is_allow _ = False"
+
+fun read_module_lints :: "lint_settings list reader" where
+  "read_module_lints (Atom PunctTok h # Atom PunctTok b # Group Square spec # rest) =
+     (if h = ''#'' \<and> b = ''!'' then
+        (case read_attr spec of Some (Allow args) \<Rightarrow>
+           map_option (apfst ((#) args)) (read_module_lints rest)
+         | _ \<Rightarrow> None)
+      else Some ([], Atom PunctTok h # Atom PunctTok b # Group Square spec # rest))"
+| "read_module_lints ts = Some ([], ts)"
+
+definition attributed_item :: "attr list \<Rightarrow> item \<Rightarrow> item" where
+  "attributed_item attrs i = (if attrs = [] then i else IAttributed attrs i)"
 fun read_use_tree :: "nat \<Rightarrow> symtab \<Rightarrow> use_tree reader" where
   "read_use_tree 0 tab ts = None"
 | "read_use_tree (Suc fuel) tab ts = (case ts of
@@ -125,12 +159,19 @@ fun read_many :: "nat \<Rightarrow> 'a reader \<Rightarrow> lexeme list \<Righta
      map_option ((#) value) (read_many fuel f rest)
    })"
 
+definition read_module_items :: "nat \<Rightarrow> item reader \<Rightarrow> lexeme list \<Rightarrow> item list option" where
+  "read_module_items fuel read ts = do {
+     (attrs, rest) \<leftarrow> read_module_lints ts;
+     items \<leftarrow> read_many fuel read rest;
+     Some (if attrs = [] then items else [IModuleLints attrs items])
+   }"
+
 definition read_impl_head :: "nat \<Rightarrow> symtab \<Rightarrow> (trait_id option \<times> ty) reader" where
   "read_impl_head fuel tab ts = do {
      (t, after) \<leftarrow> read_type fuel tab ts;
      if ty_starts (token_name ''for'') after then
         (case t of TyAdt p [] \<Rightarrow>
-          map_option (apfst (Pair (Some p))) (read_type fuel tab (tl after)) | _ \<Rightarrow> None)
+          map_option (apfst (Pair (Some (written_path p)))) (read_type fuel tab (tl after)) | _ \<Rightarrow> None)
      else Some ((None,t),after)
    }"
 
@@ -158,14 +199,15 @@ primrec read_item :: "nat \<Rightarrow> symtab \<Rightarrow> item reader" where
           (body,more) \<leftarrow> take_block r'';
           variants \<leftarrow> ty_map_options (read_variant fuel tab) (ty_csv body);
           Some (IEnum attrs v n gs ws variants,more)
-        } else if tag = ''use'' \<and> attrs = [] then do {
+        } else if tag = ''use'' \<and> list_all is_allow attrs then do {
           (tree,r) \<leftarrow> read_use_tree fuel tab tokens;
-          map_option (Pair (IUse v tree)) (semicolon r)
-        } else if tag = ''mod'' \<and> attrs = [] then do {
+          map_option (Pair (attributed_item attrs (IUse v tree))) (semicolon r)
+        } else if tag = ''mod'' \<and> list_all is_allow attrs then do {
           (n,r) \<leftarrow> name tokens;
           case r of Group Curly body # more \<Rightarrow>
-             map_option (\<lambda>xs. (IMod v n (Some xs),more)) (read_many fuel (read_item fuel tab) body)
-           | _ \<Rightarrow> map_option (Pair (IMod v n None)) (semicolon r)
+             map_option (\<lambda>xs. (attributed_item attrs (IMod v n (Some xs)),more))
+               (read_module_items fuel (read_item fuel tab) body)
+           | _ \<Rightarrow> map_option (Pair (attributed_item attrs (IMod v n None))) (semicolon r)
         } else if tag = ''impl'' \<and> v = Priv then do {
           (gs,r) \<leftarrow> generic tokens;
           ((tr,t),r') \<leftarrow> read_impl_head fuel tab r;
@@ -185,20 +227,20 @@ primrec read_item :: "nat \<Rightarrow> symtab \<Rightarrow> item reader" where
           (body,more) \<leftarrow> take_block r''';
           sigs \<leftarrow> read_many fuel (read_trait_method fuel tab) body;
           Some (ITrait attrs v tr gs bounds ws sigs,more)
-        } else if tag = ''type'' \<and> attrs = [] then do {
+        } else if tag = ''type'' \<and> list_all is_allow attrs then do {
           (n,r) \<leftarrow> name tokens;
           (gs,r') \<leftarrow> generic r;
           (ws,r'') \<leftarrow> predicates r';
           rhs \<leftarrow> after_token (ty_sym ''='') r'';
           (t,r''') \<leftarrow> ty rhs;
-          map_option (Pair (IAlias v n gs ws t)) (semicolon r''')
-        } else if tag = ''const'' \<and> attrs = [] then do {
+          map_option (Pair (attributed_item attrs (IAlias v n gs ws t))) (semicolon r''')
+        } else if tag = ''const'' \<and> list_all is_allow attrs then do {
           (n,r) \<leftarrow> name tokens;
           ts \<leftarrow> after_token (ty_sym '':'') r;
           (t,r') \<leftarrow> ty ts;
           rhs \<leftarrow> after_token (ty_sym ''='') r';
           (e,r'') \<leftarrow> read_expr (expression_fuel rhs) tab True 0 rhs;
-          map_option (Pair (IConst v n t e)) (semicolon r'')
+          map_option (Pair (attributed_item attrs (IConst v n t e))) (semicolon r'')
         } else None)
      | _ \<Rightarrow> None
    }"

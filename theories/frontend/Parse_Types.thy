@@ -159,6 +159,9 @@ definition utf8_scalar :: "string \<Rightarrow> nat option" where
         minimum \<le> value \<and> value < 1114112 \<and> (value < 55296 \<or> value > 57343)
      then Some value else None)"
 
+definition continuation_space :: "char \<Rightarrow> bool" where
+  "continuation_space c = (c \<in> set [CHR '' '', CHR 0x09, CHR 0x0A, CHR 0x0D])"
+
 primrec escaped_chars :: "nat \<Rightarrow> bool \<Rightarrow> string \<Rightarrow> string option" where
   "escaped_chars 0 bytes text = (if text = [] then Some [] else None)"
 | "escaped_chars (Suc fuel) bytes text = (case text of [] \<Rightarrow> Some []
@@ -166,13 +169,13 @@ primrec escaped_chars :: "nat \<Rightarrow> bool \<Rightarrow> string \<Rightarr
        else do {
          (part, tail) \<leftarrow> lx_escape bytes (CHR 0x22) rest;
          case part of [x] \<Rightarrow>
-           (if x = CHR 0x0A then escaped_chars fuel bytes (dropWhile lx_space tail)
+           (if x = CHR 0x0A then escaped_chars fuel bytes (dropWhile continuation_space tail)
             else do {
               value \<leftarrow> map_of [(CHR ''n'', CHR 0x0A), (CHR ''r'', CHR 0x0D), (CHR ''t'', CHR 0x09),
                  (CHR ''0'', CHR 0x00), (CHR 0x27, CHR 0x27), (CHR 0x22, CHR 0x22), (CHR 0x5C, CHR 0x5C)] x;
               map_option ((#) value) (escaped_chars fuel bytes tail)
             })
-         | [first, second] \<Rightarrow> escaped_chars fuel bytes (dropWhile lx_space tail)
+         | [first, second] \<Rightarrow> escaped_chars fuel bytes (dropWhile continuation_space tail)
          | [first, a, b] \<Rightarrow>
              map_option ((#) (char_of (16 * lx_hex_value a + lx_hex_value b))) (escaped_chars fuel bytes tail)
          | _ \<Rightarrow>
@@ -183,20 +186,28 @@ primrec escaped_chars :: "nat \<Rightarrow> bool \<Rightarrow> string \<Rightarr
 definition string_lit :: "bool \<Rightarrow> string \<Rightarrow> lit" where
   "string_lit bytes text = (if bytes then LByteStr else LStr) (source_bytes text)"
 
+text \<open>Source line endings are normalized before decoding escapes. An
+  escaped carriage return is part of the literal value.\<close>
+fun literal_line_endings :: "string \<Rightarrow> string" where
+  "literal_line_endings (c # d # cs) =
+     (if c = CHR 0x0D \<and> d = CHR 0x0A then d # literal_line_endings cs
+      else c # literal_line_endings (d # cs))"
+| "literal_line_endings cs = cs"
+
 definition read_literal_text :: "string \<Rightarrow> lit option" where
   "read_literal_text text =
     (let bytes = take 1 text = ''b'';
          quoted = (if bytes then tl text else text)
      in case quoted of [] \<Rightarrow> None | q # body \<Rightarrow>
        if q = CHR 0x22 \<or> q = CHR 0x27 then do {
-         chars \<leftarrow> escaped_chars (length body) bytes (butlast body);
+         chars \<leftarrow> escaped_chars (length body) bytes (literal_line_endings (butlast body));
          if q = CHR 0x22 then Some (string_lit bytes chars)
          else if bytes then (case chars of [c] \<Rightarrow> Some (LByte (byte_of_char c)) | _ \<Rightarrow> None)
          else map_option LChar (utf8_scalar chars)
        } else if q = CHR ''r'' then
          (let (hashes, contents) = lx_span ((=) (CHR ''#'')) body in
            if lx_starts ((=) (CHR 0x22)) contents then
-             Some (string_lit bytes (take (length contents - length hashes - 2) (tl contents)))
+             Some (string_lit bytes (literal_line_endings (take (length contents - length hashes - 2) (tl contents))))
            else None)
        else map_option (\<lambda>(v,t). LInt v t) (decode_integer text))"
 
@@ -220,20 +231,24 @@ fun take_mut :: "lexeme list \<Rightarrow> mut \<times> lexeme list" where
 | "take_mut ts = (Shared, ts)"
 
 definition named_type :: "string \<Rightarrow> path_id \<Rightarrow> ty list \<Rightarrow> ty" where
-  "named_type s path args =
-    (if s = ''bool'' then TyBool else if s = ''Self'' then TySelf
-     else if s = ''BigInt'' then TyBigInt else if s = ''str'' then TyStr
-     else case map_of int_types s of Some t \<Rightarrow> TyInt t | None \<Rightarrow>
-       (case args of [t] \<Rightarrow> if s = ''Box'' then TyBox t else if s = ''Rc'' then TyRc t
-         else if s = ''PhantomData'' then TyPhantom t else TyAdt path args
-       | _ \<Rightarrow> TyAdt path args))"
+  "named_type s path args = (case args of
+     [] \<Rightarrow> if s = ''bool'' then TyBool else if s = ''Self'' then TySelf
+       else if s = ''BigInt'' then TyBigInt else if s = ''str'' then TyStr
+       else (case map_of int_types s of Some t \<Rightarrow> TyInt t | None \<Rightarrow> TyAdt (source_path path) [])
+   | [t] \<Rightarrow> if s = ''Box'' then TyContainer path CBox t
+       else if s = ''Rc'' then TyContainer path CRc t
+       else if s = ''PhantomData'' then TyContainer path CPhantom t
+       else TyAdt (source_path path) [t]
+   | _ \<Rightarrow> TyAdt (source_path path) args)"
 
 definition qualified_type :: "string list \<Rightarrow> path_id \<Rightarrow> ty list \<Rightarrow> ty" where
   "qualified_type names path args = (case args of [t] \<Rightarrow>
      (let segments = (if take 1 names = [[]] then tl names else names) in
-        if segments = [''std'',''boxed'',''Box''] then TyBox t
-        else if segments = [''std'',''rc'',''Rc''] then TyRc t else TyAdt path args)
-   | _ \<Rightarrow> TyAdt path args)"
+        if segments = [''std'',''boxed'',''Box''] then TyContainer path CBox t
+        else if segments = [''std'',''rc'',''Rc''] then TyContainer path CRc t
+        else if segments = [''std'',''marker'',''PhantomData''] then TyContainer path CPhantom t
+        else TyAdt (source_path path) args)
+   | _ \<Rightarrow> TyAdt (source_path path) args)"
 
 definition path_type :: "symtab \<Rightarrow> path_id \<Rightarrow> ty list \<Rightarrow> ty" where
   "path_type tab path args = (let names = path_names tab path in case names of
@@ -249,6 +264,8 @@ primrec read_type :: "nat \<Rightarrow> symtab \<Rightarrow> ty reader" where
                     | Some lt \<Rightarrow> (Some lt, more)));
                (m, tail') = take_mut tail
            in map_option (\<lambda>(t, r). (TyRef l m t, r)) (read_type fuel tab tail'))
+        else if s = ''&&'' then
+          map_option (apfst (TyRef None Shared)) (read_type fuel tab (ty_sym ''&'' # rest))
         else if s = ''!'' then Some (TyNever, rest)
         else if s = ''::'' then do {
           (p, r) \<leftarrow> read_path tab ts;
@@ -300,12 +317,43 @@ fun split_delimited :: "lexeme \<Rightarrow> lexeme list \<Rightarrow> lexeme li
      if ty_same_atom sep t then [] # parts
      else case parts of [] \<Rightarrow> [[t]] | p # ps \<Rightarrow> (t # p) # ps)"
 
+definition generic_args :: "nat \<Rightarrow> symtab \<Rightarrow> ty list reader" where
+  "generic_args fuel tab ts = (if ty_starts (ty_sym ''::'') ts then do {
+     (args, rest) \<leftarrow> ty_open_angles (tl ts);
+     tys \<leftarrow> ty_map_options (whole (read_type fuel tab)) (ty_csv args);
+     Some (tys, rest)
+   } else Some ([], ts))"
+
+fun read_pattern_integer :: "lexeme list \<Rightarrow> lit option" where
+  "read_pattern_integer [Atom LiteralTok word] =
+    (case read_literal_text word of Some (LInt v t) \<Rightarrow> Some (LInt v t)
+       | Some (LByte b) \<Rightarrow> Some (LByte b) | _ \<Rightarrow> None)"
+| "read_pattern_integer [Atom PunctTok sign, Atom LiteralTok word] =
+    (if sign = ''-'' then map_option (\<lambda>(v,t). LInt (-v) t) (decode_integer word) else None)"
+| "read_pattern_integer _ = None"
+
+definition read_integer_range_pattern :: "lexeme list \<Rightarrow> pat option" where
+  "read_integer_range_pattern ts =
+    (let endpoint = (\<lambda>xs. if xs = [] then Some None else map_option Some (read_pattern_integer xs));
+         range = (\<lambda>lo kind hi. do {
+           lower \<leftarrow> endpoint lo;
+           upper \<leftarrow> endpoint hi;
+           Some (PRange lower kind upper)
+         });
+         (lo,closed) = split_plain (ty_sym ''..='') ts
+     in case closed of
+       _ # hi \<Rightarrow> if hi = [] then None else range lo Closed hi
+     | [] \<Rightarrow> (case split_plain (ty_sym ''..'') ts of
+         (lo,_ # hi) \<Rightarrow> if lo = [] \<and> hi = [] then None else range lo HalfOpen hi
+       | _ \<Rightarrow> None))"
+
 primrec read_pattern :: "nat \<Rightarrow> symtab \<Rightarrow> lexeme list \<Rightarrow> pat option" where
   "read_pattern 0 tab ts = None"
 | "read_pattern (Suc fuel) tab ts =
     (let parse = read_pattern fuel tab; alts = split_delimited (ty_sym ''|'') ts in
      if length alts > 1 then map_option POr (ty_map_options parse alts) else
-     case ts of
+     case read_integer_range_pattern ts of Some p \<Rightarrow> Some p
+     | None \<Rightarrow> (case ts of
        [Atom NameTok s] \<Rightarrow>
          (if s = ''_'' then Some PWild else case read_lit (Atom NameTok s) of
             Some l \<Rightarrow> Some (PLit l)
@@ -317,8 +365,7 @@ primrec read_pattern :: "nat \<Rightarrow> symtab \<Rightarrow> lexeme list \<Ri
          else map_option PTuple (ty_map_options parse (ty_csv args)))
      | Atom PunctTok s # rest \<Rightarrow>
          (if s = ''&'' then (let (m, more) = take_mut rest in map_option (PRef m) (parse more))
-          else if s = ''-'' then (case rest of [Atom LiteralTok n] \<Rightarrow>
-            map_option (\<lambda>(v,t). PLit (LInt (-v) t)) (decode_integer n) | _ \<Rightarrow> None)
+          else if s = ''-'' then map_option PLit (read_pattern_integer ts)
           else None)
      | [t] \<Rightarrow> map_option PLit (read_lit t)
      | _ \<Rightarrow>
@@ -329,8 +376,8 @@ primrec read_pattern :: "nat \<Rightarrow> symtab \<Rightarrow> lexeme list \<Ri
              | PVar m n \<Rightarrow> Some (PAt m n q) | _ \<Rightarrow> None
          }
        | _ \<Rightarrow> (case read_path tab ts of
-           Some (p, []) \<Rightarrow> Some (PCtor p [])
-         | Some (p, [Group Round args]) \<Rightarrow> map_option (PCtor p) (ty_map_options parse (ty_csv args))
+           Some (p, []) \<Rightarrow> Some (PCtor (source_path p) None)
+         | Some (p, [Group Round args]) \<Rightarrow> map_option (PCtor (source_path p) \<circ> Some) (ty_map_options parse (ty_csv args))
          | Some (p, [Group Curly args]) \<Rightarrow>
              (let fields = ty_csv args; rest = (fields \<noteq> [] \<and> last fields = [ty_sym ''..'']);
                   field = (\<lambda>tokens. do {
@@ -339,9 +386,14 @@ primrec read_pattern :: "nat \<Rightarrow> symtab \<Rightarrow> lexeme list \<Ri
                     else if ty_starts (ty_sym '':'') more then map_option (Pair n) (parse (tl more))
                     else None
                   })
-              in map_option (\<lambda>fs. PStruct p fs rest)
+              in map_option (\<lambda>fs. PStruct (source_path p) fs rest)
                    (ty_map_options field (if rest then butlast fields else fields)))
-         | _ \<Rightarrow> None)))"
+         | Some (p, suffix) \<Rightarrow> do {
+             (ts, tail) \<leftarrow> generic_args fuel tab suffix;
+             if ts = [] \<or> \<not> ty_starts (ty_sym ''::'') tail then None
+             else map_option (PAssocUnit (source_path p) ts) (whole (take_name tab) (tl tail))
+           }
+         | None \<Rightarrow> None))))"
 
 definition token_name :: "string \<Rightarrow> lexeme" where "token_name = Atom NameTok"
 

@@ -14,4 +14,8 @@ datatype bop =
 
 datatype range_k = HalfOpen | Closed
 
+definition compound_operator :: "bop \<Rightarrow> bool" where
+  "compound_operator op = (op \<in> {OpAdd, OpSub, OpMul, OpDiv, OpRem,
+    OpBitAnd, OpBitOr, OpBitXor, OpShl, OpShr})"
+
 end

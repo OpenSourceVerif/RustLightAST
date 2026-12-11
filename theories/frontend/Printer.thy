@@ -1,5 +1,5 @@
 theory Printer
-  imports Rust_Syntax
+  imports Expr_Precedence
 begin
 
 fun text_join :: "string \<Rightarrow> string list \<Rightarrow> string" where
@@ -58,7 +58,7 @@ fun lifetime_text :: "symtab \<Rightarrow> lt \<Rightarrow> string" where
 fun ident_text :: "symtab \<Rightarrow> ident \<Rightarrow> string" where
   "ident_text tab (Raw s) = name_text tab s"
 | "ident_text tab (Local s _) = name_text tab s"
-| "ident_text tab (Global p) = path_text tab p"
+| "ident_text tab (Global s target) = name_text tab s"
 | "ident_text tab (Gen n) = ''__rustlight_gen_'' @ decimal_text (index_value n)"
 
 definition angles :: "string list \<Rightarrow> string" where
@@ -78,7 +78,8 @@ primrec type_text :: "symtab \<Rightarrow> ty \<Rightarrow> string" where
 | "type_text tab (TyRc t) = ''::std::rc::Rc'' @ angles [type_text tab t]"
 | "type_text tab (TyDynFn args ret) = ''dyn Fn'' @ parens (comma_join (map (type_text tab) args)) @ '' -> '' @ type_text tab ret"
 | "type_text tab (TyPhantom t) = ''::std::marker::PhantomData'' @ angles [type_text tab t]"
-| "type_text tab (TyAdt p ts) = path_text tab p @ angles (map (type_text tab) ts)"
+| "type_text tab (TyContainer p k t) = path_text tab p @ angles [type_text tab t]"
+| "type_text tab (TyAdt p ts) = path_text tab (written_path p) @ angles (map (type_text tab) ts)"
 | "type_text tab (TySlice t) = enclosure ''['' '']'' (type_text tab t)"
 | "type_text tab (TyArray t n) = enclosure ''['' '']'' (type_text tab t @ ''; '' @ decimal_text n)"
 | "type_text tab (TyVar v) = name_text tab v"
@@ -112,30 +113,50 @@ fun literal_text :: "lit \<Rightarrow> string" where
 | "literal_text (LStr bs) = quoted_bytes False (CHR 0x22) bs"
 | "literal_text (LByteStr bs) = CHR ''b'' # quoted_bytes True (CHR 0x22) bs"
 
-primrec pattern_text :: "symtab \<Rightarrow> pat \<Rightarrow> string" where
-  "pattern_text tab PWild = ''_''"
-| "pattern_text tab (PRawIdent n) = name_text tab n"
-| "pattern_text tab (PVar m x) = mut_text m @ ident_text tab x"
-| "pattern_text tab (PAt m x p) = mut_text m @ ident_text tab x @ '' @ '' @ parens (pattern_text tab p)"
-| "pattern_text tab (PLit l) = literal_text l"
-| "pattern_text tab (PRef m p) = ''&'' @ mut_text m @ parens (pattern_text tab p)"
-| "pattern_text tab (PTuple ps) = tuple_text (map (pattern_text tab) ps)"
-| "pattern_text tab (PCtor p ps) = path_text tab p @
-      (if ps = [] then [] else parens (comma_join (map (pattern_text tab) ps)))"
-| "pattern_text tab (PStruct p fs rest) = path_text tab p @ '' '' @ braces
+definition turbofish :: "symtab \<Rightarrow> ty list \<Rightarrow> string" where
+  "turbofish tab ts = (if ts = [] then [] else ''::'' @ angles (map (type_text tab) ts))"
+
+definition assoc_path_text :: "symtab \<Rightarrow> path_ref \<Rightarrow> ty list \<Rightarrow> sym_id \<Rightarrow> string" where
+  "assoc_path_text tab p ts n = path_text tab (written_path p) @ turbofish tab ts @ ''::'' @ name_text tab n"
+
+primrec pattern_text_in :: "symtab \<Rightarrow> bool \<Rightarrow> pat \<Rightarrow> string" where
+  "pattern_text_in tab nested PWild = ''_''"
+| "pattern_text_in tab nested (PRawIdent n) = name_text tab n"
+| "pattern_text_in tab nested (PVar m x) = mut_text m @ ident_text tab x"
+| "pattern_text_in tab nested (PAt m x p) = mut_text m @ ident_text tab x @ '' @ '' @ parens (pattern_text_in tab False p)"
+| "pattern_text_in tab nested (PLit l) = literal_text l"
+| "pattern_text_in tab nested (PRef m p) = ''&'' @ mut_text m @ parens (pattern_text_in tab False p)"
+| "pattern_text_in tab nested (PTuple ps) = tuple_text (map (pattern_text_in tab False) ps)"
+| "pattern_text_in tab nested (PAssocUnit p ts n) = assoc_path_text tab p ts n"
+| "pattern_text_in tab nested (PCtor p ps) = path_text tab (written_path p) @
+      case_option [] (parens \<circ> comma_join) (map_option (map (pattern_text_in tab False)) ps)"
+| "pattern_text_in tab nested (PStruct p fs rest) = path_text tab (written_path p) @ '' '' @ braces
       (comma_join (map (\<lambda>(n,s). name_text tab n @ '': '' @ s)
-         (map (map_prod id (pattern_text tab)) fs) @ (if rest then [''..''] else [])))"
-| "pattern_text tab (POr ps) = text_join '' | '' (map (pattern_text tab) ps)"
-| "pattern_text tab (PRange lo kind hi) = optional_text [] literal_text lo @
+         (map (map_prod id (pattern_text_in tab False)) fs) @ (if rest then [''..''] else [])))"
+| "pattern_text_in tab nested (POr ps) = (let alternatives = text_join '' | '' (map (pattern_text_in tab True) ps)
+      in if nested then parens alternatives else alternatives)"
+| "pattern_text_in tab nested (PRange lo kind hi) = optional_text [] literal_text lo @
     (case kind of HalfOpen \<Rightarrow> ''..'' | Closed \<Rightarrow> ''..='') @ optional_text [] literal_text hi"
+
+definition pattern_text :: "symtab \<Rightarrow> pat \<Rightarrow> string" where
+  "pattern_text tab p = pattern_text_in tab False p"
 
 fun derive_text :: "derive \<Rightarrow> string" where
   "derive_text DClone = ''Clone''" | "derive_text DCopy = ''Copy''"
 | "derive_text DPartialEq = ''PartialEq''" | "derive_text DEq = ''Eq''" | "derive_text DDebug = ''Debug''"
 
+fun lint_path_text :: "lint_path \<Rightarrow> string" where
+  "lint_path_text (LintPath ps) = text_join ''::'' ps"
+
+fun lint_text :: "lint_settings \<Rightarrow> string" where
+  "lint_text (LintSettings ps reason) = ''allow'' @ parens
+    (comma_join (map lint_path_text ps @ case_option [] (\<lambda>s.
+       [''reason = '' @ quoted_bytes False (CHR 0x22) s]) reason))"
+
 fun attr_text :: "attr \<Rightarrow> string" where
   "attr_text Inline = ''#[inline]'' @ newline"
 | "attr_text (Derive ds) = ''#[derive'' @ parens (comma_join (map derive_text ds)) @ '']'' @ newline"
+| "attr_text (Allow spec) = ''#['' @ lint_text spec @ '']'' @ newline"
 
 fun bound_text :: "symtab \<Rightarrow> bound \<Rightarrow> string" where
   "bound_text tab (BTrait p ts) = path_text tab p @ angles (map (type_text tab) ts)"
@@ -157,7 +178,7 @@ definition where_text :: "symtab \<Rightarrow> wpred list \<Rightarrow> string" 
 
 fun signature_text :: "symtab \<Rightarrow> fn_sig \<Rightarrow> string" where
   "signature_text tab (FnSig n gs args ret ws) = ''fn '' @ name_text tab n @ angles (map (gparam_text tab) gs) @
-    parens (comma_join (map (\<lambda>(p,t). pattern_text tab p @ '': '' @ type_text tab t) args)) @
+    parens (comma_join (map (\<lambda>(p,t). pattern_text_in tab True p @ '': '' @ type_text tab t) args)) @
     optional_text '' -> '' (type_text tab) ret @ where_text tab ws"
 
 fun member_text :: "symtab \<Rightarrow> member \<Rightarrow> string" where
@@ -167,9 +188,6 @@ fun member_text :: "symtab \<Rightarrow> member \<Rightarrow> string" where
 fun unary_text :: "uop \<Rightarrow> string" where
   "unary_text OpNeg = ''-''" | "unary_text OpNot = ''!''" | "unary_text OpDeref = ''*''"
 
-definition turbofish :: "symtab \<Rightarrow> ty list \<Rightarrow> string" where
-  "turbofish tab ts = (if ts = [] then [] else ''::'' @ angles (map (type_text tab) ts))"
-
 definition parenthesize :: "nat \<Rightarrow> nat \<Rightarrow> string \<Rightarrow> string" where
   "parenthesize context_prec prec s = (if context_prec > prec then parens s else s)"
 
@@ -177,7 +195,20 @@ definition else_text :: "expr option \<Rightarrow> string option \<Rightarrow> s
   "else_text alt printed = (case printed of None \<Rightarrow> []
     | Some s \<Rightarrow> '' else '' @
         (case alt of Some (Expr (EIf _ _ _) _) \<Rightarrow> s
+         | Some (Expr (EIfLet _ _ _ _) _) \<Rightarrow> s
+         | Some (Expr (EIfLetChain _ _ _) _) \<Rightarrow> s
          | Some (Expr (EBlock _) _) \<Rightarrow> s | _ \<Rightarrow> braces s))"
+
+definition if_clause_text :: "symtab \<Rightarrow> pat option \<times> string \<Rightarrow> string" where
+  "if_clause_text tab clause = (case clause of (p,s) \<Rightarrow>
+     case_option [] (\<lambda>p. ''let '' @ pattern_text tab p @ '' = '') p @ parens s)"
+
+text \<open>A cast at the right edge of the left operand can make Rust read
+  a following less-than or left-shift token as generic arguments.\<close>
+fun ends_in_cast :: "expr \<Rightarrow> bool" where
+  "ends_in_cast (Expr (ECast _ _) _) = True"
+| "ends_in_cast (Expr (EBinOp _ _ r) _) = ends_in_cast r"
+| "ends_in_cast _ = False"
 
 primrec expression_text :: "symtab \<Rightarrow> nat \<Rightarrow> expr \<Rightarrow> string"
 and expression_kind_text :: "symtab \<Rightarrow> nat \<Rightarrow> ekind \<Rightarrow> string"
@@ -188,12 +219,13 @@ and function_text :: "symtab \<Rightarrow> fn_decl \<Rightarrow> string" where
   "expression_text tab context_prec (Expr k annotation) = expression_kind_text tab context_prec k"
 | "expression_kind_text tab context_prec (ELit l) = literal_text l"
 | "expression_kind_text tab context_prec (EVar x) = ident_text tab x"
-| "expression_kind_text tab context_prec (EPath p ts) = path_text tab p @ turbofish tab ts"
+| "expression_kind_text tab context_prec (EPath p ts) = path_text tab (written_path p) @ turbofish tab ts"
+| "expression_kind_text tab context_prec (EAssocPath p ts n) = assoc_path_text tab p ts n"
 | "expression_kind_text tab context_prec (ETuple es) = tuple_text (map (expression_text tab 0) es)"
 | "expression_kind_text tab context_prec (EArray es) = enclosure ''['' '']'' (comma_join (map (expression_text tab 0) es))"
-| "expression_kind_text tab context_prec (ECtor p ts es) = path_text tab p @ turbofish tab ts @
+| "expression_kind_text tab context_prec (ECtor p ts es) = path_text tab (written_path p) @ turbofish tab ts @
     (if es = [] then [] else parens (comma_join (map (expression_text tab 0) es)))"
-| "expression_kind_text tab context_prec (EStruct p ts fs) = parenthesize context_prec 0 (path_text tab p @ turbofish tab ts @
+| "expression_kind_text tab context_prec (EStruct p ts fs) = parenthesize context_prec 0 (path_text tab (written_path p) @ turbofish tab ts @
     '' '' @ braces (comma_join (map (\<lambda>(n,s). name_text tab n @ '': '' @ s)
        (map (map_prod id (expression_text tab 0)) fs))))"
 | "expression_kind_text tab context_prec (EField e f) = parenthesize context_prec postfix_precedence
@@ -204,7 +236,9 @@ and function_text :: "symtab \<Rightarrow> fn_decl \<Rightarrow> string" where
     (unary_text op @ expression_text tab unary_precedence e)"
 | "expression_kind_text tab context_prec (EBinOp op l r) =
     (let (token, p) = write_operator op;
-         lhs = expression_text tab (if p = 4 then Suc p else p) l
+         protect_cast = ((op = OpLt \<or> op = OpShl) \<and> ends_in_cast l);
+         lhs = expression_text tab (if protect_cast then Suc cast_precedence
+                                    else if p = 4 then Suc p else p) l
      in parenthesize context_prec p (lhs @ '' '' @ token @ '' '' @ expression_text tab (Suc p) r))"
 | "expression_kind_text tab context_prec (ECast e t) = parenthesize context_prec cast_precedence
     (expression_text tab cast_precedence e @ '' as '' @ type_text tab t)"
@@ -220,28 +254,42 @@ and function_text :: "symtab \<Rightarrow> fn_decl \<Rightarrow> string" where
 | "expression_kind_text tab context_prec (ETraitCall tr t s ts args) = parenthesize context_prec postfix_precedence
     (enclosure ''<'' ''>'' (type_text tab t @ '' as '' @ path_text tab tr) @ ''::'' @
        name_text tab s @ turbofish tab ts @ parens (comma_join (map (expression_text tab 0) args)))"
-| "expression_kind_text tab context_prec (EBoxNew e) = ''::std::boxed::Box::new'' @ parens (expression_text tab 0 e)"
-| "expression_kind_text tab context_prec (ERcNew e) = ''::std::rc::Rc::new'' @ parens (expression_text tab 0 e)"
+| "expression_kind_text tab context_prec (EIdentity p ts e) = parenthesize context_prec postfix_precedence
+    (path_text tab p @ turbofish tab ts @ parens (expression_text tab 0 e))"
+| "expression_kind_text tab context_prec (EBoxNew p e) =
+    case_option ''::std::boxed::Box::new'' (path_text tab) p @ parens (expression_text tab 0 e)"
+| "expression_kind_text tab context_prec (ERcNew p e) =
+    case_option ''::std::rc::Rc::new'' (path_text tab) p @ parens (expression_text tab 0 e)"
 | "expression_kind_text tab context_prec (EPanic msg) = ''panic!'' @
-    parens (optional_text [] (quoted_bytes False (CHR 0x22)) msg)"
+    parens (optional_text [] (source_chars \<circ> macro_literal_spelling) msg)"
 | "expression_kind_text tab context_prec (EClosure moved args ret body) = parenthesize context_prec 0
     ((if moved then ''move '' else []) @ ''|'' @ comma_join
-      (map (\<lambda>(p,t). pattern_text tab p @ optional_text '': '' (type_text tab) t) args) @ ''|'' @
+      (map (\<lambda>(p,t). pattern_text_in tab True p @ optional_text '': '' (type_text tab) t) args) @ ''|'' @
       optional_text '' -> '' (type_text tab) ret @ '' '' @ expression_text tab 0 body)"
-| "expression_kind_text tab context_prec (EBlock b) = block_text tab b"
+| "expression_kind_text tab context_prec (EBlock b) = parenthesize context_prec 0 (block_text tab b)"
 | "expression_kind_text tab context_prec (EIf c yes alt) = parenthesize context_prec 0
     (''if '' @ parens (expression_text tab 0 c) @ '' '' @ block_text tab yes @
       else_text alt (map_option (expression_text tab 0) alt))"
+| "expression_kind_text tab context_prec (EIfLet p e yes alt) = parenthesize context_prec 0
+    (''if let '' @ pattern_text tab p @ '' = '' @ parens (expression_text tab 0 e) @ '' '' @ block_text tab yes @
+      else_text alt (map_option (expression_text tab 0) alt))"
+| "expression_kind_text tab context_prec (EIfLetChain cs yes alt) = parenthesize context_prec 0
+    (''if '' @ text_join '' && '' (map (if_clause_text tab) (map (map_prod id (expression_text tab 0)) cs)) @
+      '' '' @ block_text tab yes @ else_text alt (map_option (expression_text tab 0) alt))"
 | "expression_kind_text tab context_prec (EMatch e arms) = parenthesize context_prec 0
     (''match '' @ parens (expression_text tab 0 e) @ '' '' @ braces (comma_join (map (arm_text tab) arms)))"
 | "expression_kind_text tab context_prec (ELoop b) = parenthesize context_prec 0 (''loop '' @ block_text tab b)"
+| "expression_kind_text tab context_prec (EWhile c b) = parenthesize context_prec 0
+    (''while '' @ parens (expression_text tab 0 c) @ '' '' @ block_text tab b)"
 | "expression_kind_text tab context_prec (EAssign l r) = parenthesize context_prec 1
     (expression_text tab 2 l @ '' = '' @ expression_text tab 1 r)"
+| "expression_kind_text tab context_prec (EAssignOp op l r) = parenthesize context_prec 1
+    (expression_text tab 2 l @ '' '' @ fst (write_operator op) @ ''= '' @ expression_text tab 1 r)"
 | "arm_text tab (Arm p g body) = pattern_text tab p @ case_option [] (append '' if '') (map_option (expression_text tab 0) g) @
     '' => '' @ expression_text tab 0 body"
 | "block_text tab (Body ss tail) = braces (text_join '' '' (map (statement_text tab) ss @
      case_option [] (\<lambda>x. [x]) (map_option (expression_text tab 0) tail)))"
-| "statement_text tab (SLet p t init) = ''let '' @ pattern_text tab p @
+| "statement_text tab (SLet p t init) = ''let '' @ pattern_text_in tab True p @
     optional_text '': '' (type_text tab) t @ case_option [] (append '' = '') (map_option (expression_text tab 0) init) @ '';''"
 | "statement_text tab (SExpr e semi) = expression_text tab 0 e @ (if semi then '';'' else [])"
 | "statement_text tab (SReturn e) = ''return'' @ case_option [] (append '' '') (map_option (expression_text tab 0) e) @ '';''"
@@ -289,6 +337,9 @@ primrec item_text :: "symtab \<Rightarrow> item \<Rightarrow> string" where
 | "item_text tab (IUse v tree) = vis_text v @ ''use '' @ use_text tab tree @ '';''"
 | "item_text tab (IMod v n xs) = vis_text v @ ''mod '' @ name_text tab n @
     case_option '';'' (\<lambda>items. '' '' @ braces (text_join newline items)) (map_option (map (item_text tab)) xs)"
+| "item_text tab (IAttributed attrs i) = concat (map attr_text attrs) @ item_text tab i"
+| "item_text tab (IModuleLints lints xs) =
+    text_join (newline @ newline) (map (\<lambda>spec. ''#!['' @ lint_text spec @ '']'') lints @ map (item_text tab) xs)"
 
 fun print_module :: "symtab \<Rightarrow> module \<Rightarrow> byte list" where
   "print_module tab (Module p xs) = source_bytes (text_join (newline @ newline) (map (item_text tab) xs) @ newline)"

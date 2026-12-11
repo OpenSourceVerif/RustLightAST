@@ -1,0 +1,211 @@
+// This matrix covers rustc hir_typeck plus static writability.
+// Borrowck-only rejections (moves, exclusive borrowed aliases, lifetimes and
+// control-flow initialization) are outside this matrix. rustc checks those
+// rules and the RustLight evaluator can get stuck on moved or empty slots.
+// name | rustc | RustLight
+// Each row starts a separate Rust crate. ACCEPT/REJECT are assertions.
+=== cross_statement | ACCEPT | ACCEPT
+fn f() { let x = 1; let y: u8 = x; }
+=== cross_statement_box | ACCEPT | ACCEPT
+fn f() { let x = Box::new(1); let y: Box<u8> = x; }
+=== cross_statement_rc | ACCEPT | ACCEPT
+fn f() { let x = std::rc::Rc::new(1); let y: std::rc::Rc<u8> = x; }
+=== tuple_pattern | ACCEPT | ACCEPT
+fn f() { let (x, y) = (1, true); let z: u8 = x; }
+=== range_pattern | ACCEPT | ACCEPT
+fn f() -> bool { match 1 { 0u8..=2 => true, _ => false } }
+=== range_pattern_overflow | REJECT | REJECT
+fn f(x: u8) -> bool { match x { 0..=256u8 => true, _ => false } }
+=== fallback_sum | ACCEPT | ACCEPT
+fn f() { let _ = 200 + 100; }
+=== fallback_binding | ACCEPT | ACCEPT
+fn f() { let y = 1; }
+=== cast_literal_hint | ACCEPT | ACCEPT
+fn f() -> u8 { 1 as u8 }
+=== cast_unary_hint | ACCEPT | ACCEPT
+fn f() -> i8 { -128 as i8 }
+=== cast_block_hint | ACCEPT | ACCEPT
+fn f() -> u8 { ({ 1 }) as u8 }
+=== fallback_cast_arithmetic | ACCEPT | ACCEPT
+fn f() -> u8 { (1 + 2) as u8 }
+=== fallback_cast_binding | ACCEPT | ACCEPT
+fn f() -> u8 { let x = 1; x as u8 }
+=== cast_literal_overflow | REJECT | REJECT
+fn f() -> u8 { 256 as u8 }
+=== cast_unsigned_negation | REJECT | REJECT
+fn f() -> u8 { -1 as u8 }
+=== fallback_shift | ACCEPT | ACCEPT
+fn f() -> u8 { 1u8 << 2 }
+=== shift_left_context | ACCEPT | ACCEPT
+fn f() -> u8 { 1 << 2 }
+=== shift_heterogeneous | ACCEPT | ACCEPT
+fn f() -> u16 { 1u16 >> 2u8 }
+=== comparison_left | ACCEPT | ACCEPT
+fn f() -> bool { 1 < 2u8 }
+=== comparison_right | ACCEPT | ACCEPT
+fn f() -> bool { 2u8 >= 1 }
+=== boolean_logic | ACCEPT | ACCEPT
+fn f() -> bool { true && !false }
+=== if_forward | ACCEPT | ACCEPT
+fn f(c: bool) { let x = if c { 1 } else { 2u8 }; }
+=== if_reverse | ACCEPT | ACCEPT
+fn f(c: bool) { let x = if c { 1u8 } else { 2 }; }
+=== if_context_after | ACCEPT | ACCEPT
+fn f(c: bool) { let x = if c { 1 } else { 2 }; let y: u8 = x; }
+=== if_let_forward | ACCEPT | ACCEPT
+enum E { Val, Empty }
+fn f(e: E) { let x = if let E::Val = e { 1 } else { 2u8 }; }
+=== if_let_reverse | ACCEPT | ACCEPT
+enum E { Val, Empty }
+fn f(e: E) { let x = if let E::Val = e { 1u8 } else { 2 }; }
+=== match_forward | ACCEPT | ACCEPT
+fn f(c: bool) { let x = match c { true => 1, false => 2u8 }; }
+=== match_reverse | ACCEPT | ACCEPT
+fn f(c: bool) { let x = match c { true => 1u8, false => 2 }; }
+=== match_infers_scrutinee | ACCEPT | ACCEPT
+fn f() -> bool { match 1 { 0u8 => true, _ => false } }
+=== match_constructor | ACCEPT | ACCEPT
+enum E { Val(u8) }
+fn f() -> u8 { match E::Val(1) { E::Val(x) => x } }
+=== if_panic | ACCEPT | ACCEPT
+fn f(c: bool) { let x = if c { panic!() } else { 1u8 }; }
+=== if_return | ACCEPT | ACCEPT
+fn f(c: bool) -> u8 { if c { 1 } else { return 2; } }
+=== all_diverge | ACCEPT | ACCEPT
+fn f(c: bool) -> ! { if c { panic!() } else { panic!() } }
+=== match_panic | ACCEPT | ACCEPT
+fn f(c: bool) -> u8 { match c { true => panic!(), false => 1 } }
+=== clone_borrowed_literal | ACCEPT | ACCEPT
+fn f() -> u8 { (&1).clone() }
+=== clone_constrains_earlier_binding | ACCEPT | ACCEPT
+fn f() { let x = 1; let y = x.clone(); let z: u8 = y; }
+=== clone_shared | ACCEPT | ACCEPT
+#[derive(Clone)] struct S;
+fn f(x: &S) -> S { x.clone() }
+=== clone_mut | ACCEPT | ACCEPT
+#[derive(Clone)] struct S;
+fn f(x: &mut S) -> S { x.clone() }
+=== clone_shared_shared | ACCEPT | ACCEPT
+fn f(x: &&u8) { let y = x.clone(); }
+=== clone_shared_mut | ACCEPT | ACCEPT
+fn f(x: &&mut u8) { let y = x.clone(); }
+=== clone_shared_no_clone | ACCEPT | ACCEPT
+struct S;
+fn f(x: &S) -> &S { x.clone() }
+=== clone_mut_no_clone | REJECT | REJECT
+struct S;
+fn f(x: &mut S) { let y = x.clone(); }
+=== clone_box | ACCEPT | ACCEPT
+fn f() -> Box<u8> { let x = Box::new(1); x.clone() }
+=== clone_rc | ACCEPT | ACCEPT
+fn f() -> std::rc::Rc<u8> { let x = std::rc::Rc::new(1); x.clone() }
+=== box_deref | ACCEPT | ACCEPT
+fn f() -> u8 { let x = Box::new(1); *x }
+=== tuple_field | ACCEPT | ACCEPT
+fn f() -> u8 { let x = (1, false); x.0 }
+=== independent_local_function | ACCEPT | ACCEPT
+fn f() -> u8 { fn g() { let x = 1; } let x = 1; g(); x }
+=== typed_uninitialized_let | ACCEPT | ACCEPT
+fn f() -> u8 { let x: u8; x = 1; x }
+=== negative_i8_min | ACCEPT | ACCEPT
+fn f() -> i8 { -128i8 }
+=== negative_i8_min_context | ACCEPT | ACCEPT
+fn f() -> i8 { -128 }
+=== negative_i32_min_fallback | ACCEPT | ACCEPT
+fn f() { let x = -2147483648; }
+=== positive_u8_max | ACCEPT | ACCEPT
+fn f() -> u8 { 255 }
+=== positive_usize_max | ACCEPT | ACCEPT
+fn f() -> usize { 18446744073709551615usize }
+=== isize_min | ACCEPT | ACCEPT
+fn f() -> isize { -9223372036854775808isize }
+=== usize_overflow | REJECT | REJECT
+fn f() -> usize { 18446744073709551616usize }
+=== signed_positive_overflow | REJECT | REJECT
+fn f() { let _: i8 = 128; }
+=== signed_negative_overflow | REJECT | REJECT
+fn f() -> i8 { -129 }
+=== negating_unsigned | REJECT | REJECT
+fn f() -> u8 { -1u8 }
+=== dead_branch_overflow | REJECT | REJECT
+fn f() -> u8 { if false { 256u8 } else { 0 } }
+=== fallback_overflow | REJECT | REJECT
+fn f() { let x = 2147483648; }
+=== pattern_overflow | REJECT | REJECT
+fn f(x: u8) -> bool { match x { 256u8 => true, _ => false } }
+=== incompatible_branch | REJECT | REJECT
+fn f(c: bool) { let x = if c { 1u8 } else { false }; }
+=== incompatible_arithmetic | REJECT | REJECT
+fn f() { let x = 1u8 + 2u16; }
+=== inherent_clone | ACCEPT | REJECT
+#[derive(Clone)] struct S;
+impl S { fn clone(self: &S) -> S { panic!() } }
+fn f(s: S) -> S { s.clone() }
+=== inherent_clone_table_guard | ACCEPT | REJECT
+#[derive(Clone)] struct S;
+impl S { fn clone(x: &S) -> S { panic!() } }
+fn f(s: S) -> S { s.clone() }
+=== inherent_clone_control | ACCEPT | ACCEPT
+#[derive(Clone)] struct S;
+impl S { fn clone(x: &S) -> S { panic!() } }
+fn f(s: S) -> S { s }
+=== conservative_mut_to_shared | ACCEPT | REJECT
+fn g(x: &u32) {}
+fn f(x: &mut u32) { g(x); }
+=== conservative_match_ergonomics | ACCEPT | REJECT
+enum Opt { Val(u8) }
+fn f(r: &Opt) -> u8 { match r { Opt::Val(v) => *v } }
+=== conservative_bare_let | ACCEPT | REJECT
+fn f() { let x; x = 1u8; }
+=== unconstrained_non_integer | REJECT | REJECT
+fn f() { let x: Box<_>; }
+=== const_initializer | ACCEPT | ACCEPT
+const VALUE: u8 = if true { 1 } else { 2u8 };
+fn f() -> u8 { VALUE }
+=== nested_clone | ACCEPT | ACCEPT
+fn f() -> Box<Box<u8>> { let x = Box::new(Box::new(1)); x.clone() }
+=== clone_explicit_mut_borrow | ACCEPT | ACCEPT
+fn f() -> u8 { let mut x = 1; (&mut x).clone() }
+=== diverging_else | ACCEPT | ACCEPT
+fn f(c: bool) -> u8 { if c { 1 } else { panic!() } }
+=== assign_mut_local | ACCEPT | ACCEPT
+fn f() -> u8 { let mut x = 1; x = 2; x }
+=== assign_mut_ref | ACCEPT | ACCEPT
+fn f(r: &mut u8) { *r = 2; }
+=== assign_mut_box | ACCEPT | ACCEPT
+fn f() -> u8 { let mut b = Box::new(1); *b = 2; *b }
+=== assign_mut_tuple_field | ACCEPT | ACCEPT
+fn f() -> u8 { let mut p = (1, false); p.0 = 2; p.0 }
+=== assign_mut_ref_field | ACCEPT | ACCEPT
+fn f(r: &mut (u8, u8)) { r.0 = 1; }
+=== assign_immut_local | REJECT | REJECT
+fn f() { let x = 1u8; x = 2; }
+=== assign_immut_param | REJECT | REJECT
+fn f(x: u8) { x = 1; }
+=== assign_shared_ref | REJECT | REJECT
+fn f(r: &u8) { *r = 1; }
+=== assign_shared_ref_field | REJECT | REJECT
+fn f(r: &(u8, u8)) { r.0 = 1; }
+=== assign_through_rc | REJECT | REJECT
+fn f() { let mut r = std::rc::Rc::new((1u8, false)); r.0 = 2; }
+=== assign_nested_shared_ref_field | REJECT | REJECT
+fn f(r: &mut &(u8, u8)) { r.0 = 1; }
+=== assign_immut_box | REJECT | REJECT
+fn f() { let b = Box::new(1u8); *b = 2; }
+=== assign_immut_tuple_field | REJECT | REJECT
+fn f() { let p = (1u8, false); p.0 = 2; }
+=== compound_assign_uninit | REJECT | REJECT
+fn f() { let x: u8; x += 1; }
+=== assign_second_immutable_init | REJECT | REJECT
+fn f() { let x: u8; x = 1; x = 2; }
+=== assign_immutable_match_binding | REJECT | REJECT
+fn f() { match 1u8 { x => { x = 2; } } }
+=== assign_immutable_if_let_binding | REJECT | REJECT
+enum E { V(u8) }
+fn f(e: E) { if let E::V(x) = e { x = 2; } }
+=== assign_through_nested_shared_deref | REJECT | REJECT
+fn f(r: &&mut u8) { **r = 1; }
+=== assign_owned_box_mut_reference | ACCEPT | ACCEPT
+fn f(r: Box<&mut u8>) { **r = 1; }
+=== assign_borrowed_box_mut_reference | REJECT | REJECT
+fn f(r: &Box<&mut u8>) { ***r = 1; }

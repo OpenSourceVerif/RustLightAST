@@ -5,19 +5,14 @@ begin
 fun typeof_expr :: "expr \<Rightarrow> ty option" where
   "typeof_expr (Expr k ann) = ann"
 
-definition mk_if_let :: "pat \<Rightarrow> expr \<Rightarrow> blk \<Rightarrow> blk \<Rightarrow> expr" where
-  "mk_if_let p e yes no = Expr (EMatch e
-    [Arm p None (Expr (EBlock yes) None), Arm PWild None (Expr (EBlock no) None)]) None"
-
 definition mk_add_assign :: "ident \<Rightarrow> expr \<Rightarrow> expr" where
-  "mk_add_assign x rhs =
-    (let lhs = Expr (EVar x) None in Expr (EAssign lhs (Expr (EBinOp OpAdd lhs rhs) None)) None)"
+  "mk_add_assign x rhs = Expr (EAssignOp OpAdd (Expr (EVar x) None) rhs) None"
 
 fun mk_while :: "expr \<Rightarrow> blk \<Rightarrow> expr" where
   "mk_while c (Body ss tail) =
     (let stop = Expr (EBlock (Body [SBreak] None)) None;
          test = Expr (EIf c (Body [] None) (Some stop)) None
-     in Expr (ELoop (Body (SExpr test False # ss) tail)) None)"
+     in Expr (ELoop (Body (SExpr test True # ss) tail)) None)"
 
 text \<open>This syntactic gate can run both before and after elaboration. Empty
   annotation slots are allowed. A filled slot must use a supported type.
@@ -32,6 +27,7 @@ fun wf_mono_ty :: "ty \<Rightarrow> bool" where
 | "wf_mono_ty (TyRef l m t) = wf_mono_ty t"
 | "wf_mono_ty (TyBox t) = wf_mono_ty t"
 | "wf_mono_ty (TyRc t) = wf_mono_ty t"
+| "wf_mono_ty (TyContainer p k t) = (k \<noteq> CPhantom \<and> wf_mono_ty t)"
 | "wf_mono_ty (TyAdt path ts) = (ts = [])"
 | "wf_mono_ty _ = False"
 
@@ -57,7 +53,8 @@ fun wf_mono_pat :: "pat \<Rightarrow> bool" where
 | "wf_mono_pat (PLit l) = (wf_mono_lit l)"
 | "wf_mono_pat (PRef m p) = (wf_mono_pat p)"
 | "wf_mono_pat (PTuple ps) = (list_all wf_mono_pat ps)"
-| "wf_mono_pat (PCtor path ps) = (list_all wf_mono_pat ps)"
+| "wf_mono_pat (PCtor path ps) = all_opt (list_all wf_mono_pat) ps"
+| "wf_mono_pat (PAssocUnit p ts n) = False"
 | "wf_mono_pat (PStruct path fs rest) = (list_all (\<lambda>(s,x). wf_mono_pat x) fs)"
 | "wf_mono_pat (POr ps) = (list_all wf_mono_pat ps)"
 | "wf_mono_pat (PRange lo k hi) = (all_opt wf_mono_lit lo \<and> all_opt wf_mono_lit hi)"
@@ -70,16 +67,34 @@ primrec wf_mono_fields :: "fields \<Rightarrow> bool" where
 primrec wf_mono_fn_sig :: "fn_sig \<Rightarrow> bool" where
   "wf_mono_fn_sig (FnSig s gs args ret ws) = (gs = [] \<and> list_all (\<lambda>(p,t). wf_mono_pat p \<and> wf_mono_ty t) args \<and> all_opt wf_mono_ty ret \<and> ws = [])"
 
+text \<open>A resolved function or tuple constructor has a callable signature
+  in its expression annotation. Source-level dynamic function types remain
+  outside the monomorphic declaration fragment.\<close>
+
+fun wf_mono_lint :: "lint_settings \<Rightarrow> bool" where
+  "wf_mono_lint (LintSettings ps _) = (LintPath [''overflowing_literals''] \<notin> set ps)"
+
+fun wf_mono_attr :: "attr \<Rightarrow> bool" where
+  "wf_mono_attr (Allow spec) = wf_mono_lint spec"
+| "wf_mono_attr _ = True"
+
+definition mono_annotation :: "ekind \<Rightarrow> ty \<Rightarrow> bool" where
+  "mono_annotation k t = (case t of TyDynFn args ret \<Rightarrow>
+    (case k of EVar (Global _ _) \<Rightarrow> True | EPath _ [] \<Rightarrow> True | _ \<Rightarrow> False)
+     \<and> list_all wf_mono_ty args \<and> wf_mono_ty ret
+   | _ \<Rightarrow> wf_mono_ty t)"
+
 fun wf_mono_expr :: "expr \<Rightarrow> bool"
 and wf_mono_ekind :: "ekind \<Rightarrow> bool"
 and wf_mono_arm :: "arm \<Rightarrow> bool"
 and wf_mono_blk :: "blk \<Rightarrow> bool"
 and wf_mono_stmt :: "stmt \<Rightarrow> bool"
 and wf_mono_fn_decl :: "fn_decl \<Rightarrow> bool" where
-  "wf_mono_expr (Expr k ann) = (wf_mono_ekind k \<and> all_opt wf_mono_ty ann)"
+  "wf_mono_expr (Expr k ann) = (wf_mono_ekind k \<and> all_opt (mono_annotation k) ann)"
 | "wf_mono_ekind (ELit l) = (wf_mono_lit l)"
 | "wf_mono_ekind (EVar x) = (True)"
 | "wf_mono_ekind (EPath path ts) = (ts = [])"
+| "wf_mono_ekind (EAssocPath p ts n) = False"
 | "wf_mono_ekind (ETuple es) = (list_all wf_mono_expr es)"
 | "wf_mono_ekind (EArray es) = (False)"
 | "wf_mono_ekind (ECtor path ts es) = (ts = [] \<and> list_all wf_mono_expr es)"
@@ -93,15 +108,21 @@ and wf_mono_fn_decl :: "fn_decl \<Rightarrow> bool" where
 | "wf_mono_ekind (ECall e ts args) = (wf_mono_expr e \<and> ts = [] \<and> list_all wf_mono_expr args)"
 | "wf_mono_ekind (EMethod e s ts args target) = (wf_mono_expr e \<and> ts = [] \<and> s = SYM_CLONE \<and> args = [])"
 | "wf_mono_ekind (ETraitCall tr t s ts args) = (False)"
-| "wf_mono_ekind (EBoxNew e) = (wf_mono_expr e)"
-| "wf_mono_ekind (ERcNew e) = (wf_mono_expr e)"
+| "wf_mono_ekind (EIdentity p ts e) = (length ts \<le> 1 \<and> list_all wf_mono_ty ts \<and> wf_mono_expr e)"
+| "wf_mono_ekind (EBoxNew p e) = (wf_mono_expr e)"
+| "wf_mono_ekind (ERcNew p e) = (wf_mono_expr e)"
 | "wf_mono_ekind (EPanic msg) = (True)"
 | "wf_mono_ekind (EClosure mv args ret e) = (False)"
 | "wf_mono_ekind (EBlock b) = (wf_mono_blk b)"
 | "wf_mono_ekind (EIf c b alt) = (wf_mono_expr c \<and> wf_mono_blk b \<and> all_opt wf_mono_expr alt)"
+| "wf_mono_ekind (EIfLet p c b alt) =
+     (wf_mono_pat p \<and> wf_mono_expr c \<and> wf_mono_blk b \<and> all_opt wf_mono_expr alt)"
+| "wf_mono_ekind (EIfLetChain cs b alt) = False"
 | "wf_mono_ekind (EMatch e arms) = (wf_mono_expr e \<and> list_all wf_mono_arm arms)"
 | "wf_mono_ekind (ELoop b) = (False)"
+| "wf_mono_ekind (EWhile c b) = False"
 | "wf_mono_ekind (EAssign e rhs) = (wf_mono_expr e \<and> wf_mono_expr rhs)"
+| "wf_mono_ekind (EAssignOp op e rhs) = (compound_operator op \<and> wf_mono_expr e \<and> wf_mono_expr rhs)"
 | "wf_mono_arm (Arm p guard e) = (wf_mono_pat p \<and> all_opt wf_mono_expr guard \<and> wf_mono_expr e)"
 | "wf_mono_blk (Body ss tail) = (list_all wf_mono_stmt ss \<and> all_opt wf_mono_expr tail)"
 | "wf_mono_stmt (SLet p ann init) = (wf_mono_pat p \<and> all_opt wf_mono_ty ann \<and> all_opt wf_mono_expr init)"
@@ -110,18 +131,21 @@ and wf_mono_fn_decl :: "fn_decl \<Rightarrow> bool" where
 | "wf_mono_stmt SBreak = (False)"
 | "wf_mono_stmt SContinue = (False)"
 | "wf_mono_stmt (SLocalFn f) = (wf_mono_fn_decl f)"
-| "wf_mono_fn_decl (FnDecl attrs v sig b) = (wf_mono_fn_sig sig \<and> wf_mono_blk b)"
+| "wf_mono_fn_decl (FnDecl attrs v sig b) = (list_all wf_mono_attr attrs \<and> wf_mono_fn_sig sig \<and> wf_mono_blk b)"
 
 fun wf_mono_item :: "item \<Rightarrow> bool" where
   "wf_mono_item (IFn f) = (wf_mono_fn_decl f)"
 | "wf_mono_item (IStruct attrs v s gs ws fs) = (gs = [] \<and> ws = [] \<and> wf_mono_fields fs)"
 | "wf_mono_item (IEnum attrs v s gs ws variants) = (gs = [] \<and> ws = [] \<and> list_all (\<lambda>(s,fs). wf_mono_fields fs) variants)"
 | "wf_mono_item (ITrait attrs v tr gs bs ws sigs) = (False)"
-| "wf_mono_item (IImpl attrs gs tr t ws fns) = (gs = [] \<and> tr = None \<and> wf_mono_ty t \<and> ws = [] \<and> list_all wf_mono_fn_decl fns)"
+| "wf_mono_item (IImpl attrs gs tr t ws fns) = (list_all wf_mono_attr attrs \<and>
+     gs = [] \<and> tr = None \<and> wf_mono_ty t \<and> ws = [] \<and> list_all wf_mono_fn_decl fns)"
 | "wf_mono_item (IAlias v s gs ws t) = (gs = [] \<and> ws = [] \<and> wf_mono_ty t)"
 | "wf_mono_item (IConst v s t e) = (wf_mono_ty t \<and> wf_mono_expr e)"
 | "wf_mono_item (IUse v tree) = (True)"
 | "wf_mono_item (IMod v s items) = (all_opt (list_all wf_mono_item) items)"
+| "wf_mono_item (IAttributed attrs i) = (list_all wf_mono_attr attrs \<and> wf_mono_item i)"
+| "wf_mono_item (IModuleLints lints xs) = (list_all wf_mono_lint lints \<and> list_all wf_mono_item xs)"
 
 primrec wf_mono_module :: "module \<Rightarrow> bool" where
   "wf_mono_module (Module path items) = (list_all wf_mono_item items)"
@@ -145,6 +169,7 @@ and map_fn_decl :: "(expr \<Rightarrow> expr) \<Rightarrow> fn_decl \<Rightarrow
 | "map_ekind f (ELit l) = ELit l"
 | "map_ekind f (EVar x) = EVar x"
 | "map_ekind f (EPath path ts) = EPath path ts"
+| "map_ekind f (EAssocPath p ts n) = EAssocPath p ts n"
 | "map_ekind f (ETuple es) = ETuple (map (map_expr f) es)"
 | "map_ekind f (EArray es) = EArray (map (map_expr f) es)"
 | "map_ekind f (ECtor path ts es) = ECtor path ts (map (map_expr f) es)"
@@ -158,15 +183,21 @@ and map_fn_decl :: "(expr \<Rightarrow> expr) \<Rightarrow> fn_decl \<Rightarrow
 | "map_ekind f (ECall e ts args) = ECall (map_expr f e) ts (map (map_expr f) args)"
 | "map_ekind f (EMethod e s ts args target) = EMethod (map_expr f e) s ts (map (map_expr f) args) target"
 | "map_ekind f (ETraitCall tr t s ts args) = ETraitCall tr t s ts (map (map_expr f) args)"
-| "map_ekind f (EBoxNew e) = EBoxNew (map_expr f e)"
-| "map_ekind f (ERcNew e) = ERcNew (map_expr f e)"
+| "map_ekind f (EIdentity p ts e) = EIdentity p ts (map_expr f e)"
+| "map_ekind f (EBoxNew p e) = EBoxNew p (map_expr f e)"
+| "map_ekind f (ERcNew p e) = ERcNew p (map_expr f e)"
 | "map_ekind f (EPanic msg) = EPanic msg"
 | "map_ekind f (EClosure mv args ret e) = EClosure mv args ret (map_expr f e)"
 | "map_ekind f (EBlock b) = EBlock (map_blk f b)"
 | "map_ekind f (EIf c b alt) = EIf (map_expr f c) (map_blk f b) (map_option (map_expr f) alt)"
+| "map_ekind f (EIfLet p c b alt) = EIfLet p (map_expr f c) (map_blk f b) (map_option (map_expr f) alt)"
+| "map_ekind f (EIfLetChain cs b alt) =
+     EIfLetChain (map (map_prod id (map_expr f)) cs) (map_blk f b) (map_option (map_expr f) alt)"
 | "map_ekind f (EMatch e arms) = EMatch (map_expr f e) (map (map_arm f) arms)"
 | "map_ekind f (ELoop b) = ELoop (map_blk f b)"
+| "map_ekind f (EWhile c b) = EWhile (map_expr f c) (map_blk f b)"
 | "map_ekind f (EAssign e rhs) = EAssign (map_expr f e) (map_expr f rhs)"
+| "map_ekind f (EAssignOp op e rhs) = EAssignOp op (map_expr f e) (map_expr f rhs)"
 | "map_arm f (Arm p guard e) = Arm p (map_option (map_expr f) guard) (map_expr f e)"
 | "map_blk f (Body ss tail) = Body (map (map_stmt f) ss) (map_option (map_expr f) tail)"
 | "map_stmt f (SLet p ann init) = SLet p ann (map_option (map_expr f) init)"
@@ -191,6 +222,7 @@ and fold_fn_decl :: "(expr \<Rightarrow> 'a list \<Rightarrow> 'a) \<Rightarrow>
 | "fold_ekind f (ELit l) = []"
 | "fold_ekind f (EVar x) = []"
 | "fold_ekind f (EPath path ts) = []"
+| "fold_ekind f (EAssocPath p ts n) = []"
 | "fold_ekind f (ETuple es) = map (fold_expr f) es"
 | "fold_ekind f (EArray es) = map (fold_expr f) es"
 | "fold_ekind f (ECtor path ts es) = map (fold_expr f) es"
@@ -204,15 +236,21 @@ and fold_fn_decl :: "(expr \<Rightarrow> 'a list \<Rightarrow> 'a) \<Rightarrow>
 | "fold_ekind f (ECall e ts args) = fold_expr f e # map (fold_expr f) args"
 | "fold_ekind f (EMethod e s ts args target) = fold_expr f e # map (fold_expr f) args"
 | "fold_ekind f (ETraitCall tr t s ts args) = map (fold_expr f) args"
-| "fold_ekind f (EBoxNew e) = [fold_expr f e]"
-| "fold_ekind f (ERcNew e) = [fold_expr f e]"
+| "fold_ekind f (EIdentity p ts e) = [fold_expr f e]"
+| "fold_ekind f (EBoxNew p e) = [fold_expr f e]"
+| "fold_ekind f (ERcNew p e) = [fold_expr f e]"
 | "fold_ekind f (EPanic msg) = []"
 | "fold_ekind f (EClosure mv args ret e) = [fold_expr f e]"
 | "fold_ekind f (EBlock b) = fold_blk f b"
 | "fold_ekind f (EIf c b alt) = fold_expr f c # fold_blk f b @ option_list (map_option (fold_expr f) alt)"
+| "fold_ekind f (EIfLet p c b alt) = fold_expr f c # fold_blk f b @ option_list (map_option (fold_expr f) alt)"
+| "fold_ekind f (EIfLetChain cs b alt) =
+     map snd (map (map_prod id (fold_expr f)) cs) @ fold_blk f b @ option_list (map_option (fold_expr f) alt)"
 | "fold_ekind f (EMatch e arms) = fold_expr f e # concat (map (fold_arm f) arms)"
 | "fold_ekind f (ELoop b) = fold_blk f b"
+| "fold_ekind f (EWhile c b) = fold_expr f c # fold_blk f b"
 | "fold_ekind f (EAssign e rhs) = [fold_expr f e, fold_expr f rhs]"
+| "fold_ekind f (EAssignOp op e rhs) = [fold_expr f e, fold_expr f rhs]"
 | "fold_arm f (Arm p guard e) = option_list (map_option (fold_expr f) guard) @ [fold_expr f e]"
 | "fold_blk f (Body ss tail) = concat (map (fold_stmt f) ss) @ option_list (map_option (fold_expr f) tail)"
 | "fold_stmt f (SLet p ann init) = option_list (map_option (fold_expr f) init)"
@@ -235,7 +273,8 @@ primrec pat_bindings :: "pat \<Rightarrow> ident list" where
 | "pat_bindings (PLit l) = []"
 | "pat_bindings (PRef m p) = pat_bindings p"
 | "pat_bindings (PTuple ps) = concat (map pat_bindings ps)"
-| "pat_bindings (PCtor path ps) = concat (map pat_bindings ps)"
+| "pat_bindings (PCtor path ps) = case_option [] concat (map_option (map pat_bindings) ps)"
+| "pat_bindings (PAssocUnit p ts n) = []"
 | "pat_bindings (PStruct path fs rest) = concat (map snd (map (map_prod id pat_bindings) fs))"
 | "pat_bindings (POr ps) = remdups (concat (map pat_bindings ps))"
 | "pat_bindings (PRange lo k hi) = []"
@@ -258,8 +297,9 @@ and fv_stmt :: "stmt \<Rightarrow> ident list \<times> ident list"
 and fv_fn_decl :: "fn_decl \<Rightarrow> ident list" where
   "fv_expr (Expr k ann) = fv_ekind k"
 | "fv_ekind (ELit l) = []"
-| "fv_ekind (EVar x) = (case x of Global _ \<Rightarrow> [] | _ \<Rightarrow> [x])"
+| "fv_ekind (EVar x) = (case x of Global _ _ \<Rightarrow> [] | _ \<Rightarrow> [x])"
 | "fv_ekind (EPath path ts) = []"
+| "fv_ekind (EAssocPath p ts n) = []"
 | "fv_ekind (ETuple es) = concat (map fv_expr es)"
 | "fv_ekind (EArray es) = concat (map fv_expr es)"
 | "fv_ekind (ECtor path ts es) = concat (map fv_expr es)"
@@ -273,15 +313,24 @@ and fv_fn_decl :: "fn_decl \<Rightarrow> ident list" where
 | "fv_ekind (ECall e ts args) = fv_expr e @ concat (map fv_expr args)"
 | "fv_ekind (EMethod e s ts args target) = fv_expr e @ concat (map fv_expr args)"
 | "fv_ekind (ETraitCall tr t s ts args) = concat (map fv_expr args)"
-| "fv_ekind (EBoxNew e) = fv_expr e"
-| "fv_ekind (ERcNew e) = fv_expr e"
+| "fv_ekind (EIdentity p ts e) = fv_expr e"
+| "fv_ekind (EBoxNew p e) = fv_expr e"
+| "fv_ekind (ERcNew p e) = fv_expr e"
 | "fv_ekind (EPanic msg) = []"
 | "fv_ekind (EClosure mv args ret e) = outside (concat (map (pat_bindings \<circ> fst) args)) (fv_expr e)"
 | "fv_ekind (EBlock b) = fv_blk b"
 | "fv_ekind (EIf c b alt) = fv_expr c @ fv_blk b @ concat (option_list (map_option fv_expr alt))"
+| "fv_ekind (EIfLet p c b alt) =
+     fv_expr c @ outside (pat_bindings p) (fv_blk b) @ concat (option_list (map_option fv_expr alt))"
+| "fv_ekind (EIfLetChain cs b alt) =
+     foldr (\<lambda>(bound_names, refs) later. refs @ outside bound_names later)
+       (map (map_prod (case_option [] pat_bindings) fv_expr) cs) (fv_blk b) @
+       concat (option_list (map_option fv_expr alt))"
 | "fv_ekind (EMatch e arms) = fv_expr e @ concat (map fv_arm arms)"
 | "fv_ekind (ELoop b) = fv_blk b"
+| "fv_ekind (EWhile c b) = fv_expr c @ fv_blk b"
 | "fv_ekind (EAssign e rhs) = fv_expr e @ fv_expr rhs"
+| "fv_ekind (EAssignOp op e rhs) = fv_expr e @ fv_expr rhs"
 | "fv_arm (Arm p guard e) = outside (pat_bindings p) (concat (option_list (map_option fv_expr guard)) @ fv_expr e)"
 | "fv_blk (Body ss tail) = outside (concat (map local_fn_names ss))
     (foldr (\<lambda>(bound_names, refs) later. refs @ outside bound_names later)

@@ -37,12 +37,14 @@ fun inputs path =
     in modules end
   else error ("Expected a .rs file or a Rust source directory: " ^ Path.print path);
 
-fun byte_list text =
-  HOLogic.mk_list \<^typ>\<open>byte\<close>
-    (map (fn c => \<^const>\<open>byte_of_char\<close> $ HOLogic.mk_char (Char.ord c)) (String.explode text));
+val octets = map Char.ord o String.explode;
 
 fun define_crate (binding, input) lthy =
   let
+    (* Reified words use their internal representation constructor. Restore
+       the public code equation before registering the imported definition. *)
+    fun public_words term = Pattern.rewrite_term (Proof_Context.theory_of lthy)
+      [Logic.dest_equals (Thm.prop_of @{thm Word_eq_word_of_int[THEN eq_reflection]})] [] term;
     val master = Resources.master_directory (Proof_Context.theory_of lthy);
     val path = Resources.check_path lthy (SOME master) input
       |> File.full_path master;
@@ -50,16 +52,12 @@ fun define_crate (binding, input) lthy =
     fun read_source (name, file) =
       let
         val text = File.read file;
-        val term = HOLogic.mk_prod (HOLogic.mk_list \<^typ>\<open>byte list\<close> (map byte_list name),
-          byte_list text);
-      in (term, (file, SHA1.digest text)) end;
+      in ((map octets name, octets text), (file, SHA1.digest text)) end;
     val (sources, dependencies) = split_list (map read_source modules);
-    val parsed = Code_Evaluation.dynamic_value_strict lthy
-      (\<^const>\<open>parse_crate\<close> $ HOLogic.mk_list \<^typ>\<open>byte list list \<times> byte list\<close> sources);
     val crate =
-      (case parsed of
-        Const (\<^const_name>\<open>Some\<close>, _) $ value => value
-      | _ => error ("RustLight could not parse " ^ Path.print path));
+      (case @{code import_term} sources of
+        SOME value => public_words value
+      | NONE => error ("RustLight could not parse " ^ Path.print path));
     val lthy' = Local_Theory.background_theory (fold Resources.provide dependencies) lthy;
     val ((_, (_, equation)), defined) =
       Local_Theory.define ((binding, NoSyn), ((Binding.empty, []), crate)) lthy';

@@ -10,7 +10,7 @@ definition syntax_gate_holds :: bool where
 definition traversal_holds :: bool where
   "traversal_holds =
     (let e = bare (EBlock (Body [SLet (binding 6) None (Some (var 7))]
-                           (Some (bare (EBoxNew (var 6))))));
+                           (Some (bare (EBoxNew None (var 6))))));
          rewritten = map_expr id e
      in free_vars rewritten = [Raw 7] \<and>
         fold_expr (\<lambda>_ ns. Suc (sum_list ns)) rewritten = 4)"

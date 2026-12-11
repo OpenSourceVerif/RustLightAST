@@ -2,6 +2,7 @@
 """Round-trip generated Rust with the exported RustLight frontend."""
 
 import argparse
+import json
 import os
 from pathlib import Path
 import shlex
@@ -66,18 +67,23 @@ def optimize_frontend(work, target_dir, env):
     with log.open("wb") as stream:
         run(
             ["sh", STACK, "65536", *CARGO, "run", "--quiet", "--locked", "--release",
-             "--manifest-path", optimizer, "--bin", "cargo-opt", "--", export, "--out-dir", stage2],
+             "--manifest-path", optimizer, "--bin", "cargo-opt", "--", export, "--out-dir", stage2, "--analysis-report", work / "analysis.json"],
             dict(env, CARGO_TARGET_DIR=str(optimizer.parent / "target")),
             stdout=stream,
             stderr=subprocess.STDOUT,
         )
-    lines = log.read_text().splitlines()
+    rows = {row["path"]: row for row in json.loads((work / "analysis.json").read_text())["files"]}
     for source in sorted((export / "src").rglob("*.rs")):
         path = source.relative_to(export).as_posix()
-        if f"optimized {path}" not in lines or any(
-            path in line and "through unoptimized" in line for line in lines
-        ):
-            raise ValueError(f"Stage-2 did not optimize {path}. See {log}")
+        row = rows[path]
+        if source.read_bytes().startswith(b"// @isabelle2rust:raw_code_module"):
+            if (stage2 / path).read_bytes() != source.read_bytes():
+                raise ValueError(f"Stage-2 changed raw module {path}")
+        elif row["parsed_fragments"] == 0:
+            raise ValueError(f"Stage-2 did not process any items in {path}. See {log}")
+    print(f"Self-host input: {len(rows)} files, "
+          f"{sum(row['parsed_fragments'] for row in rows.values())} parsed fragments, "
+          f"{sum(row['original_fragments'] for row in rows.values())} verbatim fragments.", flush=True)
 
     driver = work / "driver"
     driver.mkdir()

@@ -1,15 +1,8 @@
 theory Parse_Expr
-  imports Rust_Syntax
+  imports Expr_Precedence
 begin
 
 definition expr_node :: "ekind \<Rightarrow> expr" where "expr_node k = Expr k None"
-
-definition generic_args :: "nat \<Rightarrow> symtab \<Rightarrow> ty list reader" where
-  "generic_args fuel tab ts = (if ty_starts (ty_sym ''::'') ts then do {
-     (args, rest) \<leftarrow> ty_open_angles (tl ts);
-     tys \<leftarrow> ty_map_options (whole (read_type fuel tab)) (ty_csv args);
-     Some (tys, rest)
-   } else Some ([], ts))"
 
 fun delimited_list :: "nat \<Rightarrow> 'a reader \<Rightarrow> 'a list reader" where
   "delimited_list 0 reader ts = (if ts = [] then Some ([], []) else None)"
@@ -30,34 +23,84 @@ definition field_expr :: "symtab \<Rightarrow> expr reader \<Rightarrow> (sym_id
 
 definition call_node :: "symtab \<Rightarrow> expr \<Rightarrow> expr list \<Rightarrow> ekind" where
   "call_node tab e args =
-    (case (e, args) of (Expr (EPath path []) _, [x]) \<Rightarrow>
-       (let name = path_names tab path in
+    (case (e, args) of (Expr (EPath ref ts) _, [x]) \<Rightarrow>
+       (let name = path_names tab (written_path ref) in
+        if name \<in> set [[''std'', ''convert'', ''identity''], [[], ''std'', ''convert'', ''identity'']]
+        then EIdentity (written_path ref) ts x
+        else if ts \<noteq> [] then ECall e [] args else
         if name \<in> set [[''Box'', ''new''], [''std'', ''boxed'', ''Box'', ''new''],
                           [[], ''std'', ''boxed'', ''Box'', ''new'']]
-        then EBoxNew x
+        then EBoxNew (Some (written_path ref)) x
         else if name \<in> set [[''Rc'', ''new''], [''std'', ''rc'', ''Rc'', ''new''],
                                [[], ''std'', ''rc'', ''Rc'', ''new'']]
-        then ERcNew x else ECall e [] args)
+        then ERcNew (Some (written_path ref)) x else ECall e [] args)
      | _ \<Rightarrow> ECall e [] args)"
 
 definition make_path_expr :: "symtab \<Rightarrow> path_id \<Rightarrow> ty list \<Rightarrow> expr" where
   "make_path_expr tab p tys = (case (p,tys) of ([n], []) \<Rightarrow> expr_node (EVar (Raw n))
-    | _ \<Rightarrow> expr_node (EPath p tys))"
+    | _ \<Rightarrow> expr_node (EPath (source_path p) tys))"
 
 definition parse_panic :: "lexeme list \<Rightarrow> ekind option" where
   "parse_panic args = (case args of [] \<Rightarrow> Some (EPanic None)
-    | [x] \<Rightarrow> (case read_lit x of Some (LStr s) \<Rightarrow> Some (EPanic (Some s))
+    | [Atom LiteralTok word] \<Rightarrow> (case read_literal_text word of
+        Some (LStr bytes) \<Rightarrow> Some (EPanic (Some (MacroStringLiteral (source_bytes word) bytes)))
         | _ \<Rightarrow> None)
     | _ \<Rightarrow> None)"
 
 definition take_block :: "lexeme list \<Rightarrow> (lexeme list \<times> lexeme list) option" where
   "take_block ts = (case ts of Group Curly body # rest \<Rightarrow> Some (body,rest) | _ \<Rightarrow> None)"
 
+definition read_if_let :: "nat \<Rightarrow> symtab \<Rightarrow> expr reader \<Rightarrow> (pat \<times> expr) reader" where
+  "read_if_let fuel tab rhs ts =
+    (let (lhs, tail) = split_plain (ty_sym ''='') ts in do {
+       p \<leftarrow> read_pattern fuel tab lhs;
+       value \<leftarrow> after_token (ty_sym ''='') tail;
+       map_option (\<lambda>(e, rest). ((p,e),rest)) (rhs value)
+     })"
+
+definition read_if_clause :: "nat \<Rightarrow> symtab \<Rightarrow> expr reader \<Rightarrow> (pat option \<times> expr) reader" where
+  "read_if_clause fuel tab rhs ts =
+    (if ty_starts (token_name ''let'') ts then
+       map_option (apfst (apfst Some)) (read_if_let fuel tab rhs (tl ts))
+     else map_option (apfst (Pair None)) (rhs ts))"
+
+fun read_if_chain :: "nat \<Rightarrow> (pat option \<times> expr) reader \<Rightarrow> (pat option \<times> expr) list reader" where
+  "read_if_chain 0 clause ts = None"
+| "read_if_chain (Suc k) clause ts = do {
+     (c, rest) \<leftarrow> clause ts;
+     if ty_starts (ty_sym ''&&'') rest then
+       map_option (apfst ((#) c)) (read_if_chain k clause (tl rest))
+     else Some ([c],rest)
+   }"
+
+text \<open>A top-level conjunction separates let-chain clauses. In a
+  parenthesized scrutinee it remains part of the scrutinee expression.\<close>
+definition read_if_condition ::
+  "nat \<Rightarrow> symtab \<Rightarrow> expr reader \<Rightarrow> expr reader \<Rightarrow> (blk \<Rightarrow> expr option \<Rightarrow> ekind) reader" where
+  "read_if_condition fuel tab condition clause_value ts =
+    (let single = (if ty_starts (token_name ''let'') ts then
+            map_option (\<lambda>((p,e),rest). (EIfLet p e, rest))
+              (read_if_let fuel tab condition (tl ts))
+          else map_option (apfst EIf) (condition ts))
+     in if list_ex ((=) (token_name ''let'')) ts then
+       (case read_if_chain (Suc (length ts)) (read_if_clause fuel tab clause_value) ts of
+          Some (cs, rest) \<Rightarrow>
+            if length cs > 1 \<and> list_ex (\<lambda>(p,_). p \<noteq> None) cs then Some (EIfLetChain cs, rest) else single
+        | None \<Rightarrow> single)
+     else single)"
+
 fun member_of :: "symtab \<Rightarrow> lexeme \<Rightarrow> member option" where
   "member_of tab (Atom NameTok n) = (if decl_name n then map_option NamedField (symbol tab n) else None)"
 | "member_of tab (Atom LiteralTok n) =
      (case decode_integer n of Some (i,None) \<Rightarrow> map_option TupleIdx (checked_index (nat i)) | _ \<Rightarrow> None)"
 | "member_of tab _ = None"
+
+text \<open>The lexer splits a decimal floating-point literal into integers
+  and a dot. Rejecting numeric projections from integer literals keeps this
+  unsupported decimal syntax out of the AST.\<close>
+fun tuple_index_receiver :: "expr \<Rightarrow> bool" where
+  "tuple_index_receiver (Expr (ELit (LInt _ _)) _) = False"
+| "tuple_index_receiver _ = True"
 
 definition read_closure_param :: "nat \<Rightarrow> symtab \<Rightarrow> lexeme list \<Rightarrow> (pat \<times> ty option) option" where
   "read_closure_param fuel tab ts =
@@ -98,6 +141,21 @@ definition read_trait_call :: "nat \<Rightarrow> symtab \<Rightarrow> expr list 
 definition expression_fuel :: "lexeme list \<Rightarrow> nat" where
   "expression_fuel ts = 2 * ty_fuel ts"
 
+fun starts_block_expression :: "lexeme list \<Rightarrow> bool" where
+  "starts_block_expression (Group Curly _ # _) = True"
+| "starts_block_expression (Atom NameTok s # _) = (s \<in> set [''if'', ''match'', ''loop'', ''while''])"
+| "starts_block_expression _ = False"
+
+text \<open>At a statement or match-arm boundary, a bare block expression can
+  end before the next token. A dot continues it. Parenthesized expressions
+  follow the ordinary suffix rules, including calls and indexing.\<close>
+definition read_statement_expr :: "expr reader \<Rightarrow> (expr \<Rightarrow> expr reader) \<Rightarrow> expr reader" where
+  "read_statement_expr prefix suffix ts = do {
+     (e, rest) \<leftarrow> prefix ts;
+     if starts_block_expression ts \<and> \<not> ty_starts (ty_sym ''.'') rest
+     then Some (e, rest) else suffix e rest
+   }"
+
 function read_expr :: "nat \<Rightarrow> symtab \<Rightarrow> bool \<Rightarrow> nat \<Rightarrow> expr reader"
 and read_prefix :: "nat \<Rightarrow> symtab \<Rightarrow> bool \<Rightarrow> expr reader"
 and read_suffix :: "nat \<Rightarrow> symtab \<Rightarrow> bool \<Rightarrow> nat \<Rightarrow> expr \<Rightarrow> expr reader"
@@ -118,8 +176,10 @@ and read_arms :: "nat \<Rightarrow> symtab \<Rightarrow> lexeme list \<Rightarro
          path_value = (\<lambda>tokens. do {
            (p, more) \<leftarrow> read_path tab tokens;
            (tys, rest) \<leftarrow> generic_args (ty_fuel ts) tab more;
-           case rest of Group Curly fields # tail \<Rightarrow>
-             (if records then map_option (\<lambda>fs. (expr_node (EStruct p tys fs), tail))
+           if tys \<noteq> [] \<and> ty_starts (ty_sym ''::'') rest then
+             map_option (\<lambda>(n, tail). (expr_node (EAssocPath (source_path p) tys n), tail)) (take_name tab (tl rest))
+           else case rest of Group Curly fields # tail \<Rightarrow>
+             (if records then map_option (\<lambda>fs. (expr_node (EStruct (source_path p) tys fs), tail))
                  (whole (delimited_list (Suc (length fields)) (field_expr tab expression)) fields)
               else Some (make_path_expr tab p tys, rest))
            | _ \<Rightarrow> Some (make_path_expr tab p tys, rest)
@@ -137,27 +197,14 @@ and read_arms :: "nat \<Rightarrow> symtab \<Rightarrow> lexeme list \<Rightarro
         | Group Square inner \<Rightarrow> map_option (\<lambda>es. (expr_node (EArray es), rest)) (args inner)
         | Group Curly inner \<Rightarrow> map_option (\<lambda>b. (expr_node (EBlock b), rest)) (block inner)
         | Atom NameTok s \<Rightarrow>
-          (if s = ''if'' then
-             (if ty_starts (token_name ''let'') rest then
-                 let (lhs, tail) = split_plain (ty_sym ''='') (tl rest) in do {
-                   pat \<leftarrow> read_pattern (ty_fuel ts) tab lhs;
-                   value \<leftarrow> after_token (ty_sym ''='') tail;
-                   (e, more) \<leftarrow> condition value;
-                   (body, after) \<leftarrow> take_block more;
-                   yes \<leftarrow> block body;
-                   (else_expr, rest') \<leftarrow> read_if_else fuel tab after;
-                   let no = (case else_expr of None \<Rightarrow> Body [] None
-                      | Some (Expr (EBlock b) _) \<Rightarrow> b
-                      | Some x \<Rightarrow> Body [] (Some x));
-                   Some (mk_if_let pat e yes no, rest')
-                 }
-              else do {
-                (c, more) \<leftarrow> condition rest;
-                (body, after) \<leftarrow> take_block more;
-                yes \<leftarrow> block body;
-                (alt, end) \<leftarrow> read_if_else fuel tab after;
-                Some (expr_node (EIf c yes alt), end)
-              })
+          (if s = ''if'' then do {
+             (branch, more) \<leftarrow> read_if_condition (ty_fuel ts) tab condition
+                  (read_expr fuel tab False (Suc (snd (write_operator OpAnd)))) rest;
+             (body, after) \<leftarrow> take_block more;
+             yes \<leftarrow> block body;
+             (alt, end) \<leftarrow> read_if_else fuel tab after;
+             Some (expr_node (branch yes alt), end)
+           }
            else if s = ''match'' then do {
              (e, more) \<leftarrow> condition rest;
              (body, after) \<leftarrow> take_block more;
@@ -167,7 +214,7 @@ and read_arms :: "nat \<Rightarrow> symtab \<Rightarrow> lexeme list \<Rightarro
              (c, more) \<leftarrow> condition rest;
              (body, after) \<leftarrow> take_block more;
              b \<leftarrow> block body;
-             Some (mk_while c b, after)
+             Some (expr_node (EWhile c b), after)
            } else if s = ''loop'' then do {
              (body, after) \<leftarrow> take_block rest;
              b \<leftarrow> block body;
@@ -216,17 +263,18 @@ and read_arms :: "nat \<Rightarrow> symtab \<Rightarrow> lexeme list \<Rightarro
                     next (expr_node (EMethod lhs m tys values None)) tail
                   } | _ \<Rightarrow> if tys = [] then next (expr_node (EField lhs (NamedField m))) after else None
                 }
-              | Some (TupleIdx idx) \<Rightarrow> next (expr_node (EField lhs (TupleIdx idx))) more
+              | Some (TupleIdx idx) \<Rightarrow>
+                  if tuple_index_receiver lhs then next (expr_node (EField lhs (TupleIdx idx))) more
+                  else None
               | None \<Rightarrow> None)
             | _ \<Rightarrow> None)
-          else if context_prec \<le> 1 \<and> s \<in> set [''='', ''+='', ''-='', ''*='', ''/='', ''%='', ''&='', ''|='', ''^=''] then
+          else if context_prec \<le> 1 \<and> s \<in> set [''='', ''+='', ''-='', ''*='', ''/='', ''%='', ''&='', ''|='', ''^='', ''<<='', ''>>=''] then
             do {
               (rhs, after) \<leftarrow> read_expr fuel tab records 1 rest;
               if s = ''='' then next (expr_node (EAssign lhs rhs)) after
-              else case (lhs, read_operator (butlast s)) of
-                (Expr (EVar name) _, Some (b,_)) \<Rightarrow>
-                  next (expr_node (EAssign lhs (expr_node (EBinOp b lhs rhs)))) after
-              | _ \<Rightarrow> None
+              else case read_operator (butlast s) of
+                Some (b,_) \<Rightarrow> next (expr_node (EAssignOp b lhs rhs)) after
+              | None \<Rightarrow> None
             }
           else case read_operator s of
             Some (b,p) \<Rightarrow> if context_prec \<le> p then do {
@@ -272,7 +320,7 @@ and read_arms :: "nat \<Rightarrow> symtab \<Rightarrow> lexeme list \<Rightarro
            b \<leftarrow> read_rust_block fuel tab body;
            add (SLocalFn (FnDecl [] Priv sig b)) (read_rust_block fuel tab more)
          } else do {
-           (e, tail) \<leftarrow> parse ts;
+           (e, tail) \<leftarrow> read_statement_expr (read_prefix fuel tab True) (read_suffix fuel tab True 0) ts;
            if tail = [] then Some (Body [] (Some e))
            else if ty_starts (ty_sym '';'') tail then
               add (SExpr e True) (read_rust_block fuel tab (tl tail))
@@ -295,7 +343,7 @@ and read_arms :: "nat \<Rightarrow> symtab \<Rightarrow> lexeme list \<Rightarro
       p \<leftarrow> read_pattern (ty_fuel ts) tab (if ty_starts (ty_sym ''|'') lhs then tl lhs else lhs);
       g \<leftarrow> (if guard = [] then Some None
         else map_option Some (whole (read_expr fuel tab True 0) (tl guard)));
-      (e, tail) \<leftarrow> read_expr fuel tab True 0 rhs;
+      (e, tail) \<leftarrow> read_statement_expr (read_prefix fuel tab True) (read_suffix fuel tab True 0) rhs;
       more \<leftarrow> (if tail = [] then Some [] else if ty_starts (ty_sym '','') tail then Some (tl tail)
         else if block_expression e then Some tail else None);
       map_option ((#) (Arm p g e)) (read_arms fuel tab more)

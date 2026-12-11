@@ -33,13 +33,20 @@ type_synonym path_id = "sym_id list"
 type_synonym tyvar_id = ast_index
 type_synonym trait_id = path_id
 
-datatype ident = Raw sym_id | Local sym_id ast_index | Global path_id | Gen ast_index
+datatype path_ref = PathRef (written_path: path_id) (resolved_path: "path_id option")
+
+abbreviation source_path :: "path_id \<Rightarrow> path_ref" where
+  "source_path p \<equiv> PathRef p None"
+
+datatype ident = Raw sym_id | Local sym_id ast_index | Global sym_id path_id | Gen ast_index
 datatype mut = Shared | Mut
 datatype vis = Priv | Pub | PubCrate
 datatype lt = LtStatic | LtAnon | LtNamed sym_id
 datatype member = NamedField sym_id | TupleIdx ast_index
 datatype derive = DClone | DCopy | DPartialEq | DEq | DDebug
-datatype attr = Derive "derive list" | Inline
+datatype lint_path = LintPath "string list"
+datatype lint_settings = LintSettings "lint_path list" "byte list option"
+datatype attr = Derive "derive list" | Inline | Allow lint_settings
 
 text \<open>A symbol is the zero-based position of its spelling. Appending a fresh
   spelling preserves every previously allocated ID. Start with initial_symtab

@@ -25,3 +25,7 @@ TODOLIST.md
 
 # Isabelle exports from the RustLight frontend experiment
 /theories/frontend/generated/
+
+# Local files created by the experiment scripts and macOS
+__pycache__/
+.DS_Store

@@ -1,5 +1,10 @@
 # RustLight change history
 
+## 2026-12-04 — Preserve enum qualifiers in generated Rust
+
+- Represent the generic qualifier in paths such as `List::<A>::Nil` in patterns and expressions. Parsing and printing retain the position and values of the type arguments. The monomorphic evaluator continues to reject these generic forms.
+- Verify the parser round trip, the surface-printing theorem and the split export with Isabelle2025. The optimizer can now process the full generated instruction modules for the checked128 x64 and sBPF suites.
+
 ## 2026-12-02 — Native bytes and bounded IDs in the split frontend export
 
 Frontend commit `635208a` is published on `rustlight-theories`.

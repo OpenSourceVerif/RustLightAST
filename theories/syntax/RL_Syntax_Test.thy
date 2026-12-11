@@ -28,7 +28,7 @@ text \<open>The two enum declarations and flags_all follow IntegratedTree_Test.r
 
 definition flag_crate :: crate where
   "flag_crate =
-    (let pair = TyAdt [5] []; tree = TyAdt [7] [];
+    (let pair = TyAdt (source_path [5]) []; tree = TyAdt (source_path [7]) [];
          pair_decl = IEnum [Derive [DClone]] Pub 5 [] []
            [(6, FTuple [(Priv, TyBool), (Priv, TyBool)])];
          tree_decl = IEnum [Derive [DClone]] Pub 7 [] []
@@ -36,7 +36,7 @@ definition flag_crate :: crate where
             (9, FTuple [(Priv,TyBox tree), (Priv,pair), (Priv,TyBox tree)])];
          clone = (\<lambda>s. bare (EMethod (var s) SYM_CLONE [] [] None));
          sig = FnSig 10 [] [(binding 11,pair)] (Some TyBool) [];
-         body = Body [SLet (PCtor [5,6] [binding 12,binding 13]) None (Some (var 11))]
+         body = Body [SLet (PCtor (source_path [5,6]) (Some [binding 12,binding 13])) None (Some (var 11))]
                      (Some (bare (EBinOp OpAnd (clone 12) (clone 13))))
      in Crate (sample_names [''FlagPair'', ''Flags'', ''FlagTree'', ''FTLeaf'', ''FTNode'',
                             ''flags_all'', ''x0'', ''x'', ''y''])
@@ -51,7 +51,7 @@ definition sample_body :: "expr \<Rightarrow> crate" where
 lemma reject_loop: "wf_mono_crate (sample_body (bare (ELoop (Body [] None)))) = False" by eval
 
 lemma reject_trait_call:
-  "wf_mono_crate (sample_body (bare (EBoxNew (bare (ETraitCall [8] TyBool 9 [] []))))) = False"
+  "wf_mono_crate (sample_body (bare (EBoxNew None (bare (ETraitCall [8] TyBool 9 [] []))))) = False"
   by eval
 
 lemma reject_reserved_slots:
@@ -59,6 +59,7 @@ lemma reject_reserved_slots:
    \<not> wf_mono_crate (sample_body (bare (ECall (var 5) [TyBool] []))) \<and>
    \<not> wf_mono_crate (sample_body (bare (EBlock (Body [SContinue] None)))) \<and>
    \<not> wf_mono_crate (sample_body (mk_while (var 5) (Body [] None))) \<and>
+   \<not> wf_mono_crate (sample_body (bare (EWhile (var 5) (Body [] None)))) \<and>
    \<not> wf_mono_item (IMod Priv 6 (Some [IAlias Priv 7 [GPType 0 []] [] TyBool])) \<and>
    \<not> wf_mono_stmt (SLocalFn (FnDecl [] Priv (FnSig 5 [] [] None [WType TyBool []]) (Body [] None)))"
   by eval
@@ -78,7 +79,7 @@ lemma intern_reuses_id:
 
 lemma scoped_traversal:
   "(let e = bare (EBlock (Body [SLet (binding 6) None (Some (var 7))]
-                           (Some (bare (EBoxNew (var 6))))))
+                           (Some (bare (EBoxNew None (var 6))))))
     in free_vars e = [Raw 7] \<and> map_expr id e = e \<and>
        fold_expr (\<lambda>_ ns. Suc (sum_list ns)) e = 4)"
   by eval

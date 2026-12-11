@@ -10,8 +10,9 @@ datatype pat =
   | PLit lit
   | PRef mut pat
   | PTuple "pat list"
-  | PCtor path_id "pat list"
-  | PStruct path_id "(sym_id \<times> pat) list" bool
+  | PCtor path_ref "pat list option"
+  | PAssocUnit path_ref "ty list" sym_id
+  | PStruct path_ref "(sym_id \<times> pat) list" bool
   | POr "pat list"
   | PRange "lit option" range_k "lit option"
 
@@ -35,16 +36,22 @@ datatype fields =
 datatype fn_sig =
     FnSig sym_id "gparam list" "(pat \<times> ty) list" "ty option" "wpred list"
 
+text \<open>A macro can inspect the spelling of a literal token before decoding.
+  Keep the token spelling alongside its decoded Rust string value.\<close>
+datatype macro_string_literal =
+  MacroStringLiteral (macro_literal_spelling: "byte list") (macro_literal_bytes: "byte list")
+
 datatype expr =
     Expr ekind "ty option"
 and ekind =
     ELit lit
   | EVar ident
-  | EPath path_id "ty list"
+  | EPath path_ref "ty list"
+  | EAssocPath path_ref "ty list" sym_id
   | ETuple "expr list"
   | EArray "expr list"
-  | ECtor path_id "ty list" "expr list"
-  | EStruct path_id "ty list" "(sym_id \<times> expr) list"
+  | ECtor path_ref "ty list" "expr list"
+  | EStruct path_ref "ty list" "(sym_id \<times> expr) list"
   | EField expr member
   | EIndex expr expr
   | EUnOp uop expr
@@ -54,15 +61,20 @@ and ekind =
   | ECall expr "ty list" "expr list"
   | EMethod expr sym_id "ty list" "expr list" "path_id option"
   | ETraitCall trait_id ty sym_id "ty list" "expr list"
-  | EBoxNew expr
-  | ERcNew expr
-  | EPanic "byte list option"
+  | EIdentity path_id "ty list" expr
+  | EBoxNew "path_id option" expr
+  | ERcNew "path_id option" expr
+  | EPanic "macro_string_literal option"
   | EClosure bool "(pat \<times> ty option) list" "ty option" expr
   | EBlock blk
   | EIf expr blk "expr option"
+  | EIfLet pat expr blk "expr option"
+  | EIfLetChain "(pat option \<times> expr) list" blk "expr option"
   | EMatch expr "arm list"
   | ELoop blk
+  | EWhile expr blk
   | EAssign expr expr
+  | EAssignOp bop expr expr
 and arm =
     Arm pat "expr option" expr
 and blk =
@@ -94,6 +106,8 @@ datatype item =
   | IConst vis sym_id ty expr
   | IUse vis use_tree
   | IMod vis sym_id "item list option"
+  | IAttributed "attr list" item
+  | IModuleLints "lint_settings list" "item list"
 
 datatype module =
     Module path_id "item list"

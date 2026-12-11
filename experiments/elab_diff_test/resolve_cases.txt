@@ -1,0 +1,150 @@
+// One crate per case. Negative cases target resolution errors or explicitly
+// documented RustLight boundaries, keeping borrowck out of the comparison.
+=== sequential_shadow | ACCEPT | ACCEPT
+fn f() -> u8 { let x = 1; let x = x + 1; x }
+=== parameter_shadow | ACCEPT | ACCEPT
+fn f(x: u8) -> u8 { let x = x + 1; x }
+=== block_shadow | ACCEPT | ACCEPT
+fn f(x: u8) -> u8 { ({ let x = 2; x }) + x }
+=== match_scope_and_guard | ACCEPT | ACCEPT
+fn f(x: u8, y: u8) -> u8 { let n = match y { x if x > 0 => x, _ => x }; n + x }
+=== if_let_scope | ACCEPT | ACCEPT
+enum E { V(u8), Empty }
+fn f(x: u8, e: E) -> u8 { let n = if let E::V(x) = e { x } else { x }; n + x }
+=== named_pattern_binder | ACCEPT | ACCEPT
+struct Pair { a: u8, b: u8 }
+fn f(p: Pair) -> u8 { let Pair { a: x, b } = p; x + b }
+=== at_binding | ACCEPT | ACCEPT
+fn f(a: u8) -> u8 { match a { x @ 0 => x, _ => a } }
+=== exact_use | ACCEPT | ACCEPT
+mod m { pub enum Opt { Empty } }
+use m::Opt::Empty;
+fn f(x: m::Opt) -> u8 { match x { Empty => 0 } }
+=== rename_use | ACCEPT | ACCEPT
+mod m { pub enum Opt { Empty } }
+use m::Opt::Empty as E;
+fn f(x: m::Opt) -> u8 { match x { E => 0 } }
+=== use_crate | ACCEPT | ACCEPT
+mod a { pub fn n() -> u8 { 1 } }
+mod b { use crate::a::n; pub fn f() -> u8 { n() } }
+=== use_self | ACCEPT | ACCEPT
+mod a { pub fn n() -> u8 { 1 } use self::n as local; pub fn f() -> u8 { local() } }
+=== use_super | ACCEPT | ACCEPT
+mod a { pub fn n() -> u8 { 1 } pub mod b { use super::n; pub fn f() -> u8 { n() } } }
+=== use_super_super | ACCEPT | ACCEPT
+mod a { pub fn n() -> u8 { 1 } pub mod b { pub mod c { use super::super::n; pub fn f() -> u8 { n() } } } }
+=== qualified_self_super_crate | ACCEPT | ACCEPT
+mod a { pub fn n() -> u8 { 1 } pub mod b { fn g() -> u8 { 2 } pub fn f() -> u8 { self::g() + super::n() + crate::a::n() } } }
+=== glob_items | ACCEPT | ACCEPT
+mod m { pub enum E { On } pub fn n() -> u8 { 1 } }
+use m::*;
+fn f(x: E) -> u8 { match x { E::On => n() } }
+=== glob_variants | ACCEPT | ACCEPT
+mod m { pub enum E { On, Off } }
+use m::E::*;
+fn f(x: m::E) -> u8 { match x { On => 1, Off => 0 } }
+=== glob_shadowed_by_item | ACCEPT | ACCEPT
+mod m { pub fn n() -> u8 { 1 } }
+use m::*;
+fn n() -> u8 { 2 }
+fn f() -> u8 { n() }
+=== glob_shadowed_by_explicit_import | ACCEPT | ACCEPT
+mod a { pub fn n() -> u8 { 1 } }
+mod b { pub fn n() -> u8 { 2 } }
+use a::*;
+use b::n;
+fn f() -> u8 { n() }
+=== ambiguous_glob | REJECT | REJECT
+mod a { pub fn n() -> u8 { 1 } }
+mod b { pub fn n() -> u8 { 2 } }
+use a::*;
+use b::*;
+fn f() -> u8 { n() }
+=== ambiguous_glob_variant | REJECT | REJECT
+mod a { pub enum A { Ready } }
+mod b { pub enum B { Ready } }
+use a::A::*;
+use b::B::*;
+fn f(x: a::A) -> u8 { match x { Ready => 0 } }
+=== bare_variant_without_import | ACCEPT | ACCEPT
+enum E { Ready }
+fn f(x: u8) -> u8 { match x { Ready => Ready } }
+=== qualified_variant_vs_outer_local | ACCEPT | ACCEPT
+enum E { Ready }
+fn f(x: E) -> u8 { let Ready = 1; match x { E::Ready => Ready } }
+=== imported_variant_shadows_binding_syntax | REJECT | REJECT
+enum E { Ready }
+use E::Ready;
+fn f(x: E) -> E { match x { mut Ready => Ready } }
+=== unit_and_empty_tuple_patterns | ACCEPT | ACCEPT
+enum E { Ready, Empty() }
+use E::{Ready, Empty};
+fn f(x: E) -> u8 { match x { Ready => 0, Empty() => 1 } }
+=== unit_variant_with_parens | REJECT | REJECT
+enum E { Ready }
+fn f(x: E) -> u8 { match x { E::Ready() => 0 } }
+=== empty_tuple_without_parens | REJECT | REJECT
+enum E { Empty() }
+use E::Empty;
+fn f(x: E) -> u8 { match x { Empty => 0 } }
+=== local_fn_shadows_global | ACCEPT | ACCEPT
+fn helper() -> u8 { 3 }
+fn f() -> u8 { let x = helper(); fn helper() -> u8 { 2 } x + crate::helper() }
+=== local_fn_nested_shadow | ACCEPT | ACCEPT
+fn f() -> u8 { fn h() -> u8 { 1 } let n = { fn h() -> u8 { 2 } h() }; n + h() }
+=== local_fn_shadowed_by_variable | ACCEPT | ACCEPT
+fn f() -> u8 { fn h() -> u8 { 1 } let x = h(); let h = 2; h + x }
+=== local_fn_same_name_sibling_blocks | ACCEPT | ACCEPT
+fn f() -> u8 { let x = { fn h() -> u8 { 1 } h() }; let y = { fn h() -> u8 { 2 } h() }; x + y }
+=== duplicate_local_fn | REJECT | REJECT
+fn f() -> u8 { fn h() -> u8 { 1 } fn h() -> u8 { 2 } h() }
+=== local_fn_no_capture | REJECT | REJECT
+fn f(x: u8) -> u8 { fn h() -> u8 { x } h() }
+=== nested_module_call_and_const | ACCEPT | ACCEPT
+mod a { pub mod b { pub const N: u8 = 1; pub fn g() -> u8 { N } } }
+fn f() -> u8 { a::b::g() + a::b::N }
+=== std_shadow_identity | ACCEPT | REJECT
+mod std { pub mod convert { pub fn identity(x: u8) -> u8 { x } } }
+fn f() -> u8 { std::convert::identity(1) }
+=== std_shadow_box | ACCEPT | REJECT
+mod std { pub mod boxed { pub struct Box; impl Box { pub fn new(x: u8) -> u8 { x } } } }
+fn f() -> u8 { std::boxed::Box::new(1) }
+=== associated_function_and_alias | ACCEPT | ACCEPT
+mod m { pub struct S; impl S { pub fn make() -> S { S } } }
+type Alias = m::S;
+fn f() -> Alias { m::S::make() }
+=== associated_function_via_alias | ACCEPT | ACCEPT
+mod m { pub struct S; impl S { pub fn make() -> S { S } } }
+type Alias = m::S;
+fn f() -> Alias { Alias::make() }
+=== struct_path_and_pattern | ACCEPT | ACCEPT
+mod m { pub struct S { pub n: u8 } }
+fn f() -> u8 { let m::S { n } = m::S { n: 1 }; n }
+=== duplicate_pattern_binder | REJECT | REJECT
+fn f() -> u8 { let (x, x) = (1, 2); x }
+=== missing_path | REJECT | REJECT
+mod m {}
+fn f() -> u8 { m::missing() }
+=== bare_variant_same_enum_with_lint_allowed | ACCEPT | ACCEPT
+enum E { Ready }
+#[allow(bindings_with_variant_name)]
+fn f(x: E) -> E { match x { Ready => Ready } }
+=== or_pattern_shared_binder | ACCEPT | ACCEPT
+enum E { A(u8), B(u8) }
+fn f(e: E) -> u8 { match e { E::A(x) | E::B(x) => x } }
+=== or_pattern_mismatched_binder | REJECT | REJECT
+enum E { A(u8), B(u8) }
+fn f(e: E) -> u8 { match e { E::A(x) | E::B(y) => x } }
+=== associated_function_via_alias_chain | ACCEPT | ACCEPT
+mod m { pub struct S; impl S { pub fn make() -> S { S } } }
+type A = m::S;
+type B = A;
+fn f() -> B { B::make() }
+=== alias_target_shadows_glob_adt | ACCEPT | ACCEPT
+mod m { pub struct A; impl A { pub fn make() -> u8 { 1 } } }
+use m::*;
+struct S;
+impl S { fn make() -> u8 { 2 } }
+type A = S;
+type B = A;
+fn f() -> u8 { B::make() }
