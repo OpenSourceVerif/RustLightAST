@@ -24,7 +24,7 @@ definition ty_ident :: "string \<Rightarrow> bool" where
      ''enum'', ''extern'', ''false'', ''fn'', ''for'', ''if'', ''impl'', ''in'', ''let'', ''loop'',
      ''match'', ''mod'', ''move'', ''mut'', ''pub'', ''ref'', ''return'', ''static'', ''struct'',
      ''trait'', ''true'', ''type'', ''unsafe'', ''use'', ''where'', ''while'',
-     ''abstract'', ''become'', ''box'', ''do'', ''final'', ''macro'', ''override'', ''priv'',
+     ''abstract'', ''become'', ''box'', ''do'', ''final'', ''gen'', ''macro'', ''override'', ''priv'',
      ''try'', ''typeof'', ''unsized'', ''virtual'', ''yield''] \<and> hd s \<noteq> CHR 0x27)"
 
 definition decl_name :: "string \<Rightarrow> bool" where

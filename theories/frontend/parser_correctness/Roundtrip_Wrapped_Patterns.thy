@@ -20,13 +20,13 @@ definition at_pattern_form where
 
 private lemma read_certified_parenthesized_pattern:
   assumes read: "match_rendered_pattern_valid tab f" and piece: "comma_pattern_piece f"
-    and enough: "weight (match_pattern_tokens f) + 1 \<le> n"
+    and enough: "2 * weight (match_pattern_tokens f) + 1 \<le> n"
   shows "read_pattern (Suc n) tab [Group Round (match_pattern_tokens f)] = Some (match_pattern_ast f)"
 proof -
   let ?tokens = "match_pattern_tokens f"
   have opaque: "list_all (opaque_angle_chunk (ty_sym '','') 0) [?tokens]"
-    using piece unfolding comma_pattern_piece_def by simp
-  have ts: "?tokens \<noteq> []" using piece unfolding comma_pattern_piece_def by simp
+    using piece unfolding comma_pattern_piece_def binder_separators_clear_def by simp
+  have ts: "?tokens \<noteq> []" using piece unfolding comma_pattern_piece_def binder_separators_clear_def by simp
   have singleton: "[?tokens] \<noteq> []" by simp
   have one: "ty_parts (ty_sym '','') ?tokens = [?tokens]"
   proof -
@@ -59,12 +59,12 @@ proof -
     by (cases m; simp add: ref_pattern_form_def parens_def enclosure_def)
   have safe: "\<not> ty_starts (ty_sym ''|'') ?ts" "token_name ''if'' \<notin> set ?ts" "ty_sym ''=>'' \<notin> set ?ts"
     by (cases m; simp add: ref_pattern_form_def ty_sym_def token_name_def)+
-  have read: "read_pattern n tab ?ts = Some (match_pattern_ast ?wrapped)" if budget: "weight ?ts + 1 \<le> n" for n
+  have read: "read_pattern n tab ?ts = Some (match_pattern_ast ?wrapped)" if budget: "2 * weight ?ts + 1 \<le> n" for n
   proof -
     have n_pos: "1 < n" using budget unfolding ref_pattern_form_def
       by (cases m; simp add: token_name_def ty_sym_def group_token_count weight_def; arith)
     obtain k where n: "n = Suc (Suc k)" using n_pos by (cases n; cases "n - 1"; auto)
-    have enough: "weight (match_pattern_tokens f) + 1 \<le> k"
+    have enough: "2 * weight (match_pattern_tokens f) + 1 \<le> k"
       using budget unfolding n ref_pattern_form_def match_rendered_pattern.select_convs
       by (cases m; simp add: ty_sym_def token_name_def group_token_count weight_def; arith)
     show ?thesis unfolding n ref_pattern_form_def match_rendered_pattern.select_convs
@@ -104,12 +104,12 @@ proof -
   have no_guard: "s \<noteq> ''if''" using decl by (auto simp: decl_name_def ty_ident_def)
   have safe: "\<not> ty_starts (ty_sym ''|'') ?ts" "token_name ''if'' \<notin> set ?ts" "ty_sym ''=>'' \<notin> set ?ts"
     using no_guard by (cases m; simp add: at_pattern_form_def ty_sym_def token_name_def)+
-  have read: "read_pattern n tab ?ts = Some (match_pattern_ast ?wrapped)" if budget: "weight ?ts + 1 \<le> n" for n
+  have read: "read_pattern n tab ?ts = Some (match_pattern_ast ?wrapped)" if budget: "2 * weight ?ts + 1 \<le> n" for n
   proof -
     have n_pos: "1 < n" using budget unfolding at_pattern_form_def
       by (cases m; simp add: token_name_def ty_sym_def group_token_count weight_def; arith)
     obtain k where n: "n = Suc (Suc k)" using n_pos by (cases n; cases "n - 1"; auto)
-    have enough: "weight (match_pattern_tokens f) + 1 \<le> k"
+    have enough: "2 * weight (match_pattern_tokens f) + 1 \<le> k"
       using budget unfolding n at_pattern_form_def match_rendered_pattern.select_convs
       by (cases m; simp add: ty_sym_def token_name_def group_token_count weight_def; arith)
     show ?thesis unfolding n at_pattern_form_def match_rendered_pattern.select_convs
@@ -120,12 +120,12 @@ qed
 
 lemma reference_pattern_piece:
   "comma_pattern_piece (ref_pattern_form m f)"
-  unfolding comma_pattern_piece_def ref_pattern_form_def match_rendered_pattern.select_convs
+  unfolding comma_pattern_piece_def binder_separators_clear_def ref_pattern_form_def match_rendered_pattern.select_convs
   by (cases m; auto simp: ty_sym_def token_name_def flat_chunk_def intro!: flat_chunk_angle_opaque)
 
 lemma named_binding_pattern_piece:
   "comma_pattern_piece (at_pattern_form m s i f)"
-  unfolding comma_pattern_piece_def at_pattern_form_def match_rendered_pattern.select_convs
+  unfolding comma_pattern_piece_def binder_separators_clear_def at_pattern_form_def match_rendered_pattern.select_convs
   by (cases m; auto simp: ty_sym_def token_name_def flat_chunk_def intro!: flat_chunk_angle_opaque)
 
 private lemma certified_reference:
@@ -138,8 +138,13 @@ proof -
   have known: "printed_token_names_known tab (match_pattern_tokens (ref_pattern_form m f))"
     using names mode unfolding ref_pattern_form_def match_rendered_pattern.select_convs
     by (cases m; simp add: printed_token_names_known_def source_token_valid_def ty_sym_def)
+  have child: "scans_as (match_pattern_steps f) (match_pattern_text f) (match_pattern_tokens f)"
+    using valid unfolding match_rendered_pattern_valid_def by blast
+  have closed: "binder_pattern_form (ref_pattern_form m f)"
+    using closed_scan_binder[OF scan_referenced_pattern_closed[where m=m, OF child]]
+    by (cases m; simp add: binder_pattern_form_def binder_front_def ref_pattern_form_def opaque_angle_chunk_def ty_sym_def token_name_def)
   show ?thesis unfolding certified_pattern_piece_def
-    using ref_pattern_form_valid[OF valid comma] reference_pattern_piece[of m f] known ast
+    using closed ref_pattern_form_valid[OF valid comma] reference_pattern_piece[of m f] known ast
     by (simp add: ref_pattern_form_def)
 qed
 
@@ -154,8 +159,16 @@ proof -
   have names: "printed_token_names_known tab (match_pattern_tokens (at_pattern_form m s i f))"
     using names known unfolding at_pattern_form_def match_rendered_pattern.select_convs
     by (simp add: printed_token_names_known_def list_all_append ty_sym_def)
+  have child: "scans_as (match_pattern_steps f) (match_pattern_text f) (match_pattern_tokens f)"
+    using valid unfolding match_rendered_pattern_valid_def by blast
+  have name: "printed_identifier s" using mode by simp
+  have front: "binder_front (parameter_head_text (Named m s i) @ rest)" for rest
+    by (cases m; simp add: binder_identifier_front[OF name]; simp add: binder_front_def)
+  have closed: "binder_pattern_form (at_pattern_form m s i f)"
+    using closed_scan_binder[OF scan_named_binding_pattern_closed[OF mode child]] front[of "'' @ '' @ parens (match_pattern_text f)"]
+    by (cases m; simp add: binder_pattern_form_def at_pattern_form_def opaque_angle_chunk_def ty_sym_def token_name_def)
   show ?thesis unfolding certified_pattern_piece_def
-    using at_pattern_form_valid[OF valid comma mode] named_binding_pattern_piece[of m s i f] names ast
+    using closed at_pattern_form_valid[OF valid comma mode] named_binding_pattern_piece[of m s i f] names ast
     by (simp add: at_pattern_form_def)
 qed
 
@@ -163,10 +176,8 @@ lemma certify_source_pattern_wrapper:
   assumes parsed: "read_pattern (Suc n) tab tokens = Some p"
     and source: "list_all (source_token_valid tab) tokens"
     and wrapper: "(\<exists>m q. p = PRef m q) \<or> (\<exists>m x q. p = PAt m x q)"
-    and children: "\<And>m q. p = PRef m q \<Longrightarrow> scope q" "\<And>mm x q. p = PAt mm x q \<Longrightarrow> scope q"
-    and scope: "scope p"
     and recur: "\<And>ts q. read_pattern n tab ts = Some q \<Longrightarrow>
-        list_all (source_token_valid tab) ts \<Longrightarrow> scope q \<Longrightarrow> \<exists>f. certified_pattern_piece tab f q"
+        list_all (source_token_valid tab) ts \<Longrightarrow> \<exists>f. certified_pattern_piece tab f q"
   shows "\<exists>f. certified_pattern_piece tab f p"
 proof -
   have head: "native_binding_head p" using wrapper unfolding native_binding_head_def by blast
@@ -183,20 +194,18 @@ proof -
     case (Grouped body)
     have inside: "list_all (source_token_valid tab) body" using source unfolding Grouped(1)
       by (simp add: source_token_valid_def list_all_iff)
-    show ?thesis by (rule recur[OF Grouped(2) inside scope])
+    show ?thesis by (rule recur[OF Grouped(2) inside])
   next
     case (Reference mode child following sub)
-    have allowed: "scope child" by (rule children(1)[OF Reference(3)])
     have src: "list_all (source_token_valid tab) following" using source unfolding Reference(1) by simp
     note parts = reference_pattern_source[OF src Reference(2)]
-    obtain f where f: "certified_pattern_piece tab f child" using recur[OF Reference(4) parts(1) allowed] by blast
+    obtain f where f: "certified_pattern_piece tab f child" using recur[OF Reference(4) parts(1)] by blast
     show ?thesis using certified_reference[OF f parts(2)] unfolding Reference(3) by blast
   next
     case (At mode name child lhs rhs left)
-    have child: "scope child" by (rule children(2)[OF At(2)])
     have src: "list_all (source_token_valid tab) lhs" "list_all (source_token_valid tab) rhs"
       using source unfolding At(1) by (simp_all add: list_all_append)
-    obtain f where f: "certified_pattern_piece tab f child" using recur[OF At(4) src(2) child] by blast
+    obtain f where f: "certified_pattern_piece tab f child" using recur[OF At(4) src(2)] by blast
     have supported: "source_parameter_head left" using At(3,5) by (auto dest: source_pattern_is_source_binding)
     obtain h where h: "parameter_head_valid tab h" "parameter_pattern h = left"
         "printed_token_names_known tab (parameter_head_tokens h)"

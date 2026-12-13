@@ -5,7 +5,7 @@ begin
 context begin
 
 private lemma operand_boundary_path_end:
-  assumes "operand_prefix_boundary ts"
+  assumes "atomic_prefix_boundary ts"
   shows "path_end ts"
 proof -
   have punct: "path_end (Atom PunctTok s # tail)" if "s \<noteq> ''::''" for s tail
@@ -26,16 +26,16 @@ proof -
 
   qed
   from assms show ?thesis
-    by (auto simp: operand_prefix_boundary_def assignment_tokens_def read_operator_def operators_code intro: punct)
+    by (auto simp: atomic_prefix_boundary_def postfix_prefix_boundary_def operand_prefix_boundary_def assignment_tokens_def read_operator_def operators_code ty_sym_def intro: punct)
 qed
 
 private lemma operand_boundary_no_generic_args:
-  "operand_prefix_boundary ts \<Longrightarrow> generic_args fuel tab ts = Some ([],ts)"
-  by (auto simp: operand_prefix_boundary_def generic_args_def ty_sym_def assignment_tokens_def read_operator_def operators_code)
+  "atomic_prefix_boundary ts \<Longrightarrow> generic_args fuel tab ts = Some ([],ts)"
+  by (auto simp: atomic_prefix_boundary_def postfix_prefix_boundary_def operand_prefix_boundary_def generic_args_def ty_sym_def assignment_tokens_def read_operator_def operators_code)
 
 private lemma relative_path_prefix:
   assumes valid: "written_path_names tab ns" and size: "1 < length ns"
-    and boundary: "operand_prefix_boundary rest"
+    and boundary: "atomic_prefix_boundary rest"
   shows "read_prefix (Suc n) tab True (written_path_tokens ns @ rest) =
      Some (expr_node (EPath (source_path (map snd ns)) []),rest)"
 proof -
@@ -63,12 +63,12 @@ proof -
     apply (simp only: Let_def list.case lexeme.case lex_kind.case word reserved
         panic if_False option.case simp_thms read[unfolded input] args[unfolded input]
         Option.bind.simps prod.case)
-    using boundary by (auto simp: operand_prefix_boundary_def ast del: read_prefix.simps read_path.simps)
+    using boundary by (auto simp: atomic_prefix_boundary_def postfix_prefix_boundary_def operand_prefix_boundary_def ty_sym_def ast del: read_prefix.simps read_path.simps)
 qed
 
 private lemma absolute_path_prefix:
   assumes valid: "written_path_names tab ns" and nonempty: "ns \<noteq> []"
-    and root: "symbol tab [] = Some i" and boundary: "operand_prefix_boundary rest"
+    and root: "symbol tab [] = Some i" and boundary: "atomic_prefix_boundary rest"
   shows "read_prefix (Suc n) tab True (ty_sym ''::'' # written_path_tokens ns @ rest) =
      Some (expr_node (EPath (source_path (i # map snd ns)) []),rest)"
 proof -
@@ -89,11 +89,11 @@ proof -
     apply (simp only: ty_sym_def Let_def list.case lexeme.case lex_kind.case head option.case
         punctuation bool.simps if_False no_unary if_True refl read[unfolded ty_sym_def]
         args[unfolded ty_sym_def] Option.bind.simps prod.case list.distinct)
-    using boundary by (auto simp: operand_prefix_boundary_def ast del: read_prefix.simps read_path.simps)
+    using boundary by (auto simp: atomic_prefix_boundary_def postfix_prefix_boundary_def operand_prefix_boundary_def ty_sym_def ast del: read_prefix.simps read_path.simps)
 qed
 
 lemma read_plain_path_expression:
-  assumes "plain_path_valid tab p" "1 < length (plain_type_ids p)" "operand_prefix_boundary rest"
+  assumes "plain_path_valid tab p" "1 < length (plain_type_ids p)" "atomic_prefix_boundary rest"
   shows "read_prefix (Suc n) tab True (plain_type_tokens p @ rest) =
      Some (expr_node (EPath (source_path (plain_type_ids p)) []),rest)"
 proof (cases p)
@@ -177,7 +177,7 @@ proof -
 qed
 
 lemma read_expression_path_prefix:
-  assumes "expression_path_valid tab p" "operand_prefix_boundary rest"
+  assumes "expression_path_valid tab p" "atomic_prefix_boundary rest"
   shows "read_prefix (Suc n) tab True (expression_path_tokens p @ rest) = Some (expression_path_ast p,rest)"
   using assms unfolding expression_path_valid_def by (blast intro: read_plain_path_expression)
 

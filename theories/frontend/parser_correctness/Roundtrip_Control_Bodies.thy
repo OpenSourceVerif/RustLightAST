@@ -1,5 +1,5 @@
 theory Roundtrip_Control_Bodies
-  imports Roundtrip_Printed_Blocks Roundtrip_Control_Prefix
+  imports Roundtrip_Printed_Blocks Roundtrip_Control_Prefix Roundtrip_Printed_Expression_Arguments
 begin
 
 context begin
@@ -116,20 +116,54 @@ next
     by (simp only: append_Cons append_Nil append_assoc trans[OF initial trans[OF scanned closed]])
 qed
 
+definition condition_argument_valid where
+  "condition_argument_valid tab f =
+    (printed_argument_valid tab f \<and> last (argument_tokens f) \<noteq> ty_sym '','')"
+
+lemma condition_argument_tokens:
+  assumes v: "condition_argument_valid tab f"
+    and fuel: "4 * weight (argument_tokens f) + 2 \<le> n"
+  shows "read_expr n tab True 0 (argument_tokens f) = Some (argument_ast f,[])"
+    "argument_tokens f \<noteq> []" "last (argument_tokens f) \<noteq> ty_sym '',''"
+proof -
+  have parses: "parses_operand tab 0 (argument_tokens f) (argument_ast f)"
+    using v by (simp add: condition_argument_valid_def printed_argument_valid_def)
+  have e: "operator_boundary 0 []" by simp
+  show "read_expr n tab True 0 (argument_tokens f) = Some (argument_ast f,[])"
+    using parses[unfolded parses_operand_def, rule_format, OF fuel e] by simp
+  show "argument_tokens f \<noteq> []" "last (argument_tokens f) \<noteq> ty_sym '',''"
+    using v by (simp_all add: condition_argument_valid_def printed_argument_valid_def)
+qed
+
+lemma condition_argument_print:
+  assumes "condition_argument_valid tab f"
+  shows "expression_text tab 0 (argument_ast f) = argument_text f"
+  using assms by (simp add: condition_argument_valid_def printed_argument_valid_def)
+
+lemma condition_argument_lexes:
+  assumes "condition_argument_valid tab f"
+  shows "scans_as (argument_steps f) (argument_text f) (argument_tokens f)"
+  using assms by (simp add: condition_argument_valid_def printed_argument_valid_def)
+
+lemma condition_argument_width:
+  assumes "condition_argument_valid tab f"
+  shows "argument_steps f \<le> length (argument_text f)"
+  using assms by (simp add: condition_argument_valid_def printed_argument_valid_def)
+
 definition printed_while_tokens where
   "printed_while_tokens guard body_form =
-   [token_name ''while'', Group Round (binary_tokens 0 guard), Group Curly (printed_block_tokens body_form)]"
+   [token_name ''while'', Group Round (argument_tokens guard), Group Curly (printed_block_tokens body_form)]"
 
 definition printed_while_ast where
-  "printed_while_ast guard body_form = expr_node (EWhile (binary_ast guard) (printed_block_ast body_form))"
+  "printed_while_ast guard body_form = expr_node (EWhile (argument_ast guard) (printed_block_ast body_form))"
 
 lemma read_printed_while:
-  assumes cond: "binary_tree_valid tab guard" and body: "printed_block_valid tab body_form"
+  assumes cond: "condition_argument_valid tab guard" and body: "printed_block_valid tab body_form"
     and budget: "4 * weight (printed_while_tokens guard body_form) + 1 \<le> fuel"
   shows "read_prefix fuel tab records (printed_while_tokens guard body_form @ rest) =
      Some (printed_while_ast guard body_form,rest)"
 proof -
-  let ?c = "binary_tokens 0 guard"
+  let ?c = "argument_tokens guard"
   let ?block = "printed_block_tokens body_form"
   have tokens: "weight (printed_while_tokens guard body_form) = 3 + weight ?c + weight ?block"
     by (simp add: printed_while_tokens_def token_name_def weight_def)
@@ -138,18 +172,9 @@ proof -
   have fuel: "fuel = Suc (Suc (Suc n))" unfolding n by simp
   have enough: "4 * weight ?c + 2 \<le> n" and total: "4 * weight ?block + 4 \<le> Suc (Suc n)"
     using budget unfolding tokens fuel by arith+
-  have stop: "operator_boundary 0 []" by simp
-  have parsed: "read_expr n tab True 0 ?c = Some (binary_ast guard,[])"
-    using read_binary_tokens[OF cond enough stop] by (simp only: append_Nil2)
-  have last_member: "last ?c \<in> set ?c" by (rule last_in_set[OF binary_tokens_nonempty])
-  have no_comma: "last ?c \<noteq> ty_sym '',''"
-  proof
-    assume "last ?c = ty_sym '',''"
-    then show False using last_member tokens_no_comma[of 0 guard] by simp
-  qed
   have check: "read_expr (Suc (Suc n)) tab False 0 (Group Round ?c # Group Curly ?block # rest) =
-      Some (binary_ast guard,Group Curly ?block # rest)"
-    by (rule read_grouped_condition[OF parsed binary_tokens_nonempty no_comma])
+      Some (argument_ast guard,Group Curly ?block # rest)"
+    by (rule read_grouped_condition[OF condition_argument_tokens[OF cond enough]])
   have run: "read_rust_block (Suc (Suc n)) tab ?block = Some (printed_block_ast body_form)"
     by (rule printed_block_fuel_applies[OF body total])
   show ?thesis unfolding fuel printed_while_tokens_def printed_while_ast_def append_Cons append_Nil
@@ -158,31 +183,31 @@ qed
 
 definition printed_while_text where
   "printed_while_text guard body_form =
-    ''while '' @ parens (binary_text 0 guard) @ '' '' @ braces (printed_block_content body_form)"
+    ''while '' @ parens (argument_text guard) @ '' '' @ braces (printed_block_content body_form)"
 
 lemma print_printed_while:
-  assumes "binary_tree_valid tab guard" "printed_block_valid tab body_form"
+  assumes "condition_argument_valid tab guard" "printed_block_valid tab body_form"
   shows "expression_text tab p (printed_while_ast guard body_form) =
       parenthesize p 0 (printed_while_text guard body_form)"
   by (simp only: printed_while_ast_def printed_while_text_def expr_node_def expression_text.simps
-          expression_kind_text.simps print_binary[OF assms(1)] print_printed_block[OF assms(2)])
+          expression_kind_text.simps condition_argument_print[OF assms(1)] print_printed_block[OF assms(2)])
 
 
 definition printed_while_steps where
   "printed_while_steps guard body_form =
-    binary_steps 0 guard + printed_brace_steps body_form + 5"
+    argument_steps guard + printed_brace_steps body_form + 5"
 
 lemma scan_printed_while:
-  assumes cond: "binary_tree_valid tab guard" and body: "printed_block_valid tab body_form"
+  assumes cond: "condition_argument_valid tab guard" and body: "printed_block_valid tab body_form"
   shows "lx_scan (printed_while_steps guard body_form + n)
       (printed_while_text guard body_form @ rest) a st =
     lx_scan n rest (rev (printed_while_tokens guard body_form) @ a) st"
 proof -
-  let ?guard = "parens (binary_text 0 guard)"
+  let ?guard = "parens (argument_text guard)"
   let ?body = "braces (printed_block_content body_form)"
-  let ?g = "binary_steps 0 guard"
+  let ?g = "argument_steps guard"
   let ?b = "printed_brace_steps body_form"
-  let ?groups = "Group Round (binary_tokens 0 guard) # token_name ''while'' # a"
+  let ?groups = "Group Round (argument_tokens guard) # token_name ''while'' # a"
   let ?fuel = "Suc (?b + n)"
   have word: "printed_identifier ''while''"
     by (simp add: printed_identifier_def simple_identifier_def lx_name_start_def lx_name_char_def)
@@ -199,7 +224,7 @@ proof -
 
   have guard: "lx_scan (?g + 2 + ?fuel) (?guard @ CHR '' '' # ?body @ rest) (token_name ''while'' # a) st =
       lx_scan ?fuel (CHR '' '' # ?body @ rest) ?groups st"
-    using scans[OF scans_as_round[OF binary_lexes[OF cond, of 0]] space_ending,
+    using scans[OF scans_as_round[OF condition_argument_lexes[OF cond]] space_ending,
           of ?fuel "?body @ rest" "token_name ''while'' # a" st]
     by (simp only: parens_def enclosure_def append_Cons append_Nil rev.simps)
 

@@ -99,81 +99,16 @@ proof -
   qed
 qed
 
-private lemma take_name_chars:
-  assumes chars: "list_all lx_name_char s" and boundary: "\<not> lx_name_char c"
-  shows "lx_span lx_name_char (s @ c # cs) = (s,c # cs)"
-  using assms by (induction s; simp add: lx_span_def)
-
-private lemma name_boundary:
-  assumes "c = CHR ''('' \<or> c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '':'' \<or> c = CHR '']'' \<or> c = CHR ''<'' \<or> c = CHR ''>''"
-  shows "\<not> lx_name_char c" "c \<noteq> CHR ''#''" "c \<noteq> CHR 0x22" "c \<noteq> CHR 0x27"
-  using assms by (auto simp: lx_name_char_def lx_name_start_def lx_digit_def)
-
-private lemma next_simple_name:
-  assumes name: "simple_identifier s" and boundary: "c = CHR ''('' \<or> c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '':'' \<or> c = CHR '']'' \<or> c = CHR ''<'' \<or> c = CHR ''>''"
-  shows "lx_next (s @ c # cs) = Some (NameTok, s, c # cs)"
-proof -
-  have span: "lx_span lx_name_char (s @ c # cs) = (s,c # cs)"
-    using name name_boundary(1)[OF boundary] by (auto simp: simple_identifier_def intro: take_name_chars)
-  obtain first tail where s: "s = first # tail" and first: "lx_name_start first"
-    using name by (cases s; auto simp: simple_identifier_def)
-  have hashes: "lx_span ((=) (CHR ''#'')) (c # cs) = ([],c # cs)"
-    using name_boundary(2)[OF boundary] by (simp add: lx_span_def)
-  have "lx_word (s @ c # cs) = Some (NameTok, s, c # cs)"
-    unfolding lx_word_def span prod.case
-    using name_boundary(3-4)[OF boundary]
-    by (simp add: hashes Let_def)
-  then show ?thesis by (simp add: lx_next_def s first)
-qed
-
-private lemma next_raw_ident:
-  assumes name: "simple_identifier s" and boundary: "c = CHR ''('' \<or> c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '':'' \<or> c = CHR '']'' \<or> c = CHR ''<'' \<or> c = CHR ''>''"
-  shows "lx_next (''r#'' @ s @ c # cs) = Some (NameTok, ''r#'' @ s, c # cs)"
-proof -
-  have span: "lx_span lx_name_char (s @ c # cs) = (s,c # cs)"
-    using name name_boundary(1)[OF boundary] by (auto simp: simple_identifier_def intro: take_name_chars)
-  obtain first tail where s: "s = first # tail" and first: "lx_name_start first"
-    using name by (cases s; auto simp: simple_identifier_def)
-  have start: "first \<noteq> CHR ''#''" "first \<noteq> CHR 0x22"
-    using first by (auto simp: lx_name_start_def)
-  have raw: "lx_word (''r#'' @ s @ c # cs) = Some (NameTok, ''r#'' @ s, c # cs)"
-  proof -
-    have prefix: "lx_span lx_name_char (''r#'' @ s @ c # cs) = (''r'', CHR ''#'' # s @ c # cs)"
-      by (simp add: lx_span_def lx_name_char_def lx_name_start_def lx_digit_def)
-    have hashes: "lx_span ((=) (CHR ''#'')) (CHR ''#'' # s @ c # cs) = (''#'', s @ c # cs)"
-      using start unfolding s by (simp add: lx_span_def)
-    have not_quote: "\<not> lx_starts ((=) (CHR 0x22)) (s @ c # cs)" using start unfolding s by simp
-    have starts: "lx_starts lx_name_start (s @ c # cs)" using first unfolding s by simp
-    show ?thesis
-      unfolding lx_word_def prefix prod.case
-      by (simp add: hashes Let_def span lx_prepend_def not_quote starts)
-  qed
-  show ?thesis using raw by (simp add: lx_next_def lx_name_start_def)
-qed
+definition type_prefix_separator where
+  "type_prefix_separator c =
+     (c = CHR ''('' \<or> c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or>
+      c = CHR '','' \<or> c = CHR '':'' \<or> c = CHR '']'' \<or> c = CHR ''<'' \<or> c = CHR ''>'' \<or> c = CHR ''|'')"
 
 lemma scan_identifier_at_type_separator:
-  assumes name: "printed_identifier s" and boundary: "c = CHR ''('' \<or> c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '':'' \<or> c = CHR '']'' \<or> c = CHR ''<'' \<or> c = CHR ''>''"
+  assumes name: "printed_identifier s" and boundary: "type_prefix_separator c"
   shows "lx_scan (Suc n) (s @ c # cs) a st = lx_scan n (c # cs) (Atom NameTok s # a) st"
-proof -
-  have starts: "lx_starts lx_name_start s"
-    using name by (auto simp: printed_identifier_def simple_identifier_def lx_name_start_def)
-  then obtain x xs where s: "s = x # xs" and x: "lx_name_start x" by (cases s) auto
-  have non_space: "\<not> lx_space x" using x by (auto simp: lx_name_start_def lx_space_def)
-  have token: "lx_next (s @ c # cs) = Some (NameTok, s, c # cs)"
-  proof (cases "simple_identifier s")
-    case True
-    from next_simple_name[OF True boundary] show ?thesis .
-  next
-    case False
-    with name obtain bare where raw: "s = ''r#'' @ bare" and bare: "simple_identifier bare"
-      unfolding printed_identifier_def by blast
-    with next_raw_ident[OF bare boundary] show ?thesis by simp
-  qed
-  show ?thesis
-    unfolding s append_Cons
-    using token[unfolded s append_Cons]
-    by (subst lx_scan.simps; simp add: non_space spelling_view_def del: lx_scan.simps)
-qed
+  by (rule scan_identifier_at_name_boundary[OF name]; use boundary in
+       \<open>auto simp: type_prefix_separator_def lx_name_char_def lx_name_start_def lx_digit_def\<close>)
 
 private lemma scan_double_colon:
   "lx_scan (Suc n) (''::'' @ rest) a st = lx_scan n rest (ty_sym ''::'' # a) st"
@@ -182,7 +117,7 @@ private lemma scan_double_colon:
 
 lemma scan_relative_type_path:
   assumes names: "list_all (\<lambda>x. printed_identifier (fst x)) es"
-    and boundary: "c = CHR ''('' \<or> c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '':'' \<or> c = CHR '']'' \<or> c = CHR ''<'' \<or> c = CHR ''>''"
+    and boundary: "type_prefix_separator c"
   shows "lx_scan (relative_path_steps es + n) (text_join ''::'' (map fst es) @ c # rest) a st =
         lx_scan n (c # rest) (rev (written_path_tokens es) @ a) st"
   using names
@@ -206,8 +141,7 @@ next
     let ?tail = "text_join ''::'' (map fst es) @ c # rest"
     let ?k = "relative_path_steps es + n"
     let ?acc = "Atom NameTok (fst entry) # a"
-    have delim: "CHR '':'' = CHR ''('' \<or> CHR '':'' = CHR '' '' \<or> CHR '':'' = CHR '')'' \<or>
-        CHR '':'' = CHR '';'' \<or> CHR '':'' = CHR '','' \<or> CHR '':'' = CHR '':'' \<or> CHR '':'' = CHR '']'' \<or> CHR '':'' = CHR ''<'' \<or> CHR '':'' = CHR ''>''" by simp
+    have delim: "type_prefix_separator (CHR '':'')" by (simp add: type_prefix_separator_def)
     have head: "lx_scan (Suc (Suc ?k)) (fst entry @ ''::'' @ ?tail) a st =
       lx_scan (Suc ?k) (''::'' @ ?tail) ?acc st"
       using scan_identifier_at_type_separator[OF name delim, of "Suc ?k" "CHR '':'' # ?tail" a st]
@@ -222,7 +156,7 @@ qed
 
 lemma scan_absolute_type_path:
   assumes names: "list_all (\<lambda>x. printed_identifier (fst x)) es"
-    and boundary: "c = CHR ''('' \<or> c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '':'' \<or> c = CHR '']'' \<or> c = CHR ''<'' \<or> c = CHR ''>''"
+    and boundary: "type_prefix_separator c"
   shows "lx_scan (Suc (relative_path_steps es + n)) (''::'' @ text_join ''::'' (map fst es) @ c # rest) a st =
       lx_scan n (c # rest) (rev (ty_sym ''::'' # written_path_tokens es) @ a) st"
   using scan_relative_type_path[OF names boundary, of n rest "ty_sym ''::'' # a" st]
@@ -234,11 +168,6 @@ lemma scan_opening_type_angle:
   using assms by (cases rest; subst lx_scan.simps;
       simp add: lx_space_def lx_next_def lx_name_start_def lx_digit_def lx_punctuation_def
         lx_delim_def spelling_view_def Let_def ty_sym_def del: lx_scan.simps)
-
-definition type_prefix_separator where
-  "type_prefix_separator c =
-     (c = CHR ''('' \<or> c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or>
-      c = CHR '','' \<or> c = CHR '':'' \<or> c = CHR '']'' \<or> c = CHR ''<'' \<or> c = CHR ''>'')"
 
 definition type_prefix_lexes :: "printed_type_prefix \<Rightarrow> bool" where
   "type_prefix_lexes f = (\<forall>n c rest a st. type_prefix_separator c \<longrightarrow>
@@ -254,8 +183,8 @@ definition complete_type_prefix_tokens where
 definition complete_type_prefix_steps where
   "complete_type_prefix_steps f = type_prefix_steps f + length (closing_angle_tokens (type_closing_count f))"
 
-lemma scan_complete_type_prefix:
-  assumes scan: "type_prefix_lexes f" and c: "type_prefix_separator c" "c \<noteq> CHR ''>''"
+lemma scan_type_prefix_at_boundary:
+  assumes scan: "type_prefix_lexes f" and c: "type_closing_count f = 0 \<Longrightarrow> type_prefix_separator c" "c \<noteq> CHR ''>''" "c \<noteq> CHR ''=''"
   shows "lx_scan (complete_type_prefix_steps f + n) (complete_type_prefix_text f @ c # rest) a st =
       lx_scan n (c # rest) (rev (complete_type_prefix_tokens f) @ a) st"
 proof -
@@ -268,21 +197,26 @@ proof -
   proof (cases ?count)
     case 0
     show ?thesis unfolding 0 replicate.simps append_Nil
-      using scan c(1) unfolding type_prefix_lexes_def by blast
+      using scan c(1)[OF 0] unfolding type_prefix_lexes_def by blast
   next
     case (Suc j)
     have close: "type_prefix_separator (CHR ''>'')" by (simp add: type_prefix_separator_def)
     show ?thesis unfolding Suc replicate.simps append_Cons
       using scan close unfolding type_prefix_lexes_def by blast
   qed
-  have safe: "c \<noteq> CHR ''=''" using c(1) by (auto simp: type_prefix_separator_def)
   have last: "lx_scan ?n ?arrows ?acc st =
       lx_scan n (c # rest) (rev (closing_angle_tokens ?count) @ ?acc) st"
-    by (rule scan_closing_angles[OF c(2) safe])
+    by (rule scan_closing_angles[OF c(2,3)])
   show ?thesis using trans[OF fresh last]
     by (simp only: complete_type_prefix_steps_def complete_type_prefix_text_def complete_type_prefix_tokens_def
           append_assoc add.assoc rev_append)
 qed
+
+lemma scan_complete_type_prefix:
+  assumes scan: "type_prefix_lexes f" and c: "type_prefix_separator c" "c \<noteq> CHR ''>''"
+  shows "lx_scan (complete_type_prefix_steps f + n) (complete_type_prefix_text f @ c # rest) a st =
+      lx_scan n (c # rest) (rev (complete_type_prefix_tokens f) @ a) st"
+  by (rule scan_type_prefix_at_boundary[OF scan _ c(2)]; use c(1) in \<open>auto simp: type_prefix_separator_def\<close>)
 
 lemma expand_type_prefix_closers:
   "expand_type_tokens (complete_type_prefix_tokens f) =
@@ -304,10 +238,7 @@ lemma type_path_prefix_lexes:
   unfolding type_prefix_lexes_def type_path_prefix_def printed_type_prefix.select_convs
 proof clarify
   fix n c rest a st
-  assume "type_prefix_separator c"
-  then have boundary: "c = CHR ''('' \<or> c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or>
-      c = CHR '','' \<or> c = CHR '':'' \<or> c = CHR '']'' \<or> c = CHR ''<'' \<or> c = CHR ''>''"
-    unfolding type_prefix_separator_def .
+  assume boundary: "type_prefix_separator c"
   show "lx_scan (plain_type_steps p + n) (plain_type_text p @ c # rest) a st =
       lx_scan n (c # rest) (rev (plain_type_tokens p) @ a) st"
   proof (cases p)

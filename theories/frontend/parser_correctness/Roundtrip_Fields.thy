@@ -46,11 +46,29 @@ proof (cases t)
 next
   case (GenericType path t)
   have valid: "type_path_tree_valid tab path" using assms unfolding GenericType by simp
+  have plain: "unprefixed_type_tree path" using assms unfolding GenericType by simp
   obtain first rest where tokens: "complete_type_prefix_tokens (type_path_tree_prefix path) = first # rest"
-    and head: "first = ty_sym ''::'' \<or> (\<exists>s. first = Atom NameTok s \<and> ty_ident s)"
-    by (rule type_path_tree_token_front[OF valid])
+    and head: "(\<exists>body. first = Group Square body) \<or> (\<exists>xs. first = Group Round xs \<and> xs \<noteq> [token_name ''crate'']) \<or> first = Atom NameTok ''_'' \<or> first = token_name ''dyn'' \<or> first = ty_sym ''!'' \<or> first = ty_sym ''::'' \<or> (\<exists>s. first = Atom NameTok s \<and> ty_ident s)"
+    by (rule type_path_tree_token_front[OF valid plain])
   from head have visibility: "read_vis (visibility_tokens v @ first # rest) = Some (v,first # rest)"
   proof (elim disjE exE conjE)
+    fix body
+    assume "first = Group Square body"
+    then show ?thesis by (cases v; simp add: read_vis_def token_name_def)
+  next
+    fix xs
+    assume "first = Group Round xs" "xs \<noteq> [token_name ''crate'']"
+    then show ?thesis by (cases v; simp add: read_vis_def token_name_def)
+  next
+    assume "first = Atom NameTok ''_''"
+    then show ?thesis by (cases v; simp add: read_vis_def token_name_def)
+  next
+    assume "first = token_name ''dyn''"
+    then show ?thesis by (cases v; simp add: token_name_def read_vis_def)
+  next
+    assume "first = ty_sym ''!''"
+    then show ?thesis by (cases v; simp add: token_name_def read_vis_def ty_sym_def)
+  next
     assume "first = ty_sym ''::''"
     then show ?thesis by (cases v; simp add: token_name_def read_vis_def ty_sym_def)
   next
@@ -68,16 +86,8 @@ next
   let ?chunks = "type_tuple_chunks (map compound_type_tokens ts)"
   let ?args = "join_tokens (ty_sym '','') ?chunks"
   have nonempty: "ts \<noteq> []" using assms unfolding TupleType by simp
-  have chunks: "1 < length ?chunks"
-    using nonempty by (cases ts; cases "tl ts"; simp add: type_tuple_chunks_def)
-  have punct: "ty_sym '','' \<in> set ?args"
-  proof -
-    obtain first second more where shape: "?chunks = first # second # more"
-      using chunks by (cases ?chunks; cases "tl ?chunks"; auto)
-    show ?thesis unfolding shape by simp
-  qed
   have separate: "?args \<noteq> [token_name ''crate'']"
-    using punct by (auto simp: ty_sym_def token_name_def)
+    unfolding tuple_chunks_have_trailing_comma by (rule tuple_tokens_not_visibility; simp add: nonempty)
   show ?thesis unfolding TupleType compound_type_tokens.simps
     using separate by (cases v; simp add: read_vis_def token_name_def)
 next
@@ -105,13 +115,13 @@ definition tuple_field_form_valid where
   "tuple_field_form_valid tab = (\<lambda>(v,t). compound_type_valid tab t)"
 
 definition named_field_form_tokens where
-  "named_field_form_tokens = (\<lambda>(v,s,i,t). visibility_tokens v @ parameter_tokens (Named Shared s i,t))"
+  "named_field_form_tokens = (\<lambda>(v,s,i,t). visibility_tokens v @ parameter_tokens (SimpleBinder (Named Shared s i),t))"
 
 definition named_field_form_ast where
   "named_field_form_ast = (\<lambda>(v,s,i,t). (v,i,compound_type_ast t))"
 
 definition named_field_form_valid where
-  "named_field_form_valid tab = (\<lambda>(v,s,i,t). parameter_valid tab (Named Shared s i,t))"
+  "named_field_form_valid tab = (\<lambda>(v,s,i,t). parameter_valid tab (SimpleBinder (Named Shared s i),t))"
 
 private lemma read_tuple_field_form:
   assumes valid: "tuple_field_form_valid tab f" and fuel: "2 * weight (tuple_field_form_tokens f) \<le> Suc k"
@@ -145,7 +155,7 @@ proof -
   have read: "read_type (Suc k) tab (compound_type_tokens t) = Some (compound_type_ast t,[])"
     using read_compound_type_at_boundary[OF type budget, of "[]"] by simp
   show ?thesis unfolding f named_field_form_tokens_def named_field_form_ast_def named_field_def
-    by (simp only: prod.case parameter_tokens_def parameter_head_tokens.simps append_Cons append_Nil
+    by (simp only: prod.case parameter_tokens_def binder_tokens.simps parameter_head_tokens.simps append_Cons append_Nil
         read_visibility[OF pub] take colon read whole_def Option.bind.simps
         option.case list.case option.map)
 qed
@@ -173,10 +183,10 @@ private lemma opaque_named_field:
   shows "named_field_form_tokens x \<noteq> [] \<and> opaque_angle_chunk (ty_sym '','') 0 (named_field_form_tokens x)"
 proof -
   obtain v s i t where x: "x = (v,s,i,t)" by (cases x; auto)
-  have ready: "parameter_valid tab (Named Shared s i,t)"
+  have ready: "parameter_valid tab (SimpleBinder (Named Shared s i),t)"
     using assms unfolding x by (simp add: named_field_form_valid_def)
-  have param: "parameter_tokens (Named Shared s i,t) \<noteq> []"
-    "opaque_angle_chunk (ty_sym '','') 0 (parameter_tokens (Named Shared s i,t))"
+  have param: "parameter_tokens (SimpleBinder (Named Shared s i),t) \<noteq> []"
+    "opaque_angle_chunk (ty_sym '','') 0 (parameter_tokens (SimpleBinder (Named Shared s i),t))"
     using opaque_parameter_before_comma[OF ready] by simp_all
   show ?thesis unfolding x named_field_form_tokens_def prod.case
     using opaque_angle_chunk_append[OF opaque_visibility_before_comma param(2)] param(1) by simp
@@ -253,10 +263,10 @@ definition tuple_field_form_steps where
   "tuple_field_form_steps = (\<lambda>(v,t). visibility_steps v + compound_type_steps t)"
 
 definition named_field_form_text where
-  "named_field_form_text = (\<lambda>(v,s,i,t). vis_text v @ parameter_text (Named Shared s i,t))"
+  "named_field_form_text = (\<lambda>(v,s,i,t). vis_text v @ parameter_text (SimpleBinder (Named Shared s i),t))"
 
 definition named_field_form_steps where
-  "named_field_form_steps = (\<lambda>(v,s,i,t). visibility_steps v + parameter_steps (Named Shared s i,t))"
+  "named_field_form_steps = (\<lambda>(v,s,i,t). visibility_steps v + parameter_steps (SimpleBinder (Named Shared s i),t))"
 
 private lemma visible_piece_scans:
   assumes piece: "lexes_piece_before ending k chars ts"
@@ -303,7 +313,7 @@ lemma named_field_form_piece:
   shows "piece_valid_before (CHR '' '') named_field_form_steps named_field_form_text named_field_form_tokens f"
 proof -
   obtain v s i t where f: "f = (v,s,i,t)" by (cases f; auto)
-  let ?p = "(Named Shared s i,t)"
+  let ?p = "(SimpleBinder (Named Shared s i),t)"
   have p: "parameter_valid tab ?p"
     using assms unfolding f named_field_form_valid_def parameter_valid_def by simp
   have piece: "lexes_piece_before (CHR '' '') (parameter_steps ?p) (parameter_text ?p) (parameter_tokens ?p)"
@@ -551,7 +561,7 @@ private lemma named_field_form_fuel:
   shows "named_field_form_steps f \<le> length (named_field_form_text f)"
 proof -
   obtain v s i t where f: "f = (v,s,i,t)" by (cases f; auto)
-  let ?p = "(Named Shared s i,t)"
+  let ?p = "(SimpleBinder (Named Shared s i),t)"
   have typed: "list_all (parameter_valid tab) [?p]"
     using assms unfolding f named_field_form_valid_def parameter_valid_def by simp
   have bound: "parameter_steps ?p \<le> length (parameter_text ?p)"
@@ -605,7 +615,7 @@ qed
 
 lemma read_source_tuple_field_form:
   assumes read: "tuple_field k tab ts = Some (v,t)"
-    and src: "list_all (source_token_valid tab) ts" and simple: "source_compound_type t"
+    and src: "list_all (source_token_valid tab) ts"
   shows "\<exists>f. (tuple_field_form_valid tab f \<and> printed_token_names_known tab (tuple_field_form_tokens f)) \<and>
                tuple_field_form_ast f = (v,t)"
 proof -
@@ -616,7 +626,7 @@ proof -
   have source: "list_all (source_token_valid tab) body" using src
     unfolding read_visibility_tokens[OF vis] by (simp add: list_all_append)
   obtain form where forms: "compound_type_valid tab form" "compound_type_ast form = t"
-    using read_source_compound_type[OF parsed source simple] by blast
+    using read_source_compound_type[OF parsed source] by blast
   have type_names: "printed_token_names_known tab (compound_type_tokens form)"
     by (rule compound_type_names_known[OF forms(1)])
   have names: "printed_token_names_known tab (visibility_tokens v)" by (rule read_visibility_names_known[OF vis src])
@@ -626,7 +636,7 @@ qed
 
 lemma read_source_named_field_form:
   assumes read: "named_field k tab ts = Some (v,i,t)"
-    and src: "list_all (source_token_valid tab) ts" and simple: "source_compound_type t"
+    and src: "list_all (source_token_valid tab) ts"
   shows "\<exists>f. (named_field_form_valid tab f \<and> printed_token_names_known tab (named_field_form_tokens f)) \<and>
                named_field_form_ast f = (v,i,t)"
 proof -
@@ -645,7 +655,7 @@ proof -
   have parsed: "read_type k tab body = Some (t,[])"
     using read by (auto simp: whole_def split: option.splits prod.splits list.splits)
   obtain form where forms: "compound_type_valid tab form" "compound_type_ast form = t"
-    using read_source_compound_type[OF parsed body simple] by blast
+    using read_source_compound_type[OF parsed body] by blast
   have type_names: "printed_token_names_known tab (compound_type_tokens form)"
     by (rule compound_type_names_known[OF forms(1)])
   have vis_names: "printed_token_names_known tab (visibility_tokens v)" by (rule read_visibility_names_known[OF vis src])
@@ -657,11 +667,6 @@ proof -
     by (intro exI[of _ "(v,s,i,form)"]; simp add: parameter_valid_def named_field_form_valid_def named_field_form_ast_def)
 qed
 
-fun source_plain_fields where
-  "source_plain_fields FUnit = True"
-| "source_plain_fields (FTuple fs) = list_all (\<lambda>(v,t). source_compound_type t) fs"
-| "source_plain_fields (FNamed fs) = list_all (\<lambda>(v,i,t). source_compound_type t) fs"
-
 private lemma joined_field_names:
   assumes "list_all (printed_token_names_known tab) parts"
   shows "printed_token_names_known tab (join_tokens (ty_sym '','') parts)"
@@ -671,14 +676,13 @@ private lemma joined_field_names:
 lemma read_source_fields_list:
   assumes read: "ty_map_options reader (ty_csv ts) = Some fields"
     and source: "list_all (source_token_valid tab) ts"
-    and good: "list_all output_valid fields"
-    and element: "\<And>x y. list_all (source_token_valid tab) x \<Longrightarrow> output_valid y \<Longrightarrow>
+    and element: "\<And>x y. list_all (source_token_valid tab) x \<Longrightarrow>
        reader x = Some y \<Longrightarrow> \<exists>f. (valid f \<and> printed_token_names_known tab (tokens f)) \<and> ast f = y"
   shows "\<exists>forms. list_all valid forms \<and> map ast forms = fields \<and>
       printed_token_names_known tab (join_tokens (ty_sym '','') (map tokens forms))"
 proof -
   have images: "\<exists>forms. list_all (\<lambda>f. valid f \<and> printed_token_names_known tab (tokens f)) forms \<and> map ast forms = fields"
-    by (rule shaped_reader_list_images[OF read ty_csv_keeps_tokens[OF source] good]; rule element)
+    by (rule reader_list_images[OF read ty_csv_keeps_tokens[OF source]]; rule element)
   then obtain forms where forms: "list_all (\<lambda>f. valid f \<and> printed_token_names_known tab (tokens f)) forms"
     "map ast forms = fields" by blast
   have valid: "list_all valid forms" using forms(1) unfolding list_all_iff by blast
@@ -690,40 +694,36 @@ qed
 private lemma read_source_tuple_fields:
   assumes read: "ty_map_options (tuple_field k tab) (ty_csv ts) = Some fs"
     and source: "list_all (source_token_valid tab) ts"
-    and good: "list_all (\<lambda>(v,t). source_compound_type t) fs"
   shows "\<exists>forms. list_all (tuple_field_form_valid tab) forms \<and> map tuple_field_form_ast forms = fs \<and>
       printed_token_names_known tab (join_tokens (ty_sym '','') (map tuple_field_form_tokens forms))"
-proof (rule read_source_fields_list[OF read source good])
+proof (rule read_source_fields_list[OF read source])
   fix tokens field
-  assume source: "list_all (source_token_valid tab) tokens" and simple: "case field of (v,t) \<Rightarrow> source_compound_type t"
+  assume source: "list_all (source_token_valid tab) tokens"
     and read: "tuple_field k tab tokens = Some field"
   obtain v t where field: "field = (v,t)" by (cases field)
-  have simple: "source_compound_type t" using simple unfolding field by simp
   show "\<exists>f. (tuple_field_form_valid tab f \<and> printed_token_names_known tab (tuple_field_form_tokens f)) \<and>
       tuple_field_form_ast f = field"
-    unfolding field by (rule read_source_tuple_field_form[OF read[unfolded field] source simple])
+    unfolding field by (rule read_source_tuple_field_form[OF read[unfolded field] source])
 qed
 
 private lemma read_source_named_fields:
   assumes read: "ty_map_options (named_field k tab) (ty_csv ts) = Some fs"
     and source: "list_all (source_token_valid tab) ts"
-    and good: "list_all (\<lambda>(v,i,t). source_compound_type t) fs"
   shows "\<exists>forms. list_all (named_field_form_valid tab) forms \<and> map named_field_form_ast forms = fs \<and>
       printed_token_names_known tab (join_tokens (ty_sym '','') (map named_field_form_tokens forms))"
-proof (rule read_source_fields_list[OF read source good])
+proof (rule read_source_fields_list[OF read source])
   fix tokens field
-  assume source: "list_all (source_token_valid tab) tokens" and simple: "case field of (v,i,t) \<Rightarrow> source_compound_type t"
+  assume source: "list_all (source_token_valid tab) tokens"
     and read: "named_field k tab tokens = Some field"
   obtain v i t where field: "field = (v,i,t)" by (cases field; auto)
-  have simple: "source_compound_type t" using simple unfolding field by simp
   show "\<exists>f. (named_field_form_valid tab f \<and> printed_token_names_known tab (named_field_form_tokens f)) \<and>
       named_field_form_ast f = field"
-    unfolding field by (rule read_source_named_field_form[OF read[unfolded field] source simple])
+    unfolding field by (rule read_source_named_field_form[OF read[unfolded field] source])
 qed
 
 lemma read_source_fields_form:
   assumes read: "read_fields k tab tokens = Some (fs,rest)"
-    and source: "list_all (source_token_valid tab) tokens" and simple: "source_plain_fields fs"
+    and source: "list_all (source_token_valid tab) tokens"
   shows "\<exists>f. fields_form_valid tab f \<and> fields_form_ast f = fs \<and>
       printed_token_names_known tab (fields_form_tokens f) \<and> list_all (source_token_valid tab) rest"
 proof (cases tokens)
@@ -749,10 +749,9 @@ next
       obtain fields where read: "ty_map_options (tuple_field k tab) (ty_csv body) = Some fields"
         and ast: "fs = FTuple fields" and rest: "rest = ts"
         using assms(1) unfolding Cons Group Round by (auto simp: map_option_eq_Some)
-      have target: "list_all (\<lambda>(v,t). source_compound_type t) fields" using simple unfolding ast by simp
       obtain forms where forms: "list_all (tuple_field_form_valid tab) forms" "map tuple_field_form_ast forms = fields"
         "printed_token_names_known tab (join_tokens (ty_sym '','') (map tuple_field_form_tokens forms))"
-        using read_source_tuple_fields[OF read body target] by blast
+        using read_source_tuple_fields[OF read body] by blast
       show ?thesis using forms tail
         by (intro exI[of _ "TupleFieldsForm forms"]; simp add: ast rest printed_token_names_known_def)
     next
@@ -760,10 +759,9 @@ next
       obtain fields where read: "ty_map_options (named_field k tab) (ty_csv body) = Some fields"
         and ast: "fs = FNamed fields" and rest: "rest = ts"
         using assms(1) unfolding Cons Group Curly by (auto simp: map_option_eq_Some)
-      have target: "list_all (\<lambda>(v,i,t). source_compound_type t) fields" using simple unfolding ast by simp
       obtain forms where forms: "list_all (named_field_form_valid tab) forms" "map named_field_form_ast forms = fields"
         "printed_token_names_known tab (join_tokens (ty_sym '','') (map named_field_form_tokens forms))"
-        using read_source_named_fields[OF read body target] by blast
+        using read_source_named_fields[OF read body] by blast
       show ?thesis using forms tail
         by (intro exI[of _ "NamedFieldsForm forms"]; simp add: ast rest printed_token_names_known_def)
     next

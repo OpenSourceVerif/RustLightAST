@@ -1,5 +1,5 @@
 theory Roundtrip_Source_Blocks
-  imports Roundtrip_Source_Binary_Expressions Roundtrip_Functions
+  imports Roundtrip_Signature_Parameters Roundtrip_Source_Binary_Expressions Roundtrip_Functions
 begin
 
 context begin
@@ -55,7 +55,7 @@ qed
 
 fun source_statement_form_supported where
   "source_statement_form_supported (SLet p t e) =
-    (source_parameter_head p \<and> all_opt source_compound_type t \<and> all_opt source_binary_expr e)"
+    all_opt source_binary_expr e"
 | "source_statement_form_supported (SExpr e semi) = (semi \<and> source_binary_expr e)"
 | "source_statement_form_supported (SReturn e) = all_opt source_binary_expr e"
 | "source_statement_form_supported SBreak = True"
@@ -67,7 +67,7 @@ private definition source_statement_form where
      (statement_valid tab f \<and> statement_ast f = s \<and>
       printed_token_names_known tab (statement_head_tokens f))"
 
-private lemma ordinary_let_parts:
+lemma ordinary_let_parts:
   assumes read: "read_rust_block (Suc n) tab (token_name ''let'' # tokens) = Some (Body ss tail)"
   obtains binding stop rest lhs rhs pats anno pat type init tail_ss where
     "split_plain (ty_sym '';'') tokens = (binding,stop)"
@@ -100,7 +100,7 @@ proof -
   show ?thesis by (rule that[OF stop result(1) lhs pats result(2-6)])
 qed
 
-private lemma ordinary_return_parts:
+lemma ordinary_return_parts:
   assumes read: "read_rust_block (Suc n) tab (token_name ''return'' # tokens) = Some (Body ss tail)"
   obtains used stop return_expr tail_ss where
     "split_plain (ty_sym '';'') tokens = (used,stop)"
@@ -135,22 +135,22 @@ proof (rule optional_source_image[OF read source good])
     using read_source_binary_expression_form[OF read ordinary tokens] unfolding expression_form_def by blast
 qed
 
-private lemma ordinary_optional_type:
+lemma ordinary_optional_type:
   assumes read: "(if absent then Some None else map_option Some (whole (read_type n tab) ts)) = Some t"
-    and source: "list_all (source_token_valid tab) ts" and good: "all_opt source_compound_type t"
+    and source: "list_all (source_token_valid tab) ts"
   shows "\<exists>f. all_opt (\<lambda>f. compound_type_valid tab f \<and> printed_token_names_known tab (compound_type_tokens f)) f \<and>
     map_option compound_type_ast f = t"
-proof (rule optional_source_image[OF read source good])
-  fix t
-  assume read: "read_type n tab ts = Some (t,[])" and ordinary: "source_compound_type t"
-    and tokens: "list_all (source_token_valid tab) ts"
-  show "\<exists>f. (compound_type_valid tab f \<and> printed_token_names_known tab (compound_type_tokens f)) \<and>
-    compound_type_ast f = t"
-  proof -
-    obtain f where f: "compound_type_valid tab f" "compound_type_ast f = t"
-      using read_source_compound_type[OF read tokens ordinary] by blast
-    show ?thesis using f compound_type_names_known[OF f(1)] by (intro exI[of _ f]; simp)
-  qed
+proof (cases absent)
+  case True
+  then show ?thesis using read by (intro exI[of _ None]; simp add: all_opt_def)
+next
+  case False
+  obtain ty where t: "t = Some ty" and parsed: "read_type n tab ts = Some (ty,[])"
+    using read False by (auto simp: map_option_eq_Some whole_def split: option.splits prod.splits list.splits)
+  obtain f where f: "compound_type_valid tab f" "compound_type_ast f = ty"
+    using read_source_compound_type[OF parsed source] by blast
+  show ?thesis using f compound_type_names_known[OF f(1)] unfolding t
+    by (intro exI[of _ "Some f"]; simp add: all_opt_def)
 qed
 
 lemma read_source_ordinary_statement:
@@ -210,7 +210,7 @@ proof -
       and stmts: "s # ss = SLet pat type init # remaining_statements"
       using ordinary_let_parts[OF read[unfolded Cons Binding]]
       unfolding Cons Binding by blast
-    have supported: "source_parameter_head pat" "all_opt source_compound_type type" "all_opt source_binary_expr init"
+    have supported: "all_opt source_binary_expr init"
       using supported stmts by simp_all
     have binding_src: "list_all (source_token_valid tab) binding" and stop: "list_all (source_token_valid tab) stop"
       using split_plain_source_tokens[OF split_binding ts] by simp_all
@@ -221,17 +221,17 @@ proof -
       using split_plain_source_tokens[OF split_type lhs] by simp_all
     have init_toks: "list_all (source_token_valid tab) (tl rhs)" using rhs by (cases rhs; simp)
     have type_toks: "list_all (source_token_valid tab) (tl anno)" using anno by (cases anno; simp)
-    obtain h where h: "parameter_head_valid tab h" "parameter_pattern h = pat"
-      "printed_token_names_known tab (parameter_head_tokens h)"
-      using read_source_parameter_head[OF pat pats supported(1)] by blast
+    obtain h where h: "binder_valid tab h" "binder_pattern h = pat"
+      "printed_token_names_known tab (binder_tokens h)"
+      using read_source_signature_pattern[OF pat pats] by blast
     obtain t where t: "all_opt (\<lambda>t. compound_type_valid tab t \<and>
            printed_token_names_known tab (compound_type_tokens t)) t"
       "map_option compound_type_ast t = type"
-      using ordinary_optional_type[OF type type_toks supported(2)] by blast
+      using ordinary_optional_type[OF type type_toks] by blast
     obtain e where e: "all_opt (\<lambda>e. binary_tree_valid tab e \<and>
            printed_token_names_known tab (binary_tokens 0 e)) e"
       "map_option binary_ast e = init"
-      using ordinary_optional_expr[OF init init_toks supported(3)] by blast
+      using ordinary_optional_expr[OF init init_toks supported] by blast
     have keyword: "source_token_valid tab (token_name ''let'')" using src unfolding Binding .
     have head: "source_statement_form tab (LetStatement h t e) (SLet pat type init)"
       using keyword h t e

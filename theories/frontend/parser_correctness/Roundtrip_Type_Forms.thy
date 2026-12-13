@@ -120,9 +120,9 @@ private lemma scan_double_colon:
   by (cases rest; subst lx_scan.simps; simp add: lx_space_def lx_next_def lx_name_start_def lx_digit_def
         lx_punctuation_def lx_delim_def spelling_view_def Let_def ty_sym_def del: lx_scan.simps)
 
-lemma scan_relative_path:
+lemma scan_relative_path_before_postfix:
   assumes names: "list_all (\<lambda>x. printed_identifier (fst x)) es"
-    and boundary: "c = CHR ''('' \<or> c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '':'' \<or> c = CHR '']''"
+    and boundary: "c = CHR ''('' \<or> c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '':'' \<or> c = CHR '']'' \<or> c = CHR ''['' \<or> c = CHR ''.''"
   shows "lx_scan (relative_path_steps es + n) (text_join ''::'' (map fst es) @ c # rest) a st =
         lx_scan n (c # rest) (rev (written_path_tokens es) @ a) st"
   using names
@@ -138,7 +138,7 @@ next
   proof (cases "es = []")
     case True
     have fuel: "1 + n = Suc n" by simp
-    show ?thesis using scan_printed_identifier_at_separator[OF name boundary, of n rest a st]
+    show ?thesis using scan_identifier_before_postfix[OF name boundary, of n rest a st]
       by (simp only: True refl if_True relative_path_steps.simps list.map text_join.simps
         written_path_tokens.simps rev.simps append_Cons append_Nil fuel)
   next
@@ -160,13 +160,27 @@ next
   qed
 qed
 
+lemma scan_absolute_path_before_postfix:
+  assumes names: "list_all (\<lambda>x. printed_identifier (fst x)) es"
+    and boundary: "c = CHR ''('' \<or> c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '':'' \<or> c = CHR '']'' \<or> c = CHR ''['' \<or> c = CHR ''.''"
+  shows "lx_scan (Suc (relative_path_steps es + n)) (''::'' @ text_join ''::'' (map fst es) @ c # rest) a st =
+      lx_scan n (c # rest) (rev (ty_sym ''::'' # written_path_tokens es) @ a) st"
+  using scan_relative_path_before_postfix[OF names boundary, of n rest "ty_sym ''::'' # a" st]
+  by (simp only: scan_double_colon[unfolded append_Cons append_Nil] rev.simps append_assoc append_Cons append_Nil)
+
+lemma scan_relative_path:
+  assumes names: "list_all (\<lambda>x. printed_identifier (fst x)) es"
+    and boundary: "c = CHR ''('' \<or> c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '':'' \<or> c = CHR '']''"
+  shows "lx_scan (relative_path_steps es + n) (text_join ''::'' (map fst es) @ c # rest) a st =
+        lx_scan n (c # rest) (rev (written_path_tokens es) @ a) st"
+  using scan_relative_path_before_postfix[OF names] boundary by blast
+
 lemma scan_absolute_path:
   assumes names: "list_all (\<lambda>x. printed_identifier (fst x)) es"
     and boundary: "c = CHR ''('' \<or> c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '':'' \<or> c = CHR '']''"
   shows "lx_scan (Suc (relative_path_steps es + n)) (''::'' @ text_join ''::'' (map fst es) @ c # rest) a st =
       lx_scan n (c # rest) (rev (ty_sym ''::'' # written_path_tokens es) @ a) st"
-  using scan_relative_path[OF names boundary, of n rest "ty_sym ''::'' # a" st]
-  by (simp only: scan_double_colon[unfolded append_Cons append_Nil] rev.simps append_assoc append_Cons append_Nil)
+  using scan_absolute_path_before_postfix[OF names] boundary by blast
 
 lemma relative_path_fuel:
   assumes "list_all (\<lambda>x. printed_identifier (fst x)) es"
@@ -418,7 +432,9 @@ lemma scan_type_form_delimited:
 proof (cases t)
   case (ScalarTypeForm ty)
   have scalar: "scalar_type ty" using assms unfolding ScalarTypeForm by simp
-  show ?thesis using lex_scalar_type_delimited[OF scalar sep, of n initial_symtab rest a st]
+  have boundary: "c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '','' \<or> c = CHR '';'' \<or>
+      c = CHR '']'' \<or> c = CHR ''|''" using sep by blast
+  show ?thesis using lex_scalar_type_delimited[OF scalar boundary, of n initial_symtab rest a st]
     unfolding ScalarTypeForm by (simp only: printed_type_form_steps.simps printed_type_form_text.simps
         printed_type_form_tokens.simps rev.simps append_Cons append_Nil)
 next

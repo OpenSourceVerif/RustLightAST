@@ -30,7 +30,7 @@ proof -
   qed
 qed
 
-private lemma read_generic_args_rest_source:
+lemma read_generic_args_rest_source:
   assumes read: "generic_args n tab ts = Some (args,rest)"
     and source: "list_all (source_token_valid tab) ts"
   shows "list_all (source_token_valid tab) rest"
@@ -223,12 +223,12 @@ next
   qed
 qed
 
-private lemma binary_tokens_know_context:
+lemma binary_tokens_know_context:
   "printed_token_names_known tab (binary_tokens p t) =
    printed_token_names_known tab (binary_tokens 0 t)"
   by (cases t; simp add: Let_def printed_token_names_known_def)
 
-private lemma binary_known_operands:
+lemma binary_known_operands:
   assumes "printed_token_names_known tab (binary_tokens 0 a)"
     "printed_token_names_known tab (binary_tokens 0 b)"
   shows "printed_token_names_known tab (binary_tokens 0 (InfixValue op a b))"
@@ -777,15 +777,15 @@ next
   qed
 qed
 
-private lemma read_complete_delimited_source_images:
-  assumes parsed: "whole (delimited_list (Suc (length ts)) reader) ts = Some xs"
+lemma read_complete_delimited_source_images:
+  assumes parsed: "whole (delimited_list k reader) ts = Some xs"
     and input: "list_all (source_token_valid tab) ts" and output_ok: "list_all supported xs"
     and element: "\<And>ts x more. reader ts = Some (x,more) \<Longrightarrow> supported x \<Longrightarrow>
         list_all (source_token_valid tab) ts \<Longrightarrow>
         \<exists>f. good f \<and> item_ast f = x \<and> list_all (source_token_valid tab) more"
   shows "\<exists>fs. list_all good fs \<and> map item_ast fs = xs"
 proof -
-  have all: "delimited_list (Suc (length ts)) reader ts = Some (xs,[])"
+  have all: "delimited_list k reader ts = Some (xs,[])"
     using parsed unfolding whole_def by (auto split: option.splits prod.splits list.splits)
   show ?thesis using delimited_list_source_images[OF all input output_ok element] by simp
 qed
@@ -906,7 +906,7 @@ proof -
     by (simp add: expression_form_def Let_def printed_token_names_known_def ty_sym_def)
 qed
 
-private lemma take_mut_source_tokens:
+lemma take_mut_source_tokens:
   assumes out: "take_mut following = (m,ts)"
   shows "following = borrow_mode_tokens m @ ts"
 proof (cases following)
@@ -1171,9 +1171,9 @@ private lemma source_binary_not_block:
   "source_binary_expr e \<Longrightarrow> \<not> block_expression e"
   by (cases e; auto simp: block_expression.simps split: ekind.splits)
 
-lemma ordinary_statement_reads_as_expression:
+lemma nonblock_statement_reads_as_expression:
   assumes read: "read_statement_expr (read_prefix k tab True) (read_suffix k tab True 0) ts = Some (e,rest)"
-    and admissible: "source_binary_expr e"
+    and admissible: "\<not> block_expression e"
   shows "read_expr (Suc k) tab True 0 ts = Some (e,rest)"
 proof -
   obtain head tail where prefix: "read_prefix k tab True ts = Some (head,tail)"
@@ -1184,11 +1184,17 @@ proof -
     assume given: "starts_block_expression ts \<and> \<not> ty_starts (ty_sym ''.'') tail"
     have "e = head" using given read unfolding read_statement_expr_def by (simp add: prefix)
     moreover have "block_expression head" using given by (intro block_prefix_classification[OF _ prefix]; simp)
-    moreover have "\<not> block_expression e" by (rule source_binary_not_block[OF admissible])
+    moreover have "\<not> block_expression e" by (rule admissible)
     ultimately show False by simp
   qed
   show ?thesis using read unfolding read_statement_expr_def by (simp add: prefix guard)
 qed
+
+lemma ordinary_statement_reads_as_expression:
+  assumes read: "read_statement_expr (read_prefix k tab True) (read_suffix k tab True 0) ts = Some (e,rest)"
+    and admissible: "source_binary_expr e"
+  shows "read_expr (Suc k) tab True 0 ts = Some (e,rest)"
+  by (rule nonblock_statement_reads_as_expression[OF read source_binary_not_block[OF admissible]])
 
 end
 

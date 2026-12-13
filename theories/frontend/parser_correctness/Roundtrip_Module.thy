@@ -1,5 +1,5 @@
 theory Roundtrip_Module
-  imports Roundtrip_Module_Syntax Roundtrip_Source_Control_Blocks Roundtrip_Impl
+  imports Roundtrip_Module_Syntax Roundtrip_Frontend_Images Roundtrip_Impl
 begin
 
 context begin
@@ -8,7 +8,7 @@ text \<open>Each inline module pairs its own lint settings with its child items.
   External module declarations retain the missing body.\<close>
 datatype item_tree =
     LeafItem item_form
-  | Implementation "attr list" "plain_type_path option" compound_type_form "item_form list"
+  | Implementation "attr list" "bare_generic_form list" "plain_type_path option" compound_type_form "where_predicate_form list" "item_form list"
   | ExternalModule "attr list" vis string sym_id
   | InlineModule "attr list" vis string sym_id "lint_settings list" "item_tree list"
 
@@ -28,7 +28,8 @@ definition module_head_valid where
 
 fun tree_valid where
   "tree_valid tab (LeafItem f) = item_form_valid tab f"
-| "tree_valid tab (Implementation attrs p t fs) = (list_all attribute_valid attrs \<and> impl_target_valid tab p t \<and> list_all (impl_method_form_valid tab) fs)"
+| "tree_valid tab (Implementation attrs gs p t ws fs) = (list_all attribute_valid attrs \<and> impl_target_valid tab p t \<and> list_all (impl_method_form_valid tab) fs
+     \<and> list_all (bare_generic_valid tab) gs \<and> list_all (where_predicate_valid tab) ws)"
 | "tree_valid tab (ExternalModule attrs v s i) = module_head_valid tab attrs s i"
 | "tree_valid tab (InlineModule attrs v s i specs children) =
     (module_head_valid tab attrs s i \<and> list_all lint_settings_valid specs
@@ -36,21 +37,21 @@ fun tree_valid where
 
 fun tree_ast where
   "tree_ast (LeafItem f) = item_form_ast f"
-| "tree_ast (Implementation attrs p t fs) = printed_impl_ast attrs p t fs"
+| "tree_ast (Implementation attrs gs p t ws fs) = printed_impl_ast attrs gs p t ws fs"
 | "tree_ast (ExternalModule attrs v s i) = attributed_item attrs (IMod v i None)"
 | "tree_ast (InlineModule attrs v s i specs children) =
      attributed_item attrs (IMod v i (Some (linted_items specs (map tree_ast children))))"
 
 fun tree_tokens where
   "tree_tokens (LeafItem f) = item_form_tokens f"
-| "tree_tokens (Implementation attrs p t fs) = printed_impl_tokens attrs p t fs"
+| "tree_tokens (Implementation attrs gs p t ws fs) = printed_impl_tokens attrs gs p t ws fs"
 | "tree_tokens (ExternalModule attrs v s i) = nested_module_tokens attrs v s None"
 | "tree_tokens (InlineModule attrs v s i specs children) =
      nested_module_tokens attrs v s (Some (module_attribute_tokens specs @ concat (map tree_tokens children)))"
 
 fun tree_text where
   "tree_text (LeafItem f) = item_form_text f"
-| "tree_text (Implementation attrs p t fs) = printed_impl_text attrs p t fs"
+| "tree_text (Implementation attrs gs p t ws fs) = printed_impl_text attrs gs p t ws fs"
 | "tree_text (ExternalModule attrs v s i) = function_prefix_text attrs v @ ''mod '' @ s @ '';''"
 | "tree_text (InlineModule attrs v s i specs children) =
     function_prefix_text attrs v @ ''mod '' @ s @ '' '' @
@@ -58,7 +59,7 @@ fun tree_text where
 
 fun tree_steps :: "item_tree \<Rightarrow> nat" where
   "tree_steps (LeafItem f) = item_form_steps f"
-| "tree_steps (Implementation attrs p t fs) = printed_impl_steps attrs p t fs"
+| "tree_steps (Implementation attrs gs p t ws fs) = printed_impl_steps attrs gs p t ws fs"
 | "tree_steps (ExternalModule attrs v s i) = function_prefix_steps attrs v + 4"
 | "tree_steps (InlineModule attrs v s i specs children) =
     function_prefix_steps attrs v + 4 +
@@ -76,7 +77,7 @@ private lemma prefix_first_plain:
 
 private lemma leaf_first_plain:
   "read_module_lints (item_form_tokens f @ rest) = Some ([],item_form_tokens f @ rest)"
-  by (cases f; simp add: qualified_printed_function_tokens_def printed_body_function_tokens_def
+  by (cases f; simp add: generic_qualified_printed_function_tokens_def generic_printed_body_function_tokens_def
       constant_item_tokens_def plain_alias_tokens_def plain_struct_tokens_def plain_enum_tokens_def named_item_tokens_def use_item_tokens_def prefix_first_plain
       trait_path_item_tokens_def trait_path_header_tokens_def token_name_def)
 
@@ -164,17 +165,18 @@ proof (induction tree arbitrary: k rest)
   then show ?case unfolding k tree_tokens.simps tree_ast.simps
     by (rule read_item_form[OF _ attrs weight])
 next
-  case (Implementation attrs p t fs)
+  case (Implementation attrs gs p t ws fs)
   have forms: "list_all attribute_valid attrs" "impl_target_valid tab p t" "list_all (impl_method_form_valid tab) fs"
+    "list_all (bare_generic_valid tab) gs" "list_all (where_predicate_valid tab) ws"
     using Implementation.prems(1) by simp_all
   obtain j where k: "k = Suc j" using Implementation.prems(2) by (cases k; auto)
   have attrs: "length attrs \<le> Suc j"
   proof -
     have len: "length (outer_attribute_tokens attrs) = 2 * length attrs"
       by (induction attrs; simp add: outer_attribute_tokens_def)
-    have count: "length attrs \<le> length (printed_impl_tokens attrs p t fs)"
+    have count: "length attrs \<le> length (printed_impl_tokens attrs gs p t ws fs)"
       by (simp add: printed_impl_tokens_def function_prefix_tokens_def len)
-    show ?thesis using count tokens_length_weight[of "printed_impl_tokens attrs p t fs"] Implementation.prems(2)
+    show ?thesis using count tokens_length_weight[of "printed_impl_tokens attrs gs p t ws fs"] Implementation.prems(2)
       unfolding tree_tokens.simps k by arith
   qed
   have target: "2 * weight (compound_type_tokens t) \<le> Suc j"
@@ -183,8 +185,12 @@ next
   have methods: "2 * weight (impl_methods_tokens fs) \<le> Suc j"
     using Implementation.prems(2) unfolding tree_tokens.simps k printed_impl_tokens_def
     by (simp only: append_assoc append_Cons weight_append weight_nil_cons group_token_count; arith)
+  have where_fuel: "2 * weight (where_clause_tokens ws) \<le> Suc j"
+    and generic_fuel: "2 * weight (bare_generic_header_tokens gs) \<le> Suc j"
+    using Implementation.prems(2) unfolding tree_tokens.simps k printed_impl_tokens_def
+    by (simp only: append_assoc append_Cons weight_append weight_nil_cons group_token_count; arith)+
   show ?case unfolding k tree_tokens.simps tree_ast.simps
-    by (rule read_printed_impl[OF forms(1) attrs forms(2,3) target methods])
+    by (rule read_printed_impl[OF forms(1) attrs forms(2-5) where_fuel target methods generic_fuel])
 next
   case (ExternalModule attrs v s i)
   then have attrs: "list_all attribute_valid attrs" "list_all is_allow attrs"
@@ -359,8 +365,9 @@ proof (induction tree arbitrary: n rest a st)
   case (LeafItem f)
   then show ?case by (simp only: tree_steps.simps tree_valid.simps tree_text.simps tree_tokens.simps scan_item_form)
 next
-  case (Implementation attrs p t fs)
+  case (Implementation attrs gs p t ws fs)
   then have valid: "list_all attribute_valid attrs" "impl_target_valid tab p t" "list_all (impl_method_form_valid tab) fs"
+    "list_all (bare_generic_valid tab) gs" "list_all (where_predicate_valid tab) ws"
     by simp_all
   show ?case unfolding tree_text.simps tree_steps.simps tree_tokens.simps
     by (rule scan_printed_impl[OF valid])
@@ -431,8 +438,9 @@ proof (induction tree)
   case (LeafItem f)
   then show ?case by (simp only: tree_ast.simps tree_text.simps tree_valid.simps print_item_form)
 next
-  case (Implementation attrs p t fs)
-  then have valid: "impl_target_valid tab p t" "list_all (impl_method_form_valid tab) fs" by simp_all
+  case (Implementation attrs gs p t ws fs)
+  then have valid: "impl_target_valid tab p t" "list_all (impl_method_form_valid tab) fs"
+    "list_all (bare_generic_valid tab) gs" "list_all (where_predicate_valid tab) ws" by simp_all
   show ?case unfolding tree_ast.simps tree_text.simps by (rule print_impl_item[OF valid])
 next
   case (ExternalModule attrs v s i)
@@ -484,8 +492,9 @@ proof (induction tree)
   case (LeafItem f)
   then show ?case by (simp only: tree_valid.simps tree_steps.simps tree_text.simps item_form_fuel)
 next
-  case (Implementation attrs p t fs)
+  case (Implementation attrs gs p t ws fs)
   then have valid: "list_all attribute_valid attrs" "impl_target_valid tab p t" "list_all (impl_method_form_valid tab) fs"
+    "list_all (bare_generic_valid tab) gs" "list_all (where_predicate_valid tab) ws"
     by simp_all
   show ?case unfolding tree_steps.simps tree_text.simps by (rule printed_impl_fuel[OF valid])
 next
@@ -637,13 +646,19 @@ proof -
 qed
 
 
-private fun is_module_lint_scope where
-  "is_module_lint_scope (IModuleLints _ _) = True"
-| "is_module_lint_scope _ = False"
+text \<open>The attribute and module wrappers are chosen by the reader. This
+  invariant concerns only their placement, independently of any type,
+  pattern or expression inside a declaration.\<close>
+private fun reader_item_layout where
+  "reader_item_layout (IModuleLints _ _) = False"
+| "reader_item_layout (IAttributed attrs x) =
+     (attrs \<noteq> [] \<and> (case x of IMod _ _ _ \<Rightarrow> True | IAlias _ _ _ _ _ \<Rightarrow> True
+      | IConst _ _ _ _ \<Rightarrow> True | IUse _ _ \<Rightarrow> True | _ \<Rightarrow> False))"
+| "reader_item_layout _ = True"
 
-private lemma read_item_no_lint_scope:
+private lemma read_item_layout:
   assumes read: "read_item n tab tokens = Some (i,rest)"
-  shows "\<not> is_module_lint_scope i"
+  shows "reader_item_layout i"
 proof -
   obtain fuel where n: "n = Suc fuel" using read by (cases n) auto
   have result: "read_item (Suc fuel) tab tokens = Some (i,rest)" using read unfolding n .
@@ -661,56 +676,45 @@ proof -
   obtain tag body where tag: "suffix = Atom NameTok tag # body"
     using after_vis by (cases suffix; auto split: lexeme.splits lex_kind.splits)
   note raw = after_vis[simplified tag list.case lexeme.case lex_kind.case Let_def]
-  show ?thesis
-  proof (cases i)
-    case (IModuleLints specs items)
-    from raw[unfolded IModuleLints] show ?thesis
-      by (auto simp: Option.bind_eq_Some_conv map_option_eq_Some attributed_item_def
-           split: if_splits prod.splits option.splits list.splits lexeme.splits delim.splits;
-           metis lexeme_list_front delim.exhaust)
-  qed simp_all
-qed
-
-private lemma many_items_no_lint_scope:
-  assumes "read_many n (read_item k tab) tokens = Some items"
-  shows "list_all (Not \<circ> is_module_lint_scope) items"
-  using assms
-proof (induction n arbitrary: tokens items)
-  case 0
-  then show ?case by (cases tokens; simp)
-next
-  case (Suc n)
-  show ?case
-  proof (cases tokens)
-    case Nil
-    with Suc.prems show ?thesis by simp
-  next
-    case (Cons t ts)
-    obtain item rest tail where first: "read_item k tab tokens = Some (item,rest)"
-      and remaining: "read_many n (read_item k tab) rest = Some tail" and items: "items = item # tail"
-      using Suc.prems unfolding Cons by (auto simp: Option.bind_eq_Some_conv map_option_eq_Some split: prod.splits)
-    show ?thesis unfolding items using read_item_no_lint_scope[OF first] Suc.IH[OF remaining] by simp
-  qed
+  from raw show ?thesis
+    apply (auto simp: Option.bind_eq_Some_conv map_option_eq_Some attributed_item_def
+        split: if_splits prod.splits option.splits list.splits lexeme.splits delim.splits)
+    subgoal for a b
+      apply (cases b; simp)
+      subgoal for t ts
+        apply (drule spec[where x=t], drule spec[where x=ts])
+        apply (cases t; simp)
+        subgoal by auto
+        subgoal for d xs
+          apply (drule spec[where x=d], drule spec[where x=xs])
+          by (cases d; auto)
+        done
+      done
+    subgoal for a b
+      apply (cases b; simp)
+      subgoal for t ts
+        apply (drule spec[where x=t], drule spec[where x=ts])
+        apply (cases t; simp)
+        subgoal by auto
+        subgoal for d xs
+          apply (drule spec[where x=d], drule spec[where x=xs])
+          by (cases d; auto)
+        done
+      done
+    done
 qed
 
 private fun source_leaf_core where
   "source_leaf_core (IUse v t) = True"
-| "source_leaf_core (IAlias v i [] [] t) = source_compound_type t"
-| "source_leaf_core (IConst v i t e) = (source_compound_type t \<and> source_binary_expr e)"
+| "source_leaf_core (IAlias _ _ _ _ _) = True"
+| "source_leaf_core (IConst _ _ _ _) = True"
 | "source_leaf_core _ = False"
 
-private definition source_ordinary_function where
-  "source_ordinary_function f =
-    (\<exists>attrs v i args returns body.
-       f = FnDecl attrs v (FnSig i [] args returns []) body \<and>
-       list_all source_parameter_supported args \<and> all_opt source_compound_type returns \<and>
-       source_control_block_supported body)"
-
 private fun source_plain_declaration where
-  "source_plain_declaration (IStruct attrs v i [] [] fields) = source_plain_fields fields"
-| "source_plain_declaration (IEnum attrs v i [] [] variants) = list_all (source_plain_fields \<circ> snd) variants"
-| "source_plain_declaration (ITrait attrs v p [] [] [] sigs) = list_all source_plain_trait_method sigs"
-| "source_plain_declaration (IFn f) = source_ordinary_function f"
+  "source_plain_declaration (IStruct _ _ _ _ _ _) = True"
+| "source_plain_declaration (IEnum _ _ _ _ _ _) = True"
+| "source_plain_declaration (ITrait _ _ _ _ _ _ _) = True"
+| "source_plain_declaration (IFn _) = True"
 | "source_plain_declaration _ = False"
 
 private fun source_leaf_item where
@@ -742,48 +746,42 @@ proof (cases "source_plain_declaration x")
   show ?thesis
   proof (cases x)
     case (IStruct attrs v i params clause fields)
-    have shape: "params = []" "clause = []" and fields: "source_plain_fields fields"
-      using True unfolding IStruct by (cases params; cases clause; simp_all)+
-    obtain form where form: "item_form_valid tab form" "item_form_ast form = IStruct attrs v i [] [] fields"
+    obtain form where form: "item_form_valid tab form" "item_form_ast form = IStruct attrs v i params clause fields"
       "printed_token_names_known tab (item_form_tokens form)" "list_all (source_token_valid tab) rest"
-      by (rule read_source_struct_form[OF read[unfolded IStruct shape] source fields])
-    show ?thesis using form unfolding IStruct shape by blast
+      by (rule read_source_struct_form[OF read[unfolded IStruct] source])
+    show ?thesis using form unfolding IStruct by blast
   next
     case (IEnum attrs v i params clause variants)
-    have shape: "params = []" "clause = []" and variants: "list_all (source_plain_fields \<circ> snd) variants"
-      using True unfolding IEnum by (cases params; cases clause; simp_all)+
-    obtain form where form: "item_form_valid tab form" "item_form_ast form = IEnum attrs v i [] [] variants"
+    obtain form where form: "item_form_valid tab form" "item_form_ast form = IEnum attrs v i params clause variants"
       "printed_token_names_known tab (item_form_tokens form)" "list_all (source_token_valid tab) rest"
-      by (rule read_source_enum_form[OF read[unfolded IEnum shape] source variants])
-    show ?thesis using form unfolding IEnum shape by blast
+      by (rule read_source_enum_form[OF read[unfolded IEnum] source])
+    show ?thesis using form unfolding IEnum by blast
   next
     case (ITrait attrs v ids params bounds predicates sigs)
-    have shape: "params = []" "bounds = []" "predicates = []"
-      and sigs: "list_all source_plain_trait_method sigs"
-      using True unfolding ITrait by (cases params; cases bounds; cases predicates; simp_all)+
-    obtain p ms where form: "list_all attribute_valid attrs" "plain_path_valid tab p"
+    obtain p gs bs ws ms where form: "list_all attribute_valid attrs" "plain_path_valid tab p"
       "list_all (trait_method_valid tab) ms" "plain_type_ids p = ids" "map trait_method_ast ms = sigs"
-      "printed_token_names_known tab (trait_path_item_tokens attrs v p ms)" "list_all (source_token_valid tab) rest"
-      by (rule source_trait_path_item[OF read[unfolded ITrait shape] source sigs])
-    show ?thesis using form unfolding ITrait shape
-      by (intro exI[of _ "TraitForm attrs v p ms"]; simp)
+      "list_all (bare_generic_valid tab) gs" "map bare_generic_ast gs = params"
+      "list_all (written_bound_valid tab) bs" "map written_bound_ast bs = bounds"
+      "list_all (where_predicate_valid tab) ws" "map where_predicate_ast ws = predicates"
+      "printed_token_names_known tab (trait_path_item_tokens attrs v p gs bs ws ms)" "list_all (source_token_valid tab) rest"
+      by (rule source_trait_path_item[OF read[unfolded ITrait] source])
+    show ?thesis using form unfolding ITrait
+      by (intro exI[of _ "TraitForm attrs v p gs bs ws ms"]; simp)
   next
     case (IFn f)
-    obtain attrs v i args returns body where shape:
-      "f = FnDecl attrs v (FnSig i [] args returns []) body"
-      and args: "list_all source_parameter_supported args"
-      and ret: "all_opt source_compound_type returns" and body: "source_control_block_supported body"
-      using True unfolding IFn source_plain_declaration.simps source_ordinary_function_def by blast
+    obtain attrs v sig body where decl: "f = FnDecl attrs v sig body" by (cases f)
+    obtain i gs args returns ws where sig: "sig = FnSig i gs args returns ws" by (cases sig)
+    have shape: "f = FnDecl attrs v (FnSig i gs args returns ws) body" unfolding decl sig ..
     obtain form where form: "item_form_valid tab form"
-      "item_form_ast form = IFn (FnDecl attrs v (FnSig i [] args returns []) body)"
+      "item_form_ast form = IFn (FnDecl attrs v (FnSig i gs args returns ws) body)"
       "printed_token_names_known tab (item_form_tokens form)" "list_all (source_token_valid tab) rest"
-    proof (rule read_source_function_form[OF read[unfolded IFn shape] source args ret])
+    proof (rule read_source_function_form[OF read[unfolded IFn shape] source])
       fix tokens
       assume parsed: "read_rust_block (expression_fuel tokens) tab tokens = Some body"
         and tokens: "list_all (source_token_valid tab) tokens"
       show "\<exists>form. printed_block_valid tab form \<and> printed_block_ast form = body \<and>
           printed_token_names_known tab (printed_block_tokens form)"
-        using read_source_control_block[OF parsed tokens body]
+        using read_rust_block_image[OF parsed tokens]
         unfolding source_printed_body_form_def by blast
     qed
     show ?thesis using form unfolding IFn shape by blast
@@ -815,92 +813,85 @@ next
       by (intro exI[of _ "UseForm attrs v form"]; simp add: x IUse)
   next
     case (IAlias v i params where_clause t)
-    have formed: "source_leaf_core (IAlias v i params where_clause t)" using core IAlias by simp
-    have shape: "params = []" "where_clause = []" and simple: "source_compound_type t"
-      using formed by (cases params; cases where_clause; simp_all)+
-    show ?thesis using read_source_alias[OF read[unfolded x IAlias shape] source simple]
-      unfolding x IAlias shape by blast
+    show ?thesis using read_source_alias[OF read[unfolded x IAlias] source]
+      unfolding x IAlias by blast
   next
     case (IConst v i t e)
-    have scalar: "source_compound_type t" and ordinary: "source_binary_expr e"
-      using core unfolding IConst source_leaf_core.simps by simp_all
-    show ?thesis using read_source_constant_form[OF read[unfolded x IConst] source scalar ordinary]
-      unfolding x IConst by blast
+    show ?thesis unfolding x IConst
+    proof (rule read_source_constant_form[OF read[unfolded x IConst] source])
+      fix rhs tail
+      assume init: "read_expr (expression_fuel rhs) tab True 0 rhs = Some (e,tail)"
+        and valid: "list_all (source_token_valid tab) rhs"
+      show "\<exists>f. printed_argument_valid tab f \<and> argument_ast f = e \<and>
+         printed_token_names_known tab (argument_tokens f) \<and> list_all (source_token_valid tab) tail"
+      proof -
+        have ready: "expression_image tab e" "list_all (source_token_valid tab) tail"
+          using read_expr_image[OF init valid] by simp_all
+        obtain f where f: "source_argument_form tab f e" using expression_image_argument[OF ready(1)] by blast
+        show ?thesis using f ready(2) unfolding source_argument_form_def by blast
+      qed
+    next
+      fix f
+      assume "item_form_valid tab f" "item_form_ast f = attributed_item attrs (IConst v i t e)"
+        "printed_token_names_known tab (item_form_tokens f)" "list_all (source_token_valid tab) rest"
+      then show "\<exists>form. item_form_valid tab form \<and>
+        item_form_ast form = attributed_item attrs (IConst v i t e) \<and>
+        printed_token_names_known tab (item_form_tokens form) \<and> list_all (source_token_valid tab) rest"
+        by blast
+    qed
   qed (use core in simp_all)
 qed
 
-private lemma all_item_predicates_mono:
-  assumes "\<And>x. P x \<Longrightarrow> Q x"
-  shows "list_all P xs \<Longrightarrow> list_all Q xs"
-  using assms by (simp only: list_all_iff; blast)
-
-private inductive source_tree_item where
-  leaf: "source_leaf_item x \<Longrightarrow> source_tree_item x"
-| external: "source_tree_item (attributed_item attrs (IMod v i None))"
-| inline: "list_all source_tree_item children \<Longrightarrow>
-     source_tree_item (attributed_item attrs (IMod v i (Some (linted_items specs children))))"
-| implementation: "source_compound_type t \<Longrightarrow>
-     list_all (source_impl_method source_control_block_supported) methods \<Longrightarrow>
-     source_tree_item (IImpl attrs [] tr t [] methods)"
-  monos all_item_predicates_mono
-
-private fun source_tree_scope where
-  "source_tree_scope [IModuleLints specs items] = list_all source_tree_item items"
-| "source_tree_scope items = list_all source_tree_item items"
-
-private lemma source_tree_item_no_scope:
-  assumes "source_tree_item x"
-  shows "\<not> is_module_lint_scope x"
-proof -
-  have leaf: "source_leaf_item x \<Longrightarrow> \<not> is_module_lint_scope x" by (cases x; simp_all)
-  show ?thesis using assms by (cases rule: source_tree_item.cases;
-    auto simp: attributed_item_def dest: leaf split: if_splits)
-qed
-
-private lemma scoped_source_tree:
-  assumes trees: "list_all source_tree_item items"
-  shows "source_tree_scope (linted_items specs items)"
-proof (cases specs)
-  case Nil
-  have flat: "list_all (Not \<circ> is_module_lint_scope) items"
-    unfolding list_all_iff comp_def
-  proof (intro ballI)
-    fix x assume member: "x \<in> set items"
-    have node: "source_tree_item x" using trees member unfolding list_all_iff by blast
-    show "\<not> is_module_lint_scope x" by (rule source_tree_item_no_scope[OF node])
-  qed
-  have content: "source_tree_scope items"
-  proof (cases items)
-    case Nil
-    then show ?thesis by simp
-  next
-    case (Cons x tail)
-    show ?thesis
-    proof (cases tail)
-      case Nil
-      show ?thesis using trees flat unfolding Cons Nil by (cases x; simp_all)
-    next
-      case (Cons second more)
-      then show ?thesis using trees unfolding \<open>items = x # tail\<close> by simp
-    qed
-  qed
-  then show ?thesis unfolding Nil linted_items_def by simp
+private lemma read_declaration_cases:
+  assumes read: "read_item n tab tokens = Some (item,rest)"
+  obtains (Leaf) "source_leaf_item item"
+    | (Impl) attrs params tr t predicates fs where "item = IImpl attrs params tr t predicates fs"
+    | (External) attrs v i where "item = attributed_item attrs (IMod v i None)"
+    | (Inline) attrs v i kids where "item = attributed_item attrs (IMod v i (Some kids))"
+proof (cases item)
+  case (IImpl attrs gs tr t ws fs)
+  show thesis by (rule Impl[OF IImpl])
 next
-  case Cons
-  then show ?thesis using trees by (simp add: linted_items_def)
-qed
+  case (IMod v i xs)
+  show thesis
+  proof (cases xs)
+    case None
+    show thesis by (rule External[of "[]" v i]; simp add: IMod None attributed_item_def)
+  next
+    case (Some kids)
+    show thesis by (rule Inline[of "[]" v i kids]; simp add: IMod Some attributed_item_def)
+  qed
+next
+  case (IAttributed attrs x)
+  have layout: "reader_item_layout (IAttributed attrs x)" by (rule read_item_layout[OF read[unfolded IAttributed]])
+  have ne: "attrs \<noteq> []" using layout by simp
+  show thesis
+  proof (cases x)
+    case (IMod v i xs)
+    show thesis
+    proof (cases xs)
+      case None
+      show thesis by (rule External[of attrs v i]; simp add: IAttributed IMod None ne attributed_item_def)
+    next
+      case (Some kids)
+      show thesis by (rule Inline[of attrs v i kids]; simp add: IAttributed IMod Some ne attributed_item_def)
+    qed
+  qed (use layout in \<open>auto simp: IAttributed intro: Leaf\<close>)
+next
+  case (IModuleLints specs xs)
+  then show thesis using read_item_layout[OF read] by simp
+qed (auto intro: Leaf)
 
 private lemma source_item_forest:
   assumes parsed: "read_many n (read_item k tab) tokens = Some items"
     and valid: "list_all (source_token_valid tab) tokens"
-    and fragment: "list_all source_tree_item items"
     and element: "\<And>t ts rest. read_item k tab ts = Some (t,rest) \<Longrightarrow> list_all (source_token_valid tab) ts
-       \<Longrightarrow> source_tree_item t \<Longrightarrow>
+       \<Longrightarrow>
        \<exists>x. tree_valid tab x \<and> tree_ast x = t \<and> printed_token_names_known tab (tree_tokens x) \<and>
             list_all (source_token_valid tab) rest"
   shows "\<exists>trees. list_all (tree_valid tab) trees \<and> map tree_ast trees = items \<and>
        printed_token_names_known tab (concat (map tree_tokens trees))"
-  using parsed valid fragment
+  using parsed valid
 proof (induction n arbitrary: tokens items)
   case 0
   then show ?case by (cases tokens; auto intro!: exI[of _ "[]"] simp: printed_token_names_known_def)
@@ -916,24 +907,22 @@ next
       and after: "read_many n (read_item k tab) rest = Some tail" and items: "items = x # tail"
       using Suc.prems(1) unfolding Cons by
          (auto simp: Option.bind_eq_Some_conv map_option_eq_Some split: prod.splits)
-    have head: "source_tree_item x" and tail: "list_all source_tree_item tail"
-      using Suc.prems(3) unfolding items by simp_all
     obtain tree where tree: "tree_valid tab tree" "tree_ast tree = x"
       "printed_token_names_known tab (tree_tokens tree)" "list_all (source_token_valid tab) rest"
-      using element[OF first Suc.prems(2) head] by blast
+      using element[OF first Suc.prems(2)] by blast
     obtain others where others: "list_all (tree_valid tab) others" "map tree_ast others = tail"
       "printed_token_names_known tab (concat (map tree_tokens others))"
-      using Suc.IH[OF after tree(4) tail] by blast
+      using Suc.IH[OF after tree(4)] by blast
     show ?thesis using tree(1,2) others(1,2) extend_printed_token_names[OF tree(3) others(3)]
       by (intro exI[of _ "tree # others"]; simp add: items)
   qed
 qed
 
-private lemma certify_source_tree_scope:
+private lemma certify_parsed_items:
   assumes parsed: "read_module_items k (read_item k tab) tokens = Some items"
-    and valid: "list_all (source_token_valid tab) tokens" and frag: "source_tree_scope items"
+    and valid: "list_all (source_token_valid tab) tokens"
     and element: "\<And>item ts rest. read_item k tab ts = Some (item,rest) \<Longrightarrow>
-        list_all (source_token_valid tab) ts \<Longrightarrow> source_tree_item item \<Longrightarrow>
+        list_all (source_token_valid tab) ts \<Longrightarrow>
         \<exists>t. tree_valid tab t \<and> tree_ast t = item \<and> printed_token_names_known tab (tree_tokens t) \<and>
            list_all (source_token_valid tab) rest"
   shows "\<exists>specs children. list_all lint_settings_valid specs \<and> list_all (tree_valid tab) children \<and>
@@ -944,37 +933,13 @@ proof -
     and read: "read_many k (read_item k tab) rest = Some leaves"
     and items: "items = linted_items specs leaves"
     using parsed by (auto simp: read_module_items_def linted_items_def Option.bind_eq_Some_conv split: prod.splits)
-  have all_supported: "list_all source_tree_item leaves"
-  proof (cases specs)
-    case Nil
-    have use: "source_tree_scope leaves" using frag unfolding items Nil linted_items_def by simp
-    have outer: "list_all (Not \<circ> is_module_lint_scope) leaves" by (rule many_items_no_lint_scope[OF read])
-    show ?thesis
-    proof (cases leaves)
-      case Nil
-      then show ?thesis by simp
-    next
-      case (Cons x tail)
-      show ?thesis
-      proof (cases tail)
-        case Nil
-        show ?thesis using use outer unfolding Cons Nil by (cases x; simp_all)
-      next
-        case (Cons second more)
-        show ?thesis using use unfolding \<open>leaves = x # tail\<close> Cons by simp
-      qed
-    qed
-  next
-    case Cons
-    then show ?thesis using frag unfolding items linted_items_def by simp
-  qed
   obtain before where suffix: "tokens = before @ rest" using read_lints_is_prefix[OF scope] by blast
   have rest: "list_all (source_token_valid tab) rest" using valid unfolding suffix by (simp add: list_all_append)
   have certificates: "\<exists>trees. list_all (tree_valid tab) trees \<and> map tree_ast trees = leaves \<and>
         printed_token_names_known tab (concat (map tree_tokens trees))"
-  proof (rule source_item_forest[OF read rest all_supported])
+  proof (rule source_item_forest[OF read rest])
     fix x ts tail
-    assume "read_item k tab ts = Some (x,tail)" "list_all (source_token_valid tab) ts" "source_tree_item x"
+    assume "read_item k tab ts = Some (x,tail)" "list_all (source_token_valid tab) ts"
     then show "\<exists>t. tree_valid tab t \<and> tree_ast t = x \<and> printed_token_names_known tab (tree_tokens t)
         \<and> list_all (source_token_valid tab) tail"
       by (rule element)
@@ -1031,22 +996,20 @@ qed
 
 private lemma read_source_item_tree:
   assumes read: "read_item n tab tokens = Some (item,rest)"
-    and source: "list_all (source_token_valid tab) tokens" and allowed: "source_tree_item item"
+    and source: "list_all (source_token_valid tab) tokens"
   shows "\<exists>tree. tree_valid tab tree \<and> tree_ast tree = item \<and>
       printed_token_names_known tab (tree_tokens tree) \<and> list_all (source_token_valid tab) rest"
-  using read source allowed
+  using read source
 proof (induction n arbitrary: tokens item rest)
   case 0
   then show ?case by simp
 next
   case (Suc n)
   consider (Leaf) "source_leaf_item item"
-    | (Impl) attrs tr t fs where "item = IImpl attrs [] tr t [] fs" "source_compound_type t"
-        "list_all (source_impl_method source_control_block_supported) fs"
+    | (Impl) attrs params tr t predicates fs where "item = IImpl attrs params tr t predicates fs"
     | (External) attrs v i where "item = attributed_item attrs (IMod v i None)"
-    | (Inline) attrs v i specs kids where
-       "item = attributed_item attrs (IMod v i (Some (linted_items specs kids)))" "list_all source_tree_item kids"
-    using Suc.prems(3) by (cases rule: source_tree_item.cases; blast)
+    | (Inline) attrs v i kids where "item = attributed_item attrs (IMod v i (Some kids))"
+    by (rule read_declaration_cases[OF Suc.prems(1)]; blast)
   then show ?case
   proof cases
     case Leaf
@@ -1055,34 +1018,41 @@ next
       using read_source_named_leaf[OF Suc.prems(1,2) Leaf] by blast
     show ?thesis using f by (intro exI[of _ "LeafItem form"]; simp)
   next
-    case (Impl attrs tr ty fs)
+    case (Impl attrs params tr ty predicates fs)
     have body: "\<exists>f. printed_block_valid tab f \<and> printed_block_ast f = b \<and>
         printed_token_names_known tab (printed_block_tokens f)"
-      if supported: "source_control_block_supported b" and read: "read_rust_block (expression_fuel ts) tab ts = Some b"
+      if read: "read_rust_block (expression_fuel ts) tab ts = Some b"
         and src: "list_all (source_token_valid tab) ts" for b ts
-      using read_source_control_block[OF read src supported] unfolding source_printed_body_form_def by blast
-    have rendered: "\<exists>p t methods. list_all attribute_valid attrs \<and> impl_target_valid tab p t \<and>
-      list_all (impl_method_form_valid tab) methods \<and> printed_impl_ast attrs p t methods = item \<and>
-      printed_token_names_known tab (printed_impl_tokens attrs p t methods) \<and>
+      using read_rust_block_image[OF read src] unfolding source_printed_body_form_def by blast
+    have rendered: "\<exists>gs p t ws methods. list_all attribute_valid attrs \<and> list_all (bare_generic_valid tab) gs \<and> impl_target_valid tab p t \<and>
+      list_all (where_predicate_valid tab) ws \<and>
+      list_all (impl_method_form_valid tab) methods \<and> printed_impl_ast attrs gs p t ws methods = item \<and>
+      printed_token_names_known tab (printed_impl_tokens attrs gs p t ws methods) \<and>
       list_all (source_token_valid tab) rest"
-    proof (rule read_source_impl_form[OF Suc.prems(1)[unfolded Impl(1)] Suc.prems(2) Impl(2,3)])
+    proof (rule read_source_impl_form[where body_ok="\<lambda>_. True", OF Suc.prems(1)[unfolded Impl] Suc.prems(2)])
+      show "list_all (source_impl_method (\<lambda>_. True)) fs"
+        by (auto simp: list_all_iff source_impl_method_def split: fn_decl.splits fn_sig.splits)
+    next
       fix b ts
-      assume "source_control_block_supported b" "read_rust_block (expression_fuel ts) tab ts = Some b"
+      assume "True"
+      assume "read_rust_block (expression_fuel ts) tab ts = Some b"
         "list_all (source_token_valid tab) ts"
       then show "\<exists>f. printed_block_valid tab f \<and> printed_block_ast f = b \<and>
         printed_token_names_known tab (printed_block_tokens f)" by (rule body)
     next
-      fix p t methods
-      assume "list_all attribute_valid attrs" "impl_target_valid tab p t" "list_all (impl_method_form_valid tab) methods"
-        "printed_impl_ast attrs p t methods = IImpl attrs [] tr ty [] fs"
-        "printed_token_names_known tab (printed_impl_tokens attrs p t methods)" "list_all (source_token_valid tab) rest"
-      then show ?thesis unfolding Impl(1) by blast
+      fix gs p t ws methods
+      assume "list_all attribute_valid attrs" "list_all (bare_generic_valid tab) gs" "impl_target_valid tab p t"
+        "list_all (where_predicate_valid tab) ws" "list_all (impl_method_form_valid tab) methods"
+        "printed_impl_ast attrs gs p t ws methods = IImpl attrs params tr ty predicates fs"
+        "printed_token_names_known tab (printed_impl_tokens attrs gs p t ws methods)" "list_all (source_token_valid tab) rest"
+      then show ?thesis unfolding Impl by blast
     qed
-    then obtain p t methods where f: "list_all attribute_valid attrs" "impl_target_valid tab p t"
-      "list_all (impl_method_form_valid tab) methods" "printed_impl_ast attrs p t methods = item"
-      "printed_token_names_known tab (printed_impl_tokens attrs p t methods)"
+    then obtain gs p t ws methods where f: "list_all attribute_valid attrs" "list_all (bare_generic_valid tab) gs" "impl_target_valid tab p t"
+        "list_all (where_predicate_valid tab) ws"
+      "list_all (impl_method_form_valid tab) methods" "printed_impl_ast attrs gs p t ws methods = item"
+      "printed_token_names_known tab (printed_impl_tokens attrs gs p t ws methods)"
       "list_all (source_token_valid tab) rest" by blast
-    show ?thesis using f by (intro exI[of _ "Implementation attrs p t methods"]; simp)
+    show ?thesis using f by (intro exI[of _ "Implementation attrs gs p t ws methods"]; simp)
   next
     case (External attrs v i)
     obtain fuel s remaining where fuel: "Suc n = Suc fuel"
@@ -1098,67 +1068,65 @@ next
       by (intro exI[of _ "ExternalModule attrs v s i"]; simp add: nested_module_tokens_def
         printed_token_names_known_def list_all_append ty_sym_def)
   next
-    case (Inline attrs v i specs kids)
+    case (Inline attrs v i kids)
     obtain fuel s remaining where fuel: "Suc n = Suc fuel"
       and head: "module_head_valid tab attrs s i" and remains: "list_all (source_token_valid tab) remaining"
       and names: "printed_token_names_known tab (function_prefix_tokens attrs v @ [Atom NameTok ''mod'',Atom NameTok s])"
-      and parsed: "(case Some (linted_items specs kids) of None \<Rightarrow> after_token (ty_sym '';'') remaining = Some rest
+      and parsed: "(case Some kids of None \<Rightarrow> after_token (ty_sym '';'') remaining = Some rest
         | Some items \<Rightarrow> (\<exists>ts. remaining = Group Curly ts # rest \<and>
              read_module_items fuel (read_item fuel tab) ts = Some items))"
-      by (rule read_source_mod_head[OF Suc.prems(1)[unfolded Inline(1)] Suc.prems(2)])
+      by (rule read_source_mod_head[OF Suc.prems(1)[unfolded Inline] Suc.prems(2)])
     obtain inner where shape: "remaining = Group Curly inner # rest"
-      and children: "read_module_items n (read_item n tab) inner = Some (linted_items specs kids)"
+      and children: "read_module_items n (read_item n tab) inner = Some kids"
       using parsed fuel by simp blast
     have group: "source_token_valid tab (Group Curly inner)" and rest: "list_all (source_token_valid tab) rest"
       using remains unfolding shape by simp_all
     have body: "list_all (source_token_valid tab) inner" using group by (simp add: source_token_valid_def list_all_iff)
-    have supported: "source_tree_scope (linted_items specs kids)" by (rule scoped_source_tree[OF Inline(2)])
     have certificates: "\<exists>lints children. list_all lint_settings_valid lints \<and> list_all (tree_valid tab) children
-        \<and> linted_items specs kids = linted_items lints (map tree_ast children)
+        \<and> kids = linted_items lints (map tree_ast children)
         \<and> printed_token_names_known tab (module_attribute_tokens lints @ concat (map tree_tokens children))"
-    proof (rule certify_source_tree_scope[OF children body supported])
+    proof (rule certify_parsed_items[OF children body])
       fix x ts tail
-      assume "read_item n tab ts = Some (x,tail)" "list_all (source_token_valid tab) ts" "source_tree_item x"
+      assume "read_item n tab ts = Some (x,tail)" "list_all (source_token_valid tab) ts"
       then show "\<exists>t. tree_valid tab t \<and> tree_ast t = x \<and> printed_token_names_known tab (tree_tokens t)
           \<and> list_all (source_token_valid tab) tail"
         by (rule Suc.IH)
     qed
     then obtain lints children where covered: "list_all lint_settings_valid lints" "list_all (tree_valid tab) children"
-      "linted_items specs kids = linted_items lints (map tree_ast children)"
+      "kids = linted_items lints (map tree_ast children)"
       "printed_token_names_known tab (module_attribute_tokens lints @ concat (map tree_tokens children))" by blast
-    show ?thesis unfolding Inline(1) using head rest names covered
+    show ?thesis unfolding Inline using head rest names covered
       by (intro exI[of _ "InlineModule attrs v s i lints children"];
           simp add: nested_module_tokens_def printed_token_names_known_def list_all_append)
   qed
 qed
 
-private lemma parsed_nested_leaf_module_roundtrip:
-  assumes initial: "parse_module initial_symtab src = Some (tab,Module [] items)"
-    and fragment: "source_tree_scope items"
-  shows "parse_module tab (print_module tab (Module [] items)) = Some (tab,Module [] items)"
+theorem parser_printer_module_roundtrip:
+  assumes initial: "parse_module initial_symtab src = Some (tab,m)"
+  shows "\<exists>tab'. parse_module tab (print_module tab m) = Some (tab',m)"
 proof -
-  obtain tokens observed where lexed: "lex_text (source_chars src) = Some tokens"
+  obtain tokens items where lexed: "lex_text (source_chars src) = Some tokens"
     and interned: "intern_tokens initial_symtab tokens = Some tab"
-    and parsed: "read_module_items (Suc (ty_fuel tokens)) (read_item (Suc (ty_fuel tokens)) tab) tokens = Some observed"
-    and ast: "Module [] items = Module [] observed"
+    and parsed: "read_module_items (Suc (ty_fuel tokens)) (read_item (Suc (ty_fuel tokens)) tab) tokens = Some items"
+    and ast: "m = Module [] items"
     and names: "list_all (\<lambda>s. symbol tab s \<noteq> None) ([] # concat (map token_names tokens))"
     by (rule parsed_module_parts[OF initial])
-  have read: "read_module_items (Suc (ty_fuel tokens)) (read_item (Suc (ty_fuel tokens)) tab) tokens = Some items"
-    using parsed ast by simp
   have root: "symbol tab [] \<noteq> None" using names by (simp only: list_all_simps; blast)
   have valid: "list_all (source_token_valid tab) tokens"
     by (rule lexed_and_interned_tokens_valid[OF lexed interned])
   have certificates: "\<exists>specs children. list_all lint_settings_valid specs \<and> list_all (tree_valid tab) children \<and>
        items = linted_items specs (map tree_ast children) \<and>
        printed_token_names_known tab (module_attribute_tokens specs @ concat (map tree_tokens children))"
-    by (rule certify_source_tree_scope[OF read valid fragment]; rule read_source_item_tree)
+    by (rule certify_parsed_items[OF parsed valid]; rule read_source_item_tree)
   then obtain specs children where scope: "list_all lint_settings_valid specs" "list_all (tree_valid tab) children"
     "items = linted_items specs (map tree_ast children)"
     "printed_token_names_known tab (module_attribute_tokens specs @ concat (map tree_tokens children))" by blast
   have known: "list_all (\<lambda>s. symbol tab s \<noteq> None)
      ([] # concat (map token_names (module_attribute_tokens specs @ concat (map tree_tokens children))))"
     using root scope(4) unfolding printed_token_names_known_def by simp
-  show ?thesis unfolding scope(3) by (rule nested_module_roundtrip[OF scope(1,2) known])
+  have replay: "parse_module tab (print_module tab m) = Some (tab,m)"
+    unfolding ast scope(3) by (rule nested_module_roundtrip[OF scope(1,2) known])
+  show ?thesis by (rule exI[of _ tab]; rule replay)
 qed
 
 end

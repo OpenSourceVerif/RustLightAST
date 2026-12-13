@@ -15,6 +15,7 @@ fun operator_boundary :: "nat \<Rightarrow> lexeme list \<Rightarrow> bool" wher
   "operator_boundary p [] = True"
 | "operator_boundary p (t # ts) =
      (case t of Atom PunctTok s \<Rightarrow> s = '';'' \<or> s = '','' \<or> (s \<in> assignment_tokens \<and> 1 < p) \<or> (\<exists>b q. read_operator s = Some (b, q) \<and> q < p)
+       | Atom NameTok s \<Rightarrow> s = ''as'' \<and> cast_precedence < p
        | _ \<Rightarrow> False)"
 
 private lemma punctuation_not_binary:
@@ -44,31 +45,38 @@ proof (rule stopped_read_suffix)
     then show ?thesis by simp
   next
     case (Cons t rest)
-    then obtain s where t: "t = Atom PunctTok s" and bound: "s = '';'' \<or> s = '','' \<or>
-       (s \<in> assignment_tokens \<and> 1 < p) \<or> (\<exists>b q. read_operator s = Some (b, q) \<and> q < p)"
-      using assms by (cases t; auto split: lex_kind.splits)
-    from bound have "(case suffix_precedence (Atom PunctTok s) of None \<Rightarrow> True | Some q \<Rightarrow> q < p)"
-    proof (elim disjE)
-      assume semicolon: "s = '';''"
-      have stopped: "suffix_precedence (Atom PunctTok s) = None"
-        by (rule delimiter_stops_suffix; simp add: semicolon)
-      show ?thesis unfolding stopped option.case by simp
+    show ?thesis
+    proof (cases "t = Atom NameTok ''as''")
+      case True
+      then show ?thesis using assms Cons by simp
     next
-      assume comma: "s = '',''"
-      have stopped: "suffix_precedence (Atom PunctTok s) = None"
-        by (rule delimiter_stops_suffix; simp add: comma)
-      show ?thesis unfolding stopped option.case by simp
-    next
-      assume set: "s \<in> assignment_tokens \<and> 1 < p"
-      have dot: "s \<noteq> ''.''" using set by (auto simp: assignment_tokens_def)
-      show ?thesis using set dot by simp
-    next
-      assume "\<exists>b q. read_operator s = Some (b,q) \<and> q < p"
-      then obtain b q where read: "read_operator s = Some (b,q)" and less: "q < p" by blast
-      have "s \<noteq> ''.''" "s \<notin> assignment_tokens" using read punctuation_not_binary[of s] by auto
-      then show ?thesis using read less by simp
+      case False
+      obtain s where t: "t = Atom PunctTok s" and bound: "s = '';'' \<or> s = '','' \<or>
+         (s \<in> assignment_tokens \<and> 1 < p) \<or> (\<exists>b q. read_operator s = Some (b, q) \<and> q < p)"
+        using assms False Cons by (cases t; auto split: lex_kind.splits)
+      from bound have "(case suffix_precedence (Atom PunctTok s) of None \<Rightarrow> True | Some q \<Rightarrow> q < p)"
+      proof (elim disjE)
+        assume semicolon: "s = '';''"
+        have stopped: "suffix_precedence (Atom PunctTok s) = None"
+          by (rule delimiter_stops_suffix; simp add: semicolon)
+        show ?thesis unfolding stopped option.case by simp
+      next
+        assume comma: "s = '',''"
+        have stopped: "suffix_precedence (Atom PunctTok s) = None"
+          by (rule delimiter_stops_suffix; simp add: comma)
+        show ?thesis unfolding stopped option.case by simp
+      next
+        assume set: "s \<in> assignment_tokens \<and> 1 < p"
+        have dot: "s \<noteq> ''.''" using set by (auto simp: assignment_tokens_def)
+        show ?thesis using set dot by simp
+      next
+        assume "\<exists>b q. read_operator s = Some (b,q) \<and> q < p"
+        then obtain b q where read: "read_operator s = Some (b,q)" and less: "q < p" by blast
+        have "s \<noteq> ''.''" "s \<notin> assignment_tokens" using read punctuation_not_binary[of s] by auto
+        then show ?thesis using read less by simp
+      qed
+      then show ?thesis unfolding Cons t by simp
     qed
-    then show ?thesis unfolding Cons t by simp
   qed
 qed
 
@@ -264,7 +272,7 @@ next
   show ?case using head more by (cases xs; simp)
 qed
 
-private lemma delimited_arguments_parse:
+lemma delimited_arguments_parse:
   fixes trailing :: bool
   assumes nonempty: "\<And>t. t \<in> set children \<Longrightarrow> encode t \<noteq> []"
     and bound: "\<And>t. t \<in> set children \<Longrightarrow> 4 * weight (encode t) + 2 \<le> fuel"
@@ -594,9 +602,25 @@ lemma tokens_no_comma:
   "ty_sym '','' \<notin> set (binary_tokens p t)"
   by (induction t arbitrary: p; auto simp: panic_value_tokens_def token_name_def Let_def unary_not_comma borrow_mode_tokens_def ty_sym_def split: if_splits)
 
+definition expression_prefix_boundary where
+  "expression_prefix_boundary p rest =
+    (operand_prefix_boundary rest \<or> (unary_precedence < p \<and> postfix_prefix_boundary rest))"
+
+lemma expression_prefix_boundary_atomic:
+  "expression_prefix_boundary p rest \<Longrightarrow> atomic_prefix_boundary rest"
+  by (auto simp: expression_prefix_boundary_def atomic_prefix_boundary_def)
+
+private lemma expression_prefix_boundary_low:
+  "p \<le> unary_precedence \<Longrightarrow> expression_prefix_boundary p rest = operand_prefix_boundary rest"
+  by (auto simp: expression_prefix_boundary_def)
+
+private lemma expression_prefix_boundary_mono:
+  "p \<le> q \<Longrightarrow> expression_prefix_boundary p rest \<Longrightarrow> expression_prefix_boundary q rest"
+  by (auto simp: expression_prefix_boundary_def)
+
 definition prefix_ready where
   "prefix_ready tab p t =
-    (\<forall>n rest. 4 * weight (prefix_tokens p t) \<le> n \<longrightarrow> operand_prefix_boundary rest \<longrightarrow>
+    (\<forall>n rest. 4 * weight (prefix_tokens p t) \<le> n \<longrightarrow> expression_prefix_boundary p rest \<longrightarrow>
       read_prefix n tab True (prefix_tokens p t @ rest) = Some (first_ast p t, rest))"
 
 definition spine_ready where
@@ -609,10 +633,10 @@ lemma operator_prefix_safe:
 
 lemma spine_prefix_safe:
   assumes "operator_boundary p rest" "list_all (\<lambda>(op,ts,e). infix_supported op) ops"
-  shows "operand_prefix_boundary (spine_tokens ops @ rest)"
+  shows "expression_prefix_boundary p (spine_tokens ops @ rest)"
 proof (cases ops)
   case Nil
-  then show ?thesis using operator_prefix_safe[OF assms(1)] by simp
+  then show ?thesis using operator_prefix_safe[OF assms(1)] by (simp add: expression_prefix_boundary_def)
 next
   case (Cons a more)
   obtain op ts e where a: "a = (op,ts,e)" by (cases a) auto
@@ -628,7 +652,7 @@ next
     then show ?thesis by blast
   qed
   show ?thesis unfolding Cons a spine_tokens.simps append_Cons ty_sym_def
-    using token by (auto simp: operand_prefix_boundary_def)
+    using token by (auto simp: expression_prefix_boundary_def operand_prefix_boundary_def)
 qed
 
 lemma expr_from_parts:
@@ -694,14 +718,14 @@ proof -
   then show ?thesis by (cases "write_operator b"; simp)
 qed
 
-private lemma unary_operand_boundary:
+lemma unary_operand_boundary:
   assumes "operand_prefix_boundary rest"
   shows "operator_boundary unary_precedence rest"
 proof -
   have strength: "q < unary_precedence" if "read_operator s = Some (b,q)" for s b q
     using operator_read_precision[OF that] precedence_max[of b] by (simp add: unary_precedence_def)
   from assms show ?thesis unfolding operand_prefix_boundary_def
-    by (auto simp: unary_precedence_def split: option.splits prod.splits dest: strength[unfolded unary_precedence_def])
+    by (auto simp: unary_precedence_def cast_precedence_def split: option.splits prod.splits dest: strength[unfolded unary_precedence_def])
 qed
 
 private lemma read_grouped_operand:
@@ -717,7 +741,7 @@ proof -
   then show ?thesis unfolding n by (simp only: append_Nil2 grouped_prefix[OF _ inner(2,3)])
 qed
 
-private lemma read_borrow_prefix:
+lemma read_borrow_prefix:
   assumes "take_mut tokens = (m,body)"
     "read_expr n tab records unary_precedence body = Some (operand,rest)"
   shows "read_prefix (Suc n) tab records (ty_sym ''&'' # tokens) =
@@ -770,9 +794,11 @@ proof (intro allI impI)
   have prec: "unary_precedence \<le> Suc unary_precedence" by simp
   have budget: "4 * weight (prefix_tokens (Suc unary_precedence) e) \<le> k"
     using enough unfolding high_precedence_prefix(1)[OF prec, of e] n by arith
+  have edge: "expression_prefix_boundary (Suc unary_precedence) rest"
+    using operator_prefix_safe[OF stop] by (simp add: expression_prefix_boundary_def)
   have exact: "read_prefix k tab True (binary_tokens (Suc unary_precedence) e @ rest) =
       Some (binary_ast e,rest)"
-    using ready[unfolded prefix_ready_def, rule_format, OF budget operator_prefix_safe[OF stop]]
+    using ready[unfolded prefix_ready_def, rule_format, OF budget edge]
     by (simp only: high_precedence_prefix[OF prec, of e])
   show "read_expr n tab True unary_precedence (binary_tokens (Suc unary_precedence) e @ rest) =
     Some (binary_ast e, rest)"
@@ -815,12 +841,12 @@ next
   case (Variable name i)
   have decl: "ty_ident name" and found: "symbol tab name = Some i" using Variable.prems by simp_all
   have exact: "read_prefix k tab True (Atom NameTok name # rs) = Some (expr_node (EVar (Raw i)), rs)"
-      if "4 \<le> k" and safe: "operand_prefix_boundary rs" for k rs
+      if "4 \<le> k" and safe: "atomic_prefix_boundary rs" for k rs
   proof -
     from that obtain fuel where "k = Suc fuel" by (cases k; auto)
     then show ?thesis by (simp only: read_variable_prefix[OF decl found safe])
   qed
-  show ?case by (simp add: prefix_ready_def spine_ready_def exact)
+  show ?case by (auto simp: prefix_ready_def spine_ready_def intro: exact expression_prefix_boundary_atomic)
 next
   case (TupleValues es)
   let ?t = "TupleValues es"
@@ -847,7 +873,7 @@ next
     unfolding prefix_ready_def
   proof (intro allI impI)
     fix n rest
-    assume enough: "4 * weight (prefix_tokens p ?t) \<le> n" and safe: "operand_prefix_boundary rest"
+    assume enough: "4 * weight (prefix_tokens p ?t) \<le> n" and safe: "expression_prefix_boundary p rest"
     have count: "weight (prefix_tokens p ?t) = Suc (weight ?ts)"
       by (simp add: weight_def)
     obtain k where fuel: "n = Suc k" using enough count by (cases n; auto)
@@ -880,7 +906,7 @@ next
     unfolding prefix_ready_def
   proof (intro allI impI)
     fix n rest
-    assume enough: "4 * weight (prefix_tokens p ?t) \<le> n" and safe: "operand_prefix_boundary rest"
+    assume enough: "4 * weight (prefix_tokens p ?t) \<le> n" and safe: "expression_prefix_boundary p rest"
     have count: "weight (prefix_tokens p ?t) = Suc (weight ?ts)"
       by (simp add: weight_def)
     obtain k where fuel: "n = Suc k" using enough count by (cases n; auto)
@@ -921,7 +947,7 @@ next
     have low: "\<not> unary_precedence < p" using that by simp
     have layout: "prefix_tokens p ?t = ?raw"
       by (simp only: prefix_tokens.simps Let_def if_not_P[OF low])
-    show ?thesis unfolding prefix_ready_def layout first_ast.simps
+    show ?thesis unfolding prefix_ready_def layout first_ast.simps expression_prefix_boundary_low[OF that]
       by (intro allI impI; rule main)
   qed
   have head0: "prefix_ready tab 0 ?t" by (rule unbracketed; simp)
@@ -992,7 +1018,7 @@ next
   proof -
     have low: "\<not> unary_precedence < p" using that by simp
     have layout: "prefix_tokens p ?t = ?raw" by (simp only: prefix_tokens.simps Let_def if_not_P[OF low])
-    show ?thesis unfolding prefix_ready_def layout first_ast.simps
+    show ?thesis unfolding prefix_ready_def layout first_ast.simps expression_prefix_boundary_low[OF that]
       by (intro allI impI; rule main)
   qed
   have head0: "prefix_ready tab 0 ?t" by (rule ungrouped; simp)
@@ -1028,14 +1054,18 @@ next
     using InfixValue.IH(1)[OF good(1)] rhs op by (auto simp: spine_ready_def list_all_append)
   have lhs: "prefix_ready tab (left_binding op) l" using InfixValue.IH(1)[OF good(1)] by blast
   have original_head: "prefix_ready tab p ?t" if "p \<le> ?q" for p
-    using lhs that by (simp add: prefix_ready_def)
+  proof -
+    have left: "p \<le> left_binding op" by (rule order_trans[OF that infix_left_binding(1)])
+    show ?thesis using lhs that by (auto simp: prefix_ready_def
+      dest: expression_prefix_boundary_mono[OF left])
+  qed
   have ungrouped: "parses_operand tab 0 (binary_tokens 0 ?t) (binary_ast ?t)"
     by (intro expr_from_parts original_head all_spines) simp
   have grouped: "prefix_ready tab p ?t" if high: "?q < p" for p
     unfolding prefix_ready_def
   proof (intro allI impI)
     fix n rest
-    assume enough: "4 * weight (prefix_tokens p ?t) \<le> n" and safe: "operand_prefix_boundary rest"
+    assume enough: "4 * weight (prefix_tokens p ?t) \<le> n" and safe: "expression_prefix_boundary p rest"
     let ?ts = "binary_tokens 0 ?t"
     obtain k where fuel: "n = Suc k" using enough high by (cases n; simp add: Let_def)
     have first: "prefix_tokens p ?t = [Group Round ?ts]" using high by (simp add: Let_def)
@@ -1061,7 +1091,7 @@ next
   have ready: "expression_path_valid tab path" using PathValue.prems by simp
   have head: "read_prefix k tab True (expression_path_tokens path @ rest) =
       Some (expression_path_ast path, rest)"
-     if count: "4 * weight (expression_path_tokens path) \<le> k" and edge: "operand_prefix_boundary rest" for k rest
+     if count: "4 * weight (expression_path_tokens path) \<le> k" and edge: "atomic_prefix_boundary rest" for k rest
   proof -
     obtain t ts where tokens: "expression_path_tokens path = t # ts"
       using expression_path_nonempty[of path] by (cases "expression_path_tokens path"; auto)
@@ -1069,7 +1099,8 @@ next
     with count obtain fuel where "k = Suc fuel" by (cases k; auto)
     then show ?thesis by (simp only: read_expression_path_prefix[OF ready edge])
   qed
-  show ?case by (simp add: prefix_ready_def spine_ready_def head del: read_prefix.simps)
+  show ?case by (auto simp: prefix_ready_def spine_ready_def simp del: read_prefix.simps
+     intro: head expression_prefix_boundary_atomic)
 next
   case (PanicValue m)
   have valid: "panic_literal_valid m" using PanicValue.prems by simp
@@ -1103,20 +1134,8 @@ lemma scans_as_digit: "scans_as 1 (decimal_text d) [digit_tok d]"
 lemma scans_as_round:
   assumes tokens: "scans_as steps text ts"
   shows "scans_as (steps + 2) (''('' @ text @ '')'') [Group Round ts]"
-  unfolding scans_as_def
-proof (intro allI impI)
-  fix n c s a st
-  assume "c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '']''"
-  have inner: "lx_scan (steps + Suc n) (text @ CHR '')'' # c # s) [] ((Round, a) # st) =
-      lx_scan (Suc n) (CHR '')'' # c # s) (rev ts) ((Round, a) # st)"
-    using scans[OF tokens, where c="CHR '')''" and n="Suc n" and s="c # s" and a="[]" and st="(Round, a) # st"]
-    by (simp only: simp_thms append_Nil2)
-  have fuel: "steps + 2 + n = Suc (steps + Suc n)" by simp
-  show "lx_scan (steps + 2 + n) ((''('' @ text @ '')'') @ c # s) a st =
-      lx_scan n (c # s) (rev [Group Round ts] @ a) st"
-    unfolding fuel
-    by (simp only: append_Cons append_Nil append_assoc scan_open inner scan_close rev.simps rev_rev_ident)
-qed
+
+  using scan_round_closed_piece[OF tokens] unfolding scans_as_def scans_closed_piece_def by blast
 
 lemma scans_as_operator:
   assumes lhs: "scans_as l x xs" and rhs: "scans_as r y ys"
@@ -1164,23 +1183,8 @@ private lemma scan_array_value:
   assumes pieces: "list_all (piece_valid_before (CHR '']'') steps render tokens) xs"
   shows "scans_as (comma_list_steps steps xs + 2) (enclosure ''['' '']'' (comma_join (map render xs)))
     [Group Square (join_tokens (ty_sym '','') (map tokens xs))]"
-  unfolding scans_as_def
-proof (intro allI impI)
-  fix n :: nat and c :: char and s :: string and a :: "lexeme list" and st :: "(delim \<times> lexeme list) list"
-  assume "c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '']''"
-  have body: "lx_scan (comma_list_steps steps xs + Suc n)
-      (comma_join (map render xs) @ CHR '']'' # c # s) [] ((Square,a) # st) =
-      lx_scan (Suc n) (CHR '']'' # c # s)
-        (rev (join_tokens (ty_sym '','') (map tokens xs))) ((Square,a) # st)"
-    using scan_comma_list_before[OF pieces, of "Suc n" "c # s" "[]" "(Square,a) # st"] by (simp only: append_Nil2)
-  have fuel: "comma_list_steps steps xs + 2 + n = Suc (comma_list_steps steps xs + Suc n)" by simp
-  show "lx_scan (comma_list_steps steps xs + 2 + n)
-      (enclosure ''['' '']'' (comma_join (map render xs)) @ c # s) a st =
-      lx_scan n (c # s) (rev [Group Square (join_tokens (ty_sym '','') (map tokens xs))] @ a) st"
-    by (simp only: fuel enclosure_def append_Cons append_assoc append_Nil
-        scan_open_square body scan_close_square rev.simps rev_rev_ident)
-qed
 
+  using scan_array_closed_piece[OF pieces] unfolding scans_as_def scans_closed_piece_def by blast
 
 fun binary_text where
   "binary_text p (Number d) = decimal_text d"
@@ -1224,7 +1228,7 @@ fun binary_steps where
     binary_steps (left_binding b) l + binary_steps (right_binding b) r + 3
        + (if p > infix_strength b then 2 else 0)"
 
-private lemma binary_safe_start:
+lemma binary_safe_start:
   assumes "binary_tree_valid tab t"
   shows "\<exists>c cs. binary_text p t = c # cs \<and> \<not> lx_space c \<and> c \<noteq> CHR ''='' \<and> c \<noteq> CHR ''>''"
   using assms
@@ -1241,7 +1245,7 @@ next
   show ?case unfolding binary_text.simps typed_decimal_layout layout append_Cons using space by blast
 next
   case (StringValue bs)
-  show ?case by (simp add: quoted_bytes_def lx_space_def)
+  show ?case by (simp add: quoted_string_def lx_space_def)
 next
   case (ByteStringValue bs)
   show ?case by (simp add: quoted_bytes_def lx_space_def)
@@ -1317,7 +1321,7 @@ lemma scan_unary_prefix:
       simp add: lx_next_def lx_space_def lx_delim_def lx_punctuation_def
       lx_name_start_def lx_digit_def spelling_view_def Let_def ty_sym_def del: lx_scan.simps)
 
-private lemma scans_as_unary:
+lemma scans_as_unary:
   assumes operand: "scans_as k text ts"
     and start: "\<exists>c cs. text = c # cs \<and> c \<noteq> CHR ''='' \<and> c \<noteq> CHR ''>''"
   shows "scans_as (Suc k) (unary_text op @ text) (ty_sym (unary_text op) # ts)"
@@ -1347,7 +1351,7 @@ private lemma scan_borrow_amp:
       simp add: lx_next_def lx_space_def lx_delim_def lx_punctuation_def
       lx_name_start_def lx_digit_def spelling_view_def Let_def ty_sym_def del: lx_scan.simps)
 
-private lemma binary_high_start_not_amp:
+lemma binary_high_start_not_amp:
   assumes valid: "binary_tree_valid tab t" and printed: "binary_text (Suc unary_precedence) t = c # rest"
   shows "c \<noteq> CHR ''&''"
 proof (cases t)
@@ -1375,16 +1379,17 @@ next
 next
   case (CharValue n)
   obtain cs where "literal_text (LChar n) = CHR 0x27 # cs" using character_literal_start by blast
-  then show ?thesis using printed unfolding CharValue by (auto del: literal_text.simps)
+  then show ?thesis using printed unfolding CharValue by (auto simp del: literal_text.simps)
 next
   case (PathValue path)
   have ready: "expression_path_valid tab path" using valid unfolding PathValue by simp
   obtain c' rest' where rendered: "expression_path_text path = c' # rest'" and safe: "c' \<noteq> CHR ''&''"
     using expression_path_starts[OF ready] by blast
   show ?thesis using printed rendered safe unfolding PathValue by simp
-qed (use printed in \<open>auto simp: panic_value_text_def quoted_bytes_def parenthesize_def parens_def enclosure_def unary_precedence_def split: if_splits\<close>)
+qed (use printed in \<open>auto simp: panic_value_text_def quoted_string_def quoted_bytes_def parenthesize_def
+  parens_def enclosure_def unary_precedence_def split: if_splits\<close>)
 
-private lemma scans_as_borrow:
+lemma scans_as_borrow:
   assumes operand: "scans_as k text ts"
     and start: "\<exists>c cs. text = c # cs \<and> \<not> lx_space c \<and> c \<noteq> CHR ''='' \<and> c \<noteq> CHR ''&''"
   shows "scans_as ((if m = Mut then 3 else 1) + k) (''&'' @ mut_text m @ text)
@@ -1581,7 +1586,7 @@ next
   show ?case unfolding layout binary_steps.simps by simp
 next
   case (StringValue bs)
-  show ?case by (simp add: quoted_bytes_def)
+  show ?case by (simp add: quoted_string_def)
 next
   case (ByteStringValue bs)
   show ?case by (simp add: quoted_bytes_def)

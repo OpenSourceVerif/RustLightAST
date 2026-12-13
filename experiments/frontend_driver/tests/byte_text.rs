@@ -92,6 +92,23 @@ fn unicode_and_byte_literals_keep_distinct_values() {
 }
 
 #[test]
+fn printer_escapes_text_direction_controls_in_rust_strings() {
+    let source = br#"#![allow(dead_code, reason = "Reason \u{2069}")]
+        fn message() -> &'static str {
+            "before \u{202a}\u{202b}\u{202c}\u{202d}\u{202e}\u{2066}\u{2067}\u{2068}\u{2069} after"
+        }"#;
+    let (symbols, module) = parse(source).unwrap();
+    let printed = print(symbols, module);
+    let text = std::str::from_utf8(&printed).unwrap();
+    assert!(text.contains(r#""Reason \u{2069}""#));
+    assert!(text.contains(
+        r#""before \u{202a}\u{202b}\u{202c}\u{202d}\u{202e}\u{2066}\u{2067}\u{2068}\u{2069} after""#
+    ));
+    let (symbols, module) = parse(&printed).unwrap();
+    assert_eq!(print(symbols, module), printed);
+}
+
+#[test]
 fn rejects_invalid_scalar_but_accepts_bom() {
     assert!(parse(b"fn f() -> char { '\xff' }").is_none());
     assert!(parse(br"fn f() -> char { '\u{d800}' }").is_none());

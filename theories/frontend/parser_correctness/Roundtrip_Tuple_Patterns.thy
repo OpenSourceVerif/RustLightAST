@@ -77,7 +77,7 @@ qed
 private lemma tuple_pattern_reader:
   assumes valid: "list_all (match_rendered_pattern_valid tab) fs" and fs: "fs \<noteq> []"
     and pieces: "list_all (\<lambda>t. t \<noteq> [] \<and> opaque_angle_chunk (ty_sym '','') 0 t) (map match_pattern_tokens fs)"
-    and fuel: "weight (match_pattern_tokens (printed_tuple_pattern fs)) + 1 \<le> n"
+    and fuel: "2 * weight (match_pattern_tokens (printed_tuple_pattern fs)) + 1 \<le> n"
   shows "read_pattern n tab (match_pattern_tokens (printed_tuple_pattern fs)) =
       Some (match_pattern_ast (printed_tuple_pattern fs))"
 proof -
@@ -87,16 +87,16 @@ proof -
   then obtain k where n: "n = Suc k" by (cases n; auto)
   have part_data: "ty_csv ?tokens = ?pieces" "ty_parts (ty_sym '','') ?tokens \<noteq> [?tokens]" "?tokens \<noteq> []"
     using canonical_tuple_pattern_parts[OF pieces] fs by simp_all
-  have cost: "weight ?tokens + 1 \<le> k"
+  have cost: "2 * weight ?tokens + 1 \<le> k"
     using fuel unfolding n printed_tuple_pattern_def
-    by (simp add: group_token_count weight_def)
+    by (simp add: group_token_count weight_def; arith)
   have child_read: "read_pattern k tab (match_pattern_tokens f) = Some (match_pattern_ast f)"
     if f: "f \<in> set fs" for f
   proof -
     have child: "match_rendered_pattern_valid tab f" using valid f unfolding list_all_iff by blast
     have member: "match_pattern_tokens f \<in> set (type_tuple_chunks ?pieces)"
       using f by (simp add: type_tuple_chunks_def)
-    have size: "weight (match_pattern_tokens f) + 1 \<le> k"
+    have size: "2 * weight (match_pattern_tokens f) + 1 \<le> k"
       using weight_join_contains[OF member, of "ty_sym '',''"] cost unfolding argument_tuple_layout by arith
     show ?thesis using child size unfolding match_rendered_pattern_valid_def by blast
   qed
@@ -106,6 +106,29 @@ proof -
        simp add: list_all_iff child_read)
   show ?thesis unfolding n printed_tuple_pattern_def match_rendered_pattern.select_convs
     by (rule read_pattern_tuple[OF part_data(2,3) components])
+qed
+
+private lemma scanned_tuple_pattern:
+  assumes valid: "list_all (match_rendered_pattern_valid tab) fs"
+  shows "scans_closed_piece (match_pattern_steps (printed_tuple_pattern fs))
+    (match_pattern_text (printed_tuple_pattern fs)) (match_pattern_tokens (printed_tuple_pattern fs))"
+proof -
+  have child: "match_rendered_pattern_valid tab f" if "f \<in> set fs" for f
+    using valid that unfolding list_all_iff by blast
+  have children: "list_all (piece_valid match_pattern_steps match_pattern_text match_pattern_tokens) fs"
+    unfolding list_all_iff
+  proof (intro ballI)
+    fix f assume "f \<in> set fs"
+    from child[OF this] have scan: "scans_as (match_pattern_steps f) (match_pattern_text f) (match_pattern_tokens f)"
+      and start: "\<exists>c cs. match_pattern_text f = c # cs \<and> \<not> lx_space c"
+      unfolding match_rendered_pattern_valid_def by blast+
+    have piece: "lexes_piece (match_pattern_steps f) (match_pattern_text f) (match_pattern_tokens f)"
+      unfolding lexes_piece_def by (intro allI impI; rule scans[OF scan]; blast)
+    show "piece_valid match_pattern_steps match_pattern_text match_pattern_tokens f"
+      unfolding piece_valid_def using piece start by blast
+  qed
+  show ?thesis unfolding printed_tuple_pattern_def match_rendered_pattern.select_convs
+    by (rule scan_tuple_closed_piece[OF children])
 qed
 
 lemma printed_tuple_pattern_valid:
@@ -122,21 +145,8 @@ proof -
   have show_text: "pattern_text tab (match_pattern_ast ?f) = match_pattern_text ?f"
     by (simp only: printed_tuple_pattern_def match_rendered_pattern.select_convs
           pattern_text_def pattern_text_in.simps rendering)
-  have children: "list_all (piece_valid match_pattern_steps match_pattern_text match_pattern_tokens) fs"
-    unfolding list_all_iff
-  proof (intro ballI)
-    fix f assume "f \<in> set fs"
-    from child[OF this] have scan: "scans_as (match_pattern_steps f) (match_pattern_text f) (match_pattern_tokens f)"
-      and start: "\<exists>c cs. match_pattern_text f = c # cs \<and> \<not> lx_space c"
-      unfolding match_rendered_pattern_valid_def by blast+
-    have piece: "lexes_piece (match_pattern_steps f) (match_pattern_text f) (match_pattern_tokens f)"
-      unfolding lexes_piece_def by (intro allI impI; rule scans[OF scan]; blast)
-    show "piece_valid match_pattern_steps match_pattern_text match_pattern_tokens f"
-      unfolding piece_valid_def using piece start by blast
-  qed
   have scan: "scans_as (match_pattern_steps ?f) (match_pattern_text ?f) (match_pattern_tokens ?f)"
-    unfolding printed_tuple_pattern_def match_rendered_pattern.select_convs
-    by (rule scan_tuple_value[OF children])
+    using scanned_tuple_pattern[OF valid] unfolding scans_as_def scans_closed_piece_def by blast
   have open_round: "\<exists>tail. tuple_text payload = CHR ''('' # tail" for payload
     by (cases payload; cases "tl payload"; simp add: parens_def enclosure_def)
   obtain after where shape: "tuple_text (map match_pattern_text fs) = CHR ''('' # after"
@@ -183,10 +193,30 @@ proof -
 qed
 
 
+lemma nonempty_pattern_components:
+  assumes parsed: "ty_map_options parse (ty_csv ts) = Some ps" and input: "ts \<noteq> []"
+  shows "ps \<noteq> []"
+proof -
+  have same: "ty_same_atom t (ty_sym '','') \<Longrightarrow> t = ty_sym '',''" for t
+    by (cases t; simp add: ty_sym_def)
+  have joined: "join_tokens (ty_sym '','') (ty_parts (ty_sym '','') ts) \<noteq> []"
+    using parts_rejoin_same_tokens[OF same, of ts] input by simp
+  have chunks: "ty_csv ts \<noteq> []"
+  proof (cases "ty_parts (ty_sym '','') ts")
+    case Nil
+    then show ?thesis using joined by simp
+  next
+    case (Cons hd tl)
+    then show ?thesis using joined by (cases tl; simp add: ty_csv_def Let_def)
+  qed
+  then show ?thesis using parsed
+    by (cases "ty_csv ts"; auto simp: map_option_eq_Some split: option.splits)
+qed
+
 lemma read_tuple_pattern_origin:
   assumes "read_pattern (Suc n) tab tokens = Some (PTuple ps)"
   shows "(\<exists>ts. tokens = [Group Round ts] \<and> read_pattern n tab ts = Some (PTuple ps)) \<or>
-    (\<exists>ts. tokens = [Group Round ts] \<and> ty_map_options (read_pattern n tab) (ty_csv ts) = Some ps)"
+    (\<exists>ts. tokens = [Group Round ts] \<and> ty_map_options (read_pattern n tab) (ty_csv ts) = Some ps \<and> ts \<noteq> [])"
 proof -
   have no_range: "read_integer_range_pattern ts \<noteq> Some (PTuple ps)" for ts
     unfolding read_integer_range_pattern_def Let_def
@@ -199,10 +229,22 @@ proof -
          if_splits prod.splits del: read_pattern.simps)
 qed
 
+fun needs_binder_boundary where
+  "needs_binder_boundary (PTuple _) = True"
+| "needs_binder_boundary (PRef _ _) = True"
+| "needs_binder_boundary (PAt _ _ _) = True"
+| "needs_binder_boundary (PStruct _ _ _) = True"
+| "needs_binder_boundary (PCtor _ _) = True"
+| "needs_binder_boundary (PAssocUnit _ _ _) = True"
+| "needs_binder_boundary (PLit _) = True"
+| "needs_binder_boundary (PRange _ _ _) = True"
+| "needs_binder_boundary _ = False"
+
 definition certified_pattern_piece where
   "certified_pattern_piece tab f p =
     (match_rendered_pattern_valid tab f \<and> match_pattern_ast f = p \<and>
-       printed_token_names_known tab (match_pattern_tokens f) \<and> comma_pattern_piece f)"
+       printed_token_names_known tab (match_pattern_tokens f) \<and> comma_pattern_piece f \<and>
+       (needs_binder_boundary p \<longrightarrow> binder_pattern_form f))"
 
 private lemma tuple_child_names:
   assumes "list_all (printed_token_names_known tab) ts"
@@ -217,26 +259,26 @@ qed
 
 lemma comma_piece_from_tuple:
   "comma_pattern_piece (printed_tuple_pattern fs)"
-  unfolding comma_pattern_piece_def printed_tuple_pattern_def match_rendered_pattern.select_convs
+  unfolding comma_pattern_piece_def binder_separators_clear_def printed_tuple_pattern_def match_rendered_pattern.select_convs
   by (auto simp: opaque_angle_chunk_def ty_sym_def)
 
 lemma certify_source_tuple_members:
   assumes parsed: "ty_map_options (read_pattern n tab) (ty_csv ts) = Some ps"
     and source: "list_all (source_token_valid tab) ts"
-    and children: "list_all allowed ps" and nonempty: "ps \<noteq> []"
-    and child: "\<And>tokens p. list_all (source_token_valid tab) tokens \<Longrightarrow> allowed p \<Longrightarrow>
+    and nonempty: "ps \<noteq> []"
+    and child: "\<And>tokens p. list_all (source_token_valid tab) tokens \<Longrightarrow>
        read_pattern n tab tokens = Some p \<Longrightarrow> \<exists>f. certified_pattern_piece tab f p"
   shows "\<exists>f. certified_pattern_piece tab f (PTuple ps)"
 proof -
   let ?well_formed = "\<lambda>f. match_rendered_pattern_valid tab f \<and>
        printed_token_names_known tab (match_pattern_tokens f) \<and> comma_pattern_piece f"
   have forms: "\<exists>fs. list_all ?well_formed fs \<and> map match_pattern_ast fs = ps"
-  proof (rule shaped_reader_list_images[OF parsed ty_csv_keeps_tokens[OF source] children])
+  proof (rule reader_list_images[OF parsed ty_csv_keeps_tokens[OF source]])
     fix tokens p
-    assume tokens: "list_all (source_token_valid tab) tokens" and p: "allowed p"
+    assume tokens: "list_all (source_token_valid tab) tokens"
       and read: "read_pattern n tab tokens = Some p"
     show "\<exists>f. ?well_formed f \<and> match_pattern_ast f = p"
-      using child[OF tokens p read] unfolding certified_pattern_piece_def by blast
+      using child[OF tokens read] unfolding certified_pattern_piece_def by blast
   qed
   obtain fs where fs: "list_all ?well_formed fs" "map match_pattern_ast fs = ps"
     using forms by blast
@@ -250,9 +292,14 @@ proof -
     by (rule printed_tuple_pattern_valid[OF valid tuple pieces])
   have known: "printed_token_names_known tab (match_pattern_tokens (printed_tuple_pattern fs))"
     using tuple_child_names[OF names] by (simp add: printed_tuple_pattern_def printed_token_names_known_def)
+  have start: "binder_front (tuple_text (map match_pattern_text fs))"
+    by (cases fs; cases "tl fs"; simp add: binder_front_def parens_def enclosure_def)
+  have colon: "binder_pattern_form (printed_tuple_pattern fs)"
+    using start closed_scan_binder[OF scanned_tuple_pattern[OF valid]]
+    by (simp add: binder_pattern_form_def printed_tuple_pattern_def opaque_angle_chunk_def ty_sym_def)
   have certificate: "certified_pattern_piece tab (printed_tuple_pattern fs) (PTuple ps)"
     unfolding certified_pattern_piece_def
-    using read known fs(2) comma_piece_from_tuple[of fs] by (simp add: printed_tuple_pattern_def)
+    using read known fs(2) colon comma_piece_from_tuple[of fs] by (simp add: printed_tuple_pattern_def)
   from certificate show ?thesis by blast
 qed
 end

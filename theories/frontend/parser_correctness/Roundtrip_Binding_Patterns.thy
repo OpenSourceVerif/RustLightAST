@@ -227,17 +227,16 @@ proof -
   show ?thesis using sign by (simp only: append_Cons append_Nil scan_space[OF sg(1)] scan_space[OF sg(2)])
 qed
 
-lemma scan_referenced_pattern:
+lemma scan_referenced_pattern_closed:
   assumes child: "scans_as k rendered ts"
-  shows "scans_as ((if m = Mut then 5 else 3) + k) (''&'' @ mut_text m @ parens rendered)
+  shows "scans_closed_piece ((if m = Mut then 5 else 3) + k) (''&'' @ mut_text m @ parens rendered)
      (ty_sym ''&'' # (if m = Mut then [token_name ''mut''] else []) @ [Group Round ts])"
 proof -
-  have round: "scans_as (k + 2) (parens rendered) [Group Round ts]"
-    unfolding parens_def enclosure_def by (rule scans_as_round[OF child])
-  show ?thesis unfolding scans_as_def
-  proof (intro allI impI)
+  have round: "scans_closed_piece (k + 2) (parens rendered) [Group Round ts]"
+    unfolding parens_def enclosure_def by (rule scan_round_closed_piece[OF child])
+  show ?thesis unfolding scans_closed_piece_def
+  proof (intro allI)
     fix n :: nat and c :: char and rest :: string and a :: "lexeme list" and st :: "(delim \<times> lexeme list) list"
-    assume boundary: "c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '']''"
     let ?fuel = "k + 2 + n"
     let ?child = "rendered @ CHR '')'' # c # rest"
     let ?acc = "ty_sym ''&'' # a"
@@ -252,7 +251,7 @@ proof -
         by (rule scan_pattern_ampersand[OF before(1,2)])
       have cost: "(if Shared = Mut then 5 else 3) + k + n = Suc ?fuel" by (simp; arith)
       show ?thesis unfolding Shared cost
-        using trans[OF opener scans[OF round boundary, of n rest ?acc st, unfolded parens_def enclosure_def append_Cons append_Nil append_assoc]]
+        using trans[OF opener scans_closed_piece_at[OF round, of n c rest ?acc st, unfolded parens_def enclosure_def append_Cons append_Nil append_assoc]]
         by (simp only: mut_text.simps parens_def enclosure_def append_Cons append_Nil append_assoc rev.simps mut.distinct if_False)
     next
       case Mut
@@ -262,27 +261,32 @@ proof -
         by (simp only: append_Cons append_Nil scan_pattern_ampersand[OF before(3,4)])
       have cost: "(if Mut = Mut then 5 else 3) + k + n = Suc (Suc (Suc ?fuel))" by (simp; arith)
       show ?thesis unfolding Mut cost
-        using trans[OF opener scans[OF round boundary, of n rest "token_name ''mut'' # ?acc" st,
+        using trans[OF opener scans_closed_piece_at[OF round, of n c rest "token_name ''mut'' # ?acc" st,
            unfolded parens_def enclosure_def append_Cons append_Nil append_assoc]]
         by (simp only: mut_text.simps parens_def enclosure_def append_Cons append_Nil append_assoc rev.simps refl if_True)
     qed
   qed
 qed
 
-lemma scan_named_binding_pattern:
+lemma scan_referenced_pattern:
+  assumes child: "scans_as k rendered ts"
+  shows "scans_as ((if m = Mut then 5 else 3) + k) (''&'' @ mut_text m @ parens rendered)
+     (ty_sym ''&'' # (if m = Mut then [token_name ''mut''] else []) @ [Group Round ts])"
+  using scan_referenced_pattern_closed[OF child] unfolding scans_as_def scans_closed_piece_def by blast
+
+lemma scan_named_binding_pattern_closed:
   assumes head: "parameter_head_valid tab (Named m s i)" and child: "scans_as k rendered ts"
-  shows "scans_as (parameter_head_steps (Named m s i) + 5 + k)
+  shows "scans_closed_piece (parameter_head_steps (Named m s i) + 5 + k)
       (parameter_head_text (Named m s i) @ '' @ '' @ parens rendered)
       (parameter_head_tokens (Named m s i) @ ty_sym ''@'' # [Group Round ts])"
 proof -
   let ?head = "Named m s i"
-  have round: "scans_as (k + 2) (parens rendered) [Group Round ts]"
-    unfolding parens_def enclosure_def by (rule scans_as_round[OF child])
-  show ?thesis unfolding scans_as_def
-  proof (intro allI impI)
+  have round: "scans_closed_piece (k + 2) (parens rendered) [Group Round ts]"
+    unfolding parens_def enclosure_def by (rule scan_round_closed_piece[OF child])
+  show ?thesis unfolding scans_closed_piece_def
+  proof (intro allI)
     fix n :: nat and c :: char and rest :: string and a :: "lexeme list"
       and st :: "(delim \<times> lexeme list) list"
-    assume boundary: "c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '']''"
     let ?fuel = "k + 2 + n"
     let ?after = "rendered @ CHR '')'' # c # rest"
     let ?acc = "rev (parameter_head_tokens ?head) @ a"
@@ -293,7 +297,7 @@ proof -
       by (simp only: append_Cons append_Nil simp_thms)
     have suffix: "lx_scan (Suc (Suc (Suc ?fuel))) ('' @ ('' @ ?after) ?acc st =
         lx_scan n (c # rest) (Group Round ts # ty_sym ''@'' # ?acc) st"
-      using trans[OF scan_pattern_at_separator[of ?fuel ?after ?acc st] scans[OF round boundary, of n rest "ty_sym ''@'' # ?acc" st,
+      using trans[OF scan_pattern_at_separator[of ?fuel ?after ?acc st] scans_closed_piece_at[OF round, of n c rest "ty_sym ''@'' # ?acc" st,
          unfolded parens_def enclosure_def append_Cons append_Nil append_assoc]]
       by (simp only: parens_def enclosure_def append_Cons append_Nil append_assoc rev.simps)
     have cost: "parameter_head_steps ?head + 5 + k + n = parameter_head_steps ?head + Suc (Suc (Suc ?fuel))"
@@ -305,6 +309,13 @@ proof -
       by (simp only: parens_def enclosure_def append_Cons append_Nil append_assoc rev_append rev.simps)
   qed
 qed
+
+lemma scan_named_binding_pattern:
+  assumes head: "parameter_head_valid tab (Named m s i)" and child: "scans_as k rendered ts"
+  shows "scans_as (parameter_head_steps (Named m s i) + 5 + k)
+      (parameter_head_text (Named m s i) @ '' @ '' @ parens rendered)
+      (parameter_head_tokens (Named m s i) @ ty_sym ''@'' # [Group Round ts])"
+  using scan_named_binding_pattern_closed[OF head child] unfolding scans_as_def scans_closed_piece_def by blast
 
 lemma scan_binding_pattern:
   assumes "binding_pattern_valid tab p"

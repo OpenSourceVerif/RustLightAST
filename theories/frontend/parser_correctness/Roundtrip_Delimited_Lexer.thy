@@ -148,19 +148,45 @@ lemma tuple_count_map:
   "comma_list_steps id (map f xs) = comma_list_steps f xs"
   by (induction xs; simp)
 
+definition scans_closed_piece where
+  "scans_closed_piece steps text tokens =
+    (\<forall>n c s a st. lx_scan (steps + n) (text @ c # s) a st =
+      lx_scan n (c # s) (rev tokens @ a) st)"
+
+lemma scans_closed_piece_at:
+  "scans_closed_piece steps text tokens \<Longrightarrow>
+     lx_scan (steps + n) (text @ c # s) a st = lx_scan n (c # s) (rev tokens @ a) st"
+  unfolding scans_closed_piece_def by blast
+
+lemma scan_round_closed_piece:
+  assumes tokens: "scans_as steps text ts"
+  shows "scans_closed_piece (steps + 2) (''('' @ text @ '')'') [Group Round ts]"
+  unfolding scans_closed_piece_def
+proof (intro allI)
+  fix n c s a st
+  have inner: "lx_scan (steps + Suc n) (text @ CHR '')'' # c # s) [] ((Round, a) # st) =
+      lx_scan (Suc n) (CHR '')'' # c # s) (rev ts) ((Round, a) # st)"
+    using scans[OF tokens, where c="CHR '')''" and n="Suc n" and s="c # s" and a="[]" and st="(Round, a) # st"]
+    by (simp only: simp_thms append_Nil2)
+  have fuel: "steps + 2 + n = Suc (steps + Suc n)" by simp
+  show "lx_scan (steps + 2 + n) ((''('' @ text @ '')'') @ c # s) a st =
+      lx_scan n (c # s) (rev [Group Round ts] @ a) st"
+    unfolding fuel
+    by (simp only: append_Cons append_Nil append_assoc scan_open inner scan_close rev.simps rev_rev_ident)
+qed
+
 private lemma scan_tuple_comma:
   "lx_scan (Suc n) (CHR '','' # rest) a st = lx_scan n rest (ty_sym '','' # a) st"
   by (cases rest; subst lx_scan.simps; simp add: lx_next_def lx_space_def lx_name_start_def lx_digit_def
         lx_punctuation_def lx_delim_def spelling_view_def Let_def ty_sym_def del: lx_scan.simps)
 
-lemma scan_tuple_value:
+lemma scan_tuple_closed_piece:
   assumes pieces: "list_all (piece_valid steps render tokens) xs"
-  shows "scans_as (tuple_scan_steps (map steps xs)) (tuple_text (map render xs))
+  shows "scans_closed_piece (tuple_scan_steps (map steps xs)) (tuple_text (map render xs))
        [Group Round (tuple_argument_tokens (map tokens xs))]"
-  unfolding scans_as_def
-proof (intro allI impI)
+  unfolding scans_closed_piece_def
+proof (intro allI)
   fix n :: nat and c :: char and s :: string and a :: "lexeme list" and st :: "(delim \<times> lexeme list) list"
-  assume "c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '']''"
   let ?tail = "c # s"
   let ?frame = "(Round,a) # st"
   show "lx_scan (tuple_scan_steps (map steps xs) + n) (tuple_text (map render xs) @ ?tail) a st =
@@ -204,6 +230,13 @@ proof (intro allI impI)
           scan_open body scan_close rev_rev_ident rev.simps)
   qed
 qed
+
+lemma scan_tuple_value:
+  assumes pieces: "list_all (piece_valid steps render tokens) xs"
+  shows "scans_as (tuple_scan_steps (map steps xs)) (tuple_text (map render xs))
+       [Group Round (tuple_argument_tokens (map tokens xs))]"
+  using scan_tuple_closed_piece[OF pieces]
+  unfolding scans_as_def scans_closed_piece_def by blast
 
 lemma scan_open_square:
   "lx_scan (Suc n) (CHR ''['' # s) a st = lx_scan n s [] ((Square,a) # st)"
@@ -257,6 +290,45 @@ next
   have fuel: "(steps + 4) + n = Suc (Suc ?budget)" by simp
   show ?thesis using trans[OF first body]
     by (simp only: False if_False fuel skip_parameter_space[OF close] scan_close_curly rev_rev_ident)
+qed
+
+
+lemma scan_array_closed_piece:
+  assumes pieces: "list_all (piece_valid_before (CHR '']'') steps render tokens) xs"
+  shows "scans_closed_piece (comma_list_steps steps xs + 2) (enclosure ''['' '']'' (comma_join (map render xs)))
+    [Group Square (join_tokens (ty_sym '','') (map tokens xs))]"
+  unfolding scans_closed_piece_def
+proof (intro allI)
+  fix n :: nat and c :: char and s :: string and a :: "lexeme list" and st :: "(delim \<times> lexeme list) list"
+  have body: "lx_scan (comma_list_steps steps xs + Suc n)
+      (comma_join (map render xs) @ CHR '']'' # c # s) [] ((Square,a) # st) =
+      lx_scan (Suc n) (CHR '']'' # c # s)
+        (rev (join_tokens (ty_sym '','') (map tokens xs))) ((Square,a) # st)"
+    using scan_comma_list_before[OF pieces, of "Suc n" "c # s" "[]" "(Square,a) # st"] by (simp only: append_Nil2)
+  have fuel: "comma_list_steps steps xs + 2 + n = Suc (comma_list_steps steps xs + Suc n)" by simp
+  show "lx_scan (comma_list_steps steps xs + 2 + n)
+      (enclosure ''['' '']'' (comma_join (map render xs)) @ c # s) a st =
+      lx_scan n (c # s) (rev [Group Square (join_tokens (ty_sym '','') (map tokens xs))] @ a) st"
+    by (simp only: fuel enclosure_def append_Cons append_assoc append_Nil
+        scan_open_square body scan_close_square rev.simps rev_rev_ident)
+qed
+
+lemma scan_square_closed_piece:
+  assumes valid: "scans_as steps text ts"
+  shows "scans_closed_piece (steps + 2) (enclosure ''['' '']'' text) [Group Square ts]"
+  unfolding scans_closed_piece_def
+proof (intro allI)
+  fix n c s a st
+  have inside: "lx_scan (steps + Suc n) (text @ CHR '']'' # c # s) [] ((Square,a) # st) =
+       lx_scan (Suc n) (CHR '']'' # c # s) (rev ts) ((Square,a) # st)"
+    using scans[OF valid, where c="CHR '']''" and n="Suc n" and s="c # s" and a="[]" and st="(Square,a) # st"]
+    by simp
+  have fuel: "steps + 2 + n = Suc (steps + Suc n)" by simp
+  show "lx_scan (steps + 2 + n) (enclosure ''['' '']'' text @ c # s) a st =
+       lx_scan n (c # s) (rev [Group Square ts] @ a) st"
+    unfolding fuel
+    by (simp only: enclosure_def append_Cons append_assoc append_Nil
+       scan_open_square inside scan_close_square rev.simps rev_rev_ident)
 qed
 
 end

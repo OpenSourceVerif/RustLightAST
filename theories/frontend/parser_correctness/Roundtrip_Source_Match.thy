@@ -1,5 +1,5 @@
 theory Roundtrip_Source_Match
-  imports Roundtrip_Or_Patterns
+  imports Roundtrip_Match Roundtrip_Or_Patterns Roundtrip_Source_Infix
 begin
 
 context begin
@@ -114,7 +114,7 @@ private lemma if_cannot_make_match:
   using assms unfolding read_if_condition_def
   by (auto simp: Let_def apfst_def map_option_eq_Some split: if_splits option.splits prod.splits)
 
-private lemma written_match_tokens:
+lemma written_match_tokens:
   assumes parse: "read_prefix (Suc n) tab records tokens = Some (expr_node (EMatch e arms),rest)"
     and start: "starts_block_expression tokens"
   obtains tail where "tokens = token_name ''match'' # tail"
@@ -159,7 +159,7 @@ proof -
   qed
 qed
 
-private lemma match_read_parts:
+lemma match_read_parts:
   assumes "read_prefix (Suc n) tab records (token_name ''match'' # ts) = Some (expr_node (EMatch e arms),rest)"
   obtains block where "read_expr n tab False 0 ts = Some (e,Group Curly block # rest)"
     "read_arms n tab block = Some arms"
@@ -174,9 +174,9 @@ qed
 
 lemma source_match_expression_parts:
   assumes read: "read_prefix fuel tab records tokens = Some (expr_node (EMatch e arms),rest)"
-    and source: "list_all (source_token_valid tab) tokens" and ordinary: "source_binary_expr e"
+    and source: "list_all (source_token_valid tab) tokens" and ordinary: "source_value_argument e"
   obtains n ts subject where "n < fuel" "read_arms n tab ts = Some arms"
-    "list_all (source_token_valid tab) ts" "expression_form tab subject e"
+    "list_all (source_token_valid tab) ts" "source_argument_form tab subject e"
     "printed_token_names_known tab [token_name ''match'']" "list_all (source_token_valid tab) rest"
 proof -
   let ?ast = "expr_node (EMatch e arms)"
@@ -194,9 +194,9 @@ proof -
     and arms: "read_arms n tab ts = Some arms"
     by (rule match_read_parts[OF parsed[unfolded suc input]])
   have src: "list_all (source_token_valid tab) more" using input_source unfolding input by simp
-  obtain subject where subject: "expression_form tab subject e"
+  obtain subject where subject: "source_argument_form tab subject e"
     and remaining: "list_all (source_token_valid tab) (Group Curly ts # rem)"
-    using read_source_binary_expression_form[OF subject ordinary src] by blast
+    using read_source_value_argument[OF subject ordinary src] by blast
   have ts: "list_all (source_token_valid tab) ts" using remaining by (simp add: source_valid_curly)
   have rest: "list_all (source_token_valid tab) rest" using remaining remainder by auto
   have first: "input = [token_name ''match''] @ more" unfolding input by simp
@@ -205,13 +205,65 @@ proof -
   show thesis by (rule that[OF small arms ts subject word rest])
 qed
 
+lemma source_value_argument_nonblock:
+  assumes "source_value_argument e"
+  shows "\<not> block_expression e"
+  using assms unfolding source_value_argument_def source_generic_path_value_def
+  by (cases e; auto simp: expr_node_def split: ekind.splits option.splits)
+
+lemma read_source_match_argument:
+  assumes read: "read_expr n tab records q ts = Some (e,rest)"
+    and shape: "source_value_argument e" and source: "list_all (source_token_valid tab) ts"
+  obtains a where "match_guard_valid tab a" "argument_ast a = e"
+      "\<not> starts_block_expression (argument_tokens a)"
+      "printed_token_names_known tab (argument_tokens a)" "list_all (source_token_valid tab) rest"
+  using shape unfolding source_value_argument_def
+proof
+  assume covered: "in_infix_scope e"
+  have witness: "infix_witness tab e" and rest: "list_all (source_token_valid tab) rest"
+    using read_infix_witness[OF read covered source] by simp_all
+  obtain a where form: "source_argument_form tab a e" "ty_sym ''=>'' \<notin> set (argument_tokens a)"
+      "\<not> starts_block_expression (argument_tokens a)"
+    by (rule infix_witness_argument[OF witness])
+  show thesis using form rest by (intro that[of a]; simp add: source_argument_form_def match_guard_valid_def)
+next
+  assume generic: "source_generic_path_value e"
+  obtain p fs m where p: "plain_path_valid tab p" and fs: "list_all (type_path_tree_valid tab) fs" "fs \<noteq> []"
+    and m: "generic_path_member_valid tab m" and ast: "generic_path_value_ast tab p fs m = e"
+    and rest: "list_all (source_token_valid tab) rest"
+    using read_source_generic_path_value[OF read generic source] by blast
+  let ?f = "generic_path_argument tab p fs m"
+  have valid: "printed_argument_valid tab ?f" by (rule valid_generic_path_argument[OF p fs m])
+  have relative: "ty_sym ''=>'' \<notin> set (written_path_tokens ns)" for ns
+    by (induction ns; auto simp: ty_sym_def)
+  have path: "ty_sym ''=>'' \<notin> set (plain_type_tokens p)"
+    using relative by (cases p; auto simp: ty_sym_def)
+  have generic: "ty_sym ''=>'' \<notin> set (complete_type_prefix_tokens (path_type_arguments fs))"
+    by (rule turbofish_path_tree_no_marker[OF fs(2)]; simp)
+  have no_arrow: "ty_sym ''=>'' \<notin> set (generic_path_value_tokens p fs m)" using path generic
+    by (cases m; auto simp: generic_path_value_tokens_def generic_path_member_tokens_def ty_sym_def split: prod.splits)
+  have plain: "\<not> starts_block_expression (generic_path_value_tokens p fs m)"
+  proof (cases p)
+    case (PlainRelative ns)
+    obtain s i tail where ns: "ns = (s,i) # tail" using p unfolding PlainRelative by (cases ns; auto)
+    have s: "ty_ident s" using p unfolding PlainRelative ns by (simp add: written_path_names_def)
+    show ?thesis using s unfolding generic_path_value_tokens_def PlainRelative ns
+      by (simp add: ty_ident_def ty_sym_def)
+  next
+    case PlainAbsolute
+    then show ?thesis by (simp add: generic_path_value_tokens_def ty_sym_def)
+  qed
+  show thesis using valid ast no_arrow plain generic_path_value_names[OF p fs(1) m] rest
+    by (intro that[of ?f]; simp add: generic_path_argument_def match_guard_valid_def)
+qed
+
 private lemma source_optional_match_guard:
   assumes src: "all_opt (list_all (source_token_valid tab)) tokens"
-    and scope: "all_opt source_binary_expr guard"
+    and scope: "all_opt source_value_argument guard"
     and read: "(case tokens of None \<Rightarrow> Some None
        | Some ts \<Rightarrow> map_option Some (whole (read_expr n tab True 0) ts)) = Some guard"
-  shows "\<exists>g. all_opt (binary_tree_valid tab) g \<and>
-    all_opt (\<lambda>f. printed_token_names_known tab (binary_tokens 0 f)) g \<and> map_option binary_ast g = guard \<and>
+  shows "\<exists>g. all_opt (match_guard_valid tab) g \<and>
+    all_opt (\<lambda>f. printed_token_names_known tab (argument_tokens f)) g \<and> map_option argument_ast g = guard \<and>
     (g = None \<longleftrightarrow> tokens = None)"
 proof (cases tokens)
   case None
@@ -221,10 +273,30 @@ next
   case (Some ts)
   obtain e where g: "guard = Some e" and read: "read_expr n tab True 0 ts = Some (e,[])"
     using read unfolding Some whole_def by (auto simp: Option.bind_eq_Some_conv map_option_eq_Some split: option.splits prod.splits list.splits)
-  have e: "source_binary_expr e" using scope unfolding g by (simp add: all_opt_def)
+  have e: "source_value_argument e" using scope unfolding g by (simp add: all_opt_def)
   have tokens: "list_all (source_token_valid tab) ts" using src unfolding Some by (simp add: all_opt_def)
-  obtain f where "expression_form tab f e" using read_source_binary_expression_form[OF read e tokens] by blast
-  then show ?thesis unfolding Some g expression_form_def by (intro exI[of _ "Some f"]; simp add: all_opt_def)
+  obtain f where "match_guard_valid tab f" "argument_ast f = e" "printed_token_names_known tab (argument_tokens f)"
+    by (rule read_source_match_argument[OF read e tokens])
+  then show ?thesis unfolding Some g by (intro exI[of _ "Some f"]; simp add: all_opt_def)
+qed
+
+lemma read_source_match_value:
+  assumes expr: "read_statement_expr (read_prefix k tab True) (read_suffix k tab True 0) ts = Some (r,after)"
+    and supported: "source_value_argument r"
+    and source: "list_all (source_token_valid tab) ts"
+  shows "\<exists>f. match_rendered_result_valid tab f \<and> match_result_ast f = r \<and>
+         printed_token_names_known tab (match_result_tokens f) \<and> list_all (source_token_valid tab) after"
+proof -
+  have read: "read_expr (Suc k) tab True 0 ts = Some (r,after)"
+    by (rule nonblock_statement_reads_as_expression[OF expr source_value_argument_nonblock[OF supported]])
+  obtain a where valid: "match_guard_valid tab a" and ast: "argument_ast a = r"
+    and nonblock: "\<not> starts_block_expression (argument_tokens a)"
+    and names: "printed_token_names_known tab (argument_tokens a)"
+    and tail: "list_all (source_token_valid tab) after"
+    by (rule read_source_match_argument[OF read supported source])
+  have arg: "printed_argument_valid tab a" using valid unfolding match_guard_valid_def by blast
+  show ?thesis using match_argument_result_valid[OF arg nonblock] ast names tail
+    by (intro exI[of _ "match_argument_result a"]; simp add: match_argument_result_def)
 qed
 
 definition source_rendered_match_branch where
@@ -235,7 +307,7 @@ definition source_rendered_match_branch where
 lemma source_match_arm_list:
   assumes read: "read_arms n tab tokens = Some arms"
     and source: "list_all (source_token_valid tab) tokens"
-    and arm_scope: "list_all (\<lambda>a. case a of Arm p g e \<Rightarrow> source_match_pattern p \<and> all_opt source_binary_expr g \<and> allowed e) arms"
+    and arm_scope: "list_all (\<lambda>a. case a of Arm p g e \<Rightarrow> all_opt source_value_argument g \<and> allowed e) arms"
     and body: "\<And>k ts e tail. k < limit \<Longrightarrow> allowed e \<Longrightarrow>
         read_statement_expr (read_prefix k tab True) (read_suffix k tab True 0) ts = Some (e,tail) \<Longrightarrow>
         list_all (source_token_valid tab) ts \<Longrightarrow>
@@ -268,19 +340,19 @@ next
         "list_all (source_token_valid tab) rhs"
       and word: "condition \<noteq> None \<longrightarrow> printed_token_names_known tab [token_name ''if'']"
       by (rule read_first_match_branch[OF Suc.prems(1)[unfolded Cons a] Suc.prems(2)])
-    have allowed: "source_match_pattern p" "all_opt source_binary_expr g" "allowed e"
+    have allowed: "all_opt source_value_argument g" "allowed e"
       using Suc.prems(3) unfolding Cons a by simp_all
     obtain pf where pf: "match_rendered_pattern_valid tab pf" "match_pattern_ast pf = p"
         "printed_token_names_known tab (match_pattern_tokens pf)"
-      by (rule read_source_match_pattern[OF pattern src(1) allowed(1)])
-    obtain gf where gf: "all_opt (binary_tree_valid tab) gf"
-        "all_opt (\<lambda>f. printed_token_names_known tab (binary_tokens 0 f)) gf" "map_option binary_ast gf = g"
+      by (rule read_source_match_pattern[OF pattern src(1)])
+    obtain gf where gf: "all_opt (match_guard_valid tab) gf"
+        "all_opt (\<lambda>f. printed_token_names_known tab (argument_tokens f)) gf" "map_option argument_ast gf = g"
         "gf = None \<longleftrightarrow> condition = None"
-      using source_optional_match_guard[OF src(2) allowed(2) guard] by blast
+      using source_optional_match_guard[OF src(2) allowed(1) guard] by blast
     have small: "n < limit" using Suc.prems(4) by arith
     obtain ef where ef: "match_rendered_result_valid tab ef" "match_result_ast ef = e"
         "printed_token_names_known tab (match_result_tokens ef)" "list_all (source_token_valid tab) tail"
-      using body[OF small allowed(3) expr src(3)] by blast
+      using body[OF small allowed(2) expr src(3)] by blast
     let ?f = "canonical_match_branch pf gf ef"
     have valid: "rendered_branch_valid tab ?f"
       by (rule canonical_match_branch_valid[OF pf(1) gf(1) ef(1)])
@@ -296,7 +368,7 @@ next
     have more_source: "list_all (source_token_valid tab) more"
       using ef(4) unfolding more by (cases tail; simp)
     have rest_scope: "list_all (\<lambda>a. case a of Arm p g e \<Rightarrow>
-      source_match_pattern p \<and> all_opt source_binary_expr g \<and> allowed e) rest"
+      all_opt source_value_argument g \<and> allowed e) rest"
       using Suc.prems(3) unfolding Cons by simp
     obtain fs where fs: "list_all (case_prod (source_rendered_match_branch tab)) (zip rest fs)" "length rest = length fs"
       using Suc.IH[OF rest more_source rest_scope less_imp_le[OF small]] by blast
@@ -307,7 +379,7 @@ next
   qed
 qed
 
-private lemma rendered_match_arms_names:
+lemma rendered_match_arms_names:
   assumes "list_all (printed_token_names_known tab \<circ> rendered_branch_tokens) fs"
   shows "printed_token_names_known tab (rendered_match_arms_tokens fs)"
   using assms
@@ -322,7 +394,7 @@ next
     by (auto simp: list_all_append rendered_branch_tokens_def printed_token_names_known_def ty_sym_def)
 qed
 
-private lemma match_branch_certificates:
+lemma match_branch_certificates:
   assumes pairs: "list_all (case_prod (source_rendered_match_branch tab)) (zip arms fs)"
     and count: "length arms = length fs"
   shows "list_all (rendered_branch_valid tab) fs \<and> map rendered_branch_ast fs = arms \<and>
@@ -343,8 +415,8 @@ qed
 
 lemma source_match_control_form:
   assumes read: "read_prefix fuel tab records tokens = Some (expr_node (EMatch e arms),rest)"
-    and source: "list_all (source_token_valid tab) tokens" and ordinary: "source_binary_expr e"
-    and arms: "list_all (\<lambda>a. case a of Arm p g e \<Rightarrow> source_match_pattern p \<and> all_opt source_binary_expr g \<and> allowed e) arms"
+    and source: "list_all (source_token_valid tab) tokens" and ordinary: "source_value_argument e"
+    and arms: "list_all (\<lambda>a. case a of Arm p g e \<Rightarrow> all_opt source_value_argument g \<and> allowed e) arms"
     and body: "\<And>k ts e tail. k < fuel \<Longrightarrow> allowed e \<Longrightarrow>
         read_statement_expr (read_prefix k tab True) (read_suffix k tab True 0) ts = Some (e,tail) \<Longrightarrow>
         list_all (source_token_valid tab) ts \<Longrightarrow>
@@ -352,10 +424,11 @@ lemma source_match_control_form:
             printed_token_names_known tab (match_result_tokens f) \<and> list_all (source_token_valid tab) tail"
   obtains f where "printed_control_valid tab f" "printed_control_ast f = expr_node (EMatch e arms)"
     "printed_token_names_known tab (printed_control_tokens f)"
+    "ty_sym '';'' \<notin> set (printed_control_tokens f)"
     "\<not> ty_starts (ty_sym '';'') (printed_control_tokens f)" "list_all (source_token_valid tab) rest"
 proof -
   obtain n ts subject where sub: "n < fuel" "read_arms n tab ts = Some arms"
-    "list_all (source_token_valid tab) ts" "expression_form tab subject e"
+    "list_all (source_token_valid tab) ts" "source_argument_form tab subject e"
     "printed_token_names_known tab [token_name ''match'']" "list_all (source_token_valid tab) rest"
     by (rule source_match_expression_parts[OF read source ordinary])
   have forms: "\<exists>fs. list_all (case_prod (source_rendered_match_branch tab)) (zip arms fs) \<and>
@@ -374,9 +447,9 @@ proof -
   have fs: "list_all (rendered_branch_valid tab) fs" "map rendered_branch_ast fs = arms"
     "list_all (printed_token_names_known tab \<circ> rendered_branch_tokens) fs"
     using match_branch_certificates[OF pairs count] by blast+
-  have subject: "binary_tree_valid tab subject" "binary_ast subject = e"
-    "printed_token_names_known tab (binary_tokens 0 subject)"
-    using sub(4) unfolding expression_form_def by simp_all
+  have subject: "condition_argument_valid tab subject" "argument_ast subject = e"
+    "printed_token_names_known tab (argument_tokens subject)"
+    using sub(4) unfolding source_argument_form_def condition_argument_valid_def by simp_all
   let ?f = "rendered_match_expression subject fs"
   have ok: "printed_control_valid tab ?f" by (rule rendered_match_expression_valid[OF subject(1) fs(1)])
   have ast: "printed_control_ast ?f = expr_node (EMatch e arms)"
@@ -386,7 +459,9 @@ proof -
     by (simp add: rendered_match_expression_def rendered_match_head_tokens_def printed_token_names_known_def)
   have start: "\<not> ty_starts (ty_sym '';'') (printed_control_tokens ?f)"
     by (simp add: rendered_match_expression_def rendered_match_head_tokens_def token_name_def ty_sym_def)
-  show thesis by (rule that[OF ok ast known start sub(6)])
+  have clean: "ty_sym '';'' \<notin> set (printed_control_tokens ?f)"
+    by (simp add: rendered_match_expression_def rendered_match_head_tokens_def token_name_def ty_sym_def)
+  show thesis by (rule that[OF ok ast known clean start sub(6)])
 qed
 
 end

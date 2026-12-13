@@ -95,7 +95,7 @@ private lemma semicolon_not_infix [simp]:
   "'';'' \<noteq> infix_spelling op"
   using infix_has_no_semicolon[of op] by (simp add: eq_commute)
 
-private lemma expression_no_semicolons:
+lemma expression_no_semicolons:
   "ty_sym '';'' \<notin> set (binary_tokens p t)"
   by (induction t arbitrary: p; auto simp: Let_def panic_value_tokens_def token_name_def ty_sym_def borrow_mode_tokens_def split: if_splits)
 
@@ -107,17 +107,17 @@ definition initializer_tokens where
 
 definition let_form_tokens where
   "let_form_tokens p t init_expr = token_name ''let'' #
-     parameter_head_tokens p @ annotation_tokens t @ initializer_tokens init_expr"
+     binder_tokens p @ annotation_tokens t @ initializer_tokens init_expr"
 
 definition let_form_valid where
   "let_form_valid tab p t init_expr =
-    (parameter_head_valid tab p \<and> case_option True (compound_type_valid tab) t
+    (binder_valid tab p \<and> case_option True (compound_type_valid tab) t
       \<and> case_option True (binary_tree_valid tab) init_expr)"
 
 definition let_form_ast where
-  "let_form_ast p t init_expr = SLet (parameter_pattern p) (map_option compound_type_ast t) (map_option binary_ast init_expr)"
+  "let_form_ast p t init_expr = SLet (binder_pattern p) (map_option compound_type_ast t) (map_option binary_ast init_expr)"
 
-private lemma split_plain_absent:
+lemma split_plain_absent:
   assumes atom: "sep = Atom k text" and absent: "sep \<notin> set head"
   shows "split_plain sep head = (head,[])"
   using absent
@@ -131,14 +131,28 @@ next
   show ?case using Cons.IH Cons.prems by (simp add: d)
 qed
 
-private lemma pattern_head_no_sep:
-  "ty_sym s \<notin> set (parameter_head_tokens h)"
-proof (cases h)
-  case Anonymous
-  then show ?thesis by (simp add: ty_sym_def)
-next
-  case (Named m s i)
-  then show ?thesis by (cases m; simp add: ty_sym_def)
+lemma binder_markers:
+  assumes "binder_valid tab p"
+  shows "ty_sym '';'' \<notin> set (binder_tokens p)" "ty_sym ''='' \<notin> set (binder_tokens p)"
+    "ty_sym '':'' \<notin> set (binder_tokens p)" "ty_sym ''=>'' \<notin> set (binder_tokens p)"
+proof -
+  have "binder_separators_clear (binder_tokens p)"
+  proof (cases p)
+    case (SimpleBinder h)
+    show ?thesis
+    proof (cases h)
+      case Anonymous
+      then show ?thesis by (simp add: SimpleBinder binder_separators_clear_def ty_sym_def)
+    next
+      case (Named m s i)
+      then show ?thesis by (cases m; simp add: SimpleBinder binder_separators_clear_def ty_sym_def)
+    qed
+  next
+    case PatternBinder
+    then show ?thesis using assms by simp
+  qed
+  then show "ty_sym '';'' \<notin> set (binder_tokens p)" "ty_sym ''='' \<notin> set (binder_tokens p)"
+    "ty_sym '':'' \<notin> set (binder_tokens p)" "ty_sym ''=>'' \<notin> set (binder_tokens p)" unfolding binder_separators_clear_def by simp_all
 qed
 
 lemma read_let_form:
@@ -148,12 +162,12 @@ lemma read_let_form:
   shows "read_rust_block (Suc k) tab (let_form_tokens p t v @ ty_sym '';'' # tail) =
         Some (Body (let_form_ast p t v # ss) r)"
 proof -
-  let ?p = "parameter_head_tokens p"
+  let ?p = "binder_tokens p"
   let ?t = "annotation_tokens t"
   let ?v = "initializer_tokens v"
   let ?binding = "?p @ ?t @ ?v"
   let ?input = "token_name ''let'' # ?binding @ ty_sym '';'' # tail"
-  have good: "parameter_head_valid tab p" and types: "case_option True (compound_type_valid tab) t"
+  have good: "binder_valid tab p" and types: "case_option True (compound_type_valid tab) t"
     and expr: "case_option True (binary_tree_valid tab) v"
     using valid by (simp_all add: let_form_valid_def)
   have t_atoms: "ty_sym '';'' \<notin> set ?t \<and> ty_sym ''='' \<notin> set ?t"
@@ -182,11 +196,11 @@ proof -
       by (simp only: Some initializer_tokens_def option.case set_simps; blast)
   qed
   have no_semi: "ty_sym '';'' \<notin> set ?binding"
-    using pattern_head_no_sep t_atoms[THEN conjunct1] v_atoms by simp
+    using binder_markers(1)[OF good] t_atoms[THEN conjunct1] v_atoms by simp
   have stmt: "split_plain (ty_sym '';'') (?binding @ ty_sym '';'' # tail) = (?binding,ty_sym '';'' # tail)"
     by (rule split_plain_before_separator[OF _ no_semi]; simp add: ty_sym_def)
   have lhs_no_eq: "ty_sym ''='' \<notin> set (?p @ ?t)"
-    using t_atoms[THEN conjunct2] by (simp add: pattern_head_no_sep)
+    using t_atoms[THEN conjunct2] by (simp add: binder_markers(2)[OF good])
   have assignment: "split_plain (ty_sym ''='') ?binding = (?p @ ?t,?v)"
   proof (cases v)
     case None
@@ -201,20 +215,24 @@ proof -
   proof (cases t)
     case None
     have "split_plain (ty_sym '':'') ?p = (?p,[])"
-      by (rule split_plain_absent[OF _ pattern_head_no_sep]; simp add: ty_sym_def)
+      by (rule split_plain_absent[OF _ binder_markers(3)[OF good]]; simp add: ty_sym_def)
     then show ?thesis unfolding None annotation_tokens_def option.case
       by (simp only: append_Nil2)
   next
     case (Some ty)
     have "split_plain (ty_sym '':'') (?p @ ty_sym '':'' # compound_type_tokens ty) =
       (?p,ty_sym '':'' # compound_type_tokens ty)"
-      by (rule split_plain_before_separator[OF _ pattern_head_no_sep]; simp add: ty_sym_def)
+      by (rule split_plain_before_separator[OF _ binder_markers(3)[OF good]]; simp add: ty_sym_def)
     then show ?thesis unfolding Some annotation_tokens_def option.case .
   qed
   obtain f where fuel: "ty_fuel ?input = Suc f"
     by (cases "ty_fuel ?input"; simp add: ty_fuel_def)
-  have pat: "read_pattern (ty_fuel ?input) tab ?p = Some (parameter_pattern p)"
-    unfolding fuel by (rule read_parameter_head[OF good])
+  have pat: "read_pattern (ty_fuel ?input) tab ?p = Some (binder_pattern p)"
+  proof -
+    have enough: "2 * weight ?p + 1 \<le> ty_fuel ?input"
+      unfolding ty_fuel_def[folded weight_def] by (simp add: weight_append; arith)
+    show ?thesis unfolding fuel by (rule read_binder[OF good enough[unfolded fuel]])
+  qed
   have ty: "(if ?t = [] then Some None
       else map_option Some (whole (read_type (ty_fuel ?input) tab) (tl ?t))) = Some (map_option compound_type_ast t)"
   proof (cases t)
@@ -253,10 +271,10 @@ proof -
 qed
 
 definition let_binding_text where
-  "let_binding_text p t = case_option (parameter_head_text p) (\<lambda>ty. parameter_text (p,ty)) t"
+  "let_binding_text p t = case_option (binder_text p) (\<lambda>ty. parameter_text (p,ty)) t"
 
 definition let_binding_steps where
-  "let_binding_steps p t = case_option (parameter_head_steps p) (\<lambda>ty. parameter_steps (p,ty)) t"
+  "let_binding_steps p t = case_option (binder_steps p) (\<lambda>ty. parameter_steps (p,ty)) t"
 
 definition let_form_text where
   "let_form_text p t init_expr =
@@ -266,34 +284,13 @@ definition let_form_steps where
   "let_form_steps p t init_expr = 2 + let_binding_steps p t +
     case_option 0 (\<lambda>e. 3 + binary_steps 0 e) init_expr"
 
-private lemma parameter_head_start:
-  assumes valid: "parameter_head_valid tab p"
-  shows "\<exists>c cs. parameter_head_text p = c # cs \<and> \<not> lx_space c"
-proof (cases p)
-  case Anonymous
-  then show ?thesis by (simp add: lx_space_def)
-next
-  case (Named m n i)
-  have name: "printed_identifier n" using valid unfolding Named by simp
-  have starts: "\<exists>c cs. n = c # cs \<and> \<not> lx_space c"
-    using name by (cases n; auto simp: printed_identifier_def simple_identifier_def lx_space_def lx_name_start_def)
-  show ?thesis
-  proof (cases m)
-    case Shared
-    show ?thesis unfolding Named Shared by (simp only: parameter_head_text.simps mut_text.simps append_Nil starts)
-  next
-    case Mut
-    then show ?thesis unfolding Named by (simp add: lx_space_def)
-  qed
-qed
-
-private lemma let_binding_start:
+lemma let_binding_start:
   assumes "let_form_valid tab p t init_expr"
   shows "\<exists>c cs. let_binding_text p t = c # cs \<and> \<not> lx_space c"
 proof (cases t)
   case None
-  have "parameter_head_valid tab p" using assms by (simp add: let_form_valid_def)
-  then show ?thesis unfolding None let_binding_text_def option.case by (rule parameter_head_start)
+  have "binder_valid tab p" using assms by (simp add: let_form_valid_def)
+  then show ?thesis unfolding None let_binding_text_def option.case by (rule binder_text_starts)
 next
   case (Some ty)
   have "parameter_valid tab (p, ty)"
@@ -301,16 +298,24 @@ next
   then show ?thesis unfolding Some let_binding_text_def option.case by (rule parameter_nonspace)
 qed
 
-private lemma scan_binding:
+lemma scan_binding:
   assumes valid: "let_form_valid tab p t v" and ending: "c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '']''"
   shows "lx_scan (let_binding_steps p t + n) (let_binding_text p t @ c # rest) a st =
-    lx_scan n (c # rest) (rev (parameter_head_tokens p @ annotation_tokens t) @ a) st"
+    lx_scan n (c # rest) (rev (binder_tokens p @ annotation_tokens t) @ a) st"
 proof (cases t)
   case None
-  have good: "parameter_head_valid tab p" using valid by (simp add: let_form_valid_def)
-  have boundary: "c = CHR ''('' \<or> c = CHR '' '' \<or> c = CHR '')'' \<or>
-    c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '':'' \<or> c = CHR '']''" using ending by blast
-  show ?thesis using scan_parameter_head[OF good boundary, of n rest a st]
+  have good: "binder_valid tab p" using valid by (simp add: let_form_valid_def)
+  have scan: "scans_as (binder_steps p) (binder_text p) (binder_tokens p)"
+  proof (cases p)
+    case (SimpleBinder h)
+    have ok: "parameter_head_valid tab h" using good unfolding SimpleBinder by simp
+    show ?thesis unfolding SimpleBinder binder_steps.simps binder_text.simps binder_tokens.simps scans_as_def
+      by (intro allI impI; rule scan_parameter_head[OF ok]; blast)
+  next
+    case PatternBinder
+    then show ?thesis using good by simp
+  qed
+  show ?thesis using scans[OF scan ending, of n rest a st]
     by (simp only: None let_binding_steps_def let_binding_text_def annotation_tokens_def option.case append_Nil2)
 next
   case (Some ty)
@@ -365,7 +370,7 @@ proof (intro allI impI)
   assume ending: "c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '']''"
   let ?text = "let_binding_text p t"
   let ?n = "let_binding_steps p t"
-  let ?field = "parameter_head_tokens p @ annotation_tokens t"
+  let ?field = "binder_tokens p @ annotation_tokens t"
   let ?acc = "token_name ''let'' # a"
   let ?rest = "c # s"
   show "lx_scan (let_form_steps p t init_expr + n) (let_form_text p t init_expr @ ?rest) a st =
@@ -407,23 +412,13 @@ proof (intro allI impI)
   qed
 qed
 
-private lemma binding_size:
+lemma binding_size:
   assumes "let_form_valid tab p t init_expr"
   shows "let_binding_steps p t \<le> length (let_binding_text p t)"
 proof (cases t)
   case None
-  have valid: "parameter_head_valid tab p" using assms by (simp add: let_form_valid_def)
-  have len: "1 \<le> length (parameter_head_text p)"
-    using parameter_head_start[OF valid] by auto
-  show ?thesis
-  proof (cases p)
-    case Anonymous
-    then show ?thesis using None by (simp add: let_binding_steps_def let_binding_text_def)
-  next
-    case (Named m name i)
-    show ?thesis using len[unfolded Named] None unfolding Named
-      by (cases m; simp_all add: let_binding_steps_def let_binding_text_def)
-  qed
+  have valid: "binder_valid tab p" using assms by (simp add: let_form_valid_def)
+  show ?thesis using binder_steps_bound[OF valid] by (simp add: None let_binding_steps_def let_binding_text_def)
 next
   case (Some ty)
   have "list_all (parameter_valid tab) [(p,ty)]"
@@ -447,28 +442,16 @@ next
     by (simp only: length_append list.size; arith)
 qed
 
-private lemma print_binding_head:
-  assumes "parameter_head_valid tab p"
-  shows "pattern_text_in tab True (parameter_pattern p) = parameter_head_text p"
-proof (cases p)
-  case Anonymous
-  then show ?thesis by simp
-next
-  case (Named m name i)
-  then have lookup: "symbol tab name = Some i" using assms by simp
-  show ?thesis unfolding Named by (cases m; simp add: printed_name[OF lookup])
-qed
-
 lemma print_let_form:
   assumes valid: "let_form_valid tab p t init_expr"
   shows "statement_text tab (let_form_ast p t init_expr) = let_form_text p t init_expr @ '';''"
 proof -
-  have head: "parameter_head_valid tab p" and type_ok: "case_option True (compound_type_valid tab) t"
+  have head: "binder_valid tab p" and type_ok: "case_option True (compound_type_valid tab) t"
     and expr: "case_option True (binary_tree_valid tab) init_expr"
     using valid unfolding let_form_valid_def by simp_all
-  have binding: "pattern_text_in tab True (parameter_pattern p) @ optional_text '': '' (type_text tab) (map_option compound_type_ast t) =
+  have binding: "pattern_text_in tab True (binder_pattern p) @ optional_text '': '' (type_text tab) (map_option compound_type_ast t) =
        let_binding_text p t"
-    using type_ok print_binding_head[OF head]
+    using type_ok print_signature_binder[OF head]
     by (cases t; simp add: let_binding_text_def parameter_text_def optional_text_def print_compound_type)
   have init: "case_option [] (append '' = '') (map_option (expression_text tab 0) (map_option binary_ast init_expr)) =
        case_option [] (\<lambda>e. '' = '' @ binary_text 0 e) init_expr"
@@ -479,7 +462,7 @@ qed
 
 datatype block_statement = ExprStatement binary_tree
   | ReturnStatement "binary_tree option" | BreakStatement | ContinueStatement
-  | LetStatement parameter_head "compound_type_form option" "binary_tree option"
+  | LetStatement signature_binder "compound_type_form option" "binary_tree option"
 
 fun statement_ast where
   "statement_ast (ExprStatement e) = SExpr (binary_ast e) True"

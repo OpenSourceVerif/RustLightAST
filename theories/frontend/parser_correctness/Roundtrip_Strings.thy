@@ -109,13 +109,6 @@ next
   with Cons.IH show ?case by (simp add: escape_string_def; arith)
 qed
 
-private lemma read_quoted_string:
-  "read_literal_text (quote # escape_string False s @ [quote]) = Some (LStr (source_bytes s))"
-  using decode_escape_string[of s "Suc (length (escape_string False s))" False]
-    escape_string_length[of s False] escape_string_no_cr[of False s]
-  by (simp add: read_literal_text_def Let_def literal_line_endings_no_cr string_lit_def del: escaped_chars.simps)
-
-
 private lemma lex_piece:
   assumes piece: "escaped_piece bytes c chunk" and rest: "lx_quoted bytes quote rest = Some (xs, suffix)"
   shows "lx_quoted bytes quote (chunk @ rest) = Some (chunk @ xs, suffix)"
@@ -152,6 +145,179 @@ next
     by (simp only: combined append_assoc)
 qed
 
+private definition string_content_valid where
+  "string_content_valid s chunk =
+    (CHR 0x0D \<notin> set chunk \<and> length s \<le> length chunk \<and>
+     (\<forall>fuel. length s \<le> fuel \<longrightarrow> escaped_chars fuel False chunk = Some s) \<and>
+     (\<forall>rest xs tail. lx_quoted False quote rest = Some (xs,tail) \<longrightarrow>
+        lx_quoted False quote (chunk @ rest) = Some (chunk @ xs,tail)))"
+
+private lemma string_content_empty: "string_content_valid [] []"
+proof -
+  have empty: "escaped_chars fuel False [] = Some []" for fuel by (cases fuel; simp)
+  show ?thesis unfolding string_content_valid_def by (simp add: empty)
+qed
+
+private lemma string_content_byte:
+  assumes tail: "string_content_valid s chunk"
+  shows "string_content_valid (c # s) (escaped_char False quote c @ chunk)"
+proof -
+  let ?piece = "escaped_char False quote c"
+  have piece: "escaped_piece False c ?piece" "CHR 0x0D \<notin> set ?piece"
+    by (rule escaped_char_piece)+
+  have nonempty: "?piece \<noteq> []" using piece(1) by (cases rule: escaped_piece_cases; simp)
+  then have length: "0 < length ?piece" by simp
+  have decode: "escaped_chars fuel False (?piece @ chunk) = Some (c # s)"
+    if "length (c # s) \<le> fuel" for fuel
+  proof -
+    have positive: "0 < fuel" using that by simp
+    obtain k where fuel: "fuel = Suc k" using positive by (cases fuel; simp)
+    have "escaped_chars k False chunk = Some s" using that tail unfolding fuel string_content_valid_def by simp
+    then show ?thesis unfolding fuel escaped_chars_step[OF piece(1)] by simp
+  qed
+  have lex: "lx_quoted False quote ((?piece @ chunk) @ rest) = Some ((?piece @ chunk) @ xs,suffix)"
+    if "lx_quoted False quote rest = Some (xs,suffix)" for rest xs suffix
+  proof -
+    have "lx_quoted False quote (chunk @ rest) = Some (chunk @ xs,suffix)"
+      using tail that unfolding string_content_valid_def by blast
+    from lex_piece[OF piece(1) this] show ?thesis by (simp only: append_assoc)
+  qed
+  show ?thesis using tail piece(2) length decode lex
+    unfolding string_content_valid_def by (auto; arith)
+qed
+
+private lemma direction_escape_digits:
+  assumes entry: "map_of text_direction_escapes (b,c) = Some digits"
+  shows "list_all lx_hex digits" "length digits = 4" "lx_scalar_escape digits"
+    "list_all (\<lambda>ch. ch \<notin> set [quote,slash,CHR 0x0D]) digits"
+    "utf8_chars (foldl (\<lambda>v d. 16 * v + lx_hex_value d) 0 digits) = [CHR 0xE2,b,c]"
+proof -
+  let ?valid = "\<lambda>((b,c),ds).
+    list_all lx_hex ds \<and> length ds = 4 \<and> lx_scalar_escape ds \<and>
+    list_all (\<lambda>ch. ch \<notin> set [quote,slash,CHR 0x0D]) ds \<and>
+    utf8_chars (foldl (\<lambda>v d. 16 * v + lx_hex_value d) 0 ds) = [CHR 0xE2,b,c]"
+  have all: "list_all ?valid text_direction_escapes" by eval
+  have member: "((b,c),digits) \<in> set text_direction_escapes" by (rule map_of_SomeD[OF entry])
+  have "?valid ((b,c),digits)" using all member unfolding list_all_iff by blast
+  then show "list_all lx_hex digits" "length digits = 4" "lx_scalar_escape digits"
+    "list_all (\<lambda>ch. ch \<notin> set [quote,slash,CHR 0x0D]) digits"
+    "utf8_chars (foldl (\<lambda>v d. 16 * v + lx_hex_value d) 0 digits) = [CHR 0xE2,b,c]"
+    by (simp_all add: list_all_iff)
+qed
+
+private lemma scan_direction_escape:
+  assumes entry: "map_of text_direction_escapes (b,c) = Some digits"
+  shows "lx_escape False quote ((''u{'' @ digits @ ''}'') @ rest) =
+    Some (''u{'' @ digits @ ''}'',rest)"
+proof -
+  have hex: "list_all lx_hex digits" and size: "length digits = 4" and scalar: "lx_scalar_escape digits"
+    by (rule direction_escape_digits[OF entry])+
+  have stop: "\<not> lx_hex (CHR ''}'')" by eval
+  have span: "lx_span (\<lambda>d. lx_hex d \<or> d = CHR ''_'') (digits @ CHR ''}'' # rest) =
+      (digits, CHR ''}'' # rest)"
+    using hex by (induction digits; simp add: lx_span_def stop)
+  have filtered: "filter lx_hex digits = digits" using hex by (induction digits; simp)
+  have starts: "lx_starts lx_hex digits" using hex size by (cases digits; simp)
+  show ?thesis using span filtered starts scalar size by (simp add: lx_escape_def Let_def)
+qed
+
+private lemma string_content_direction:
+  assumes entry: "map_of text_direction_escapes (b,c) = Some digits"
+    and tail: "string_content_valid s chunk"
+  shows "string_content_valid (CHR 0xE2 # b # c # s) (slash # (''u{'' @ digits @ ''}'') @ chunk)"
+proof -
+  let ?escape = "''u{'' @ digits @ ''}''"
+  let ?body = "CHR ''{'' # digits @ ''}''"
+  let ?part = "slash # ?escape"
+  have data: "list_all lx_hex digits" "length digits = 4"
+    "list_all (\<lambda>ch. ch \<notin> set [quote,slash,CHR 0x0D]) digits"
+    "utf8_chars (foldl (\<lambda>v d. 16 * v + lx_hex_value d) 0 digits) = [CHR 0xE2,b,c]"
+    by (rule direction_escape_digits[OF entry])+
+  have hex_atoms: "filter lx_hex ?escape = digits"
+  proof -
+    have "\<not> lx_hex (CHR ''u'') \<and> \<not> lx_hex (CHR ''{'') \<and> \<not> lx_hex (CHR ''}'')" by eval
+    moreover have "filter lx_hex digits = digits" using data(1) by (induction digits; simp)
+    ultimately show ?thesis by simp
+  qed
+  have decode: "escaped_chars fuel False (?part @ chunk) = Some (CHR 0xE2 # b # c # s)"
+    if length: "length (CHR 0xE2 # b # c # s) \<le> fuel" for fuel
+  proof -
+    have positive: "0 < fuel" using length by simp
+    obtain k where fuel: "fuel = Suc k" using positive by (cases fuel; simp)
+    have enough: "length s \<le> k" using length unfolding fuel by simp
+    have decodes: "escaped_chars k False chunk = Some s"
+      using tail enough unfolding string_content_valid_def by blast
+    obtain d e ds where digits: "digits = d # e # ds"
+      using data(2) by (cases digits; cases "tl digits"; auto)
+    have escape: "lx_escape False quote (?escape @ chunk) = Some (?escape,chunk)"
+      by (rule scan_direction_escape[OF entry])
+    show ?thesis unfolding fuel digits
+      by (simp only: append_Cons escaped_chars.simps(2) list.case refl simp_thms if_True if_False
+          escape[simplified digits append_Cons append_Nil] Option.bind.simps prod.case Let_def
+          hex_atoms[simplified digits append_Cons append_Nil] data(4)[unfolded digits] decodes option.simps append_Nil)
+  qed
+  have lex: "lx_quoted False quote ((?part @ chunk) @ rest) = Some ((?part @ chunk) @ xs,suffix)"
+    if "lx_quoted False quote rest = Some (xs,suffix)" for rest xs suffix
+  proof -
+    have raw: "list_all (\<lambda>ch. ch \<noteq> quote \<and> ch \<noteq> slash) ?body"
+      using data(3) by (simp add: list_all_append list_all_iff)
+    have through: "lx_quoted False quote (chunk @ rest) = Some (chunk @ xs,suffix)"
+      using tail that unfolding string_content_valid_def by blast
+    have pass: "lx_quoted False quote (body @ (chunk @ rest)) = Some (body @ (chunk @ xs),suffix)"
+      if "list_all (\<lambda>ch. ch \<noteq> quote \<and> ch \<noteq> slash) body" for body
+      using that by (induction body; simp add: through lx_prepend_def)
+    show ?thesis using scan_direction_escape[OF entry, of "chunk @ rest"] pass[OF raw]
+      by (simp add: lx_prepend_def)
+  qed
+  have size: "3 \<le> length ?part" by simp
+  have no_cr: "CHR 0x0D \<notin> set ?part" using data(3) by (auto simp: list_all_iff)
+  show ?thesis using tail size no_cr decode lex unfolding string_content_valid_def by (auto; arith)
+qed
+
+private lemma string_content_single:
+  "string_content_valid [c] (escaped_char False quote c)"
+  using string_content_byte[OF string_content_empty, of c] by simp
+
+private lemma string_content_pair:
+  "string_content_valid [c,d] (escaped_char False quote c @ escaped_char False quote d)"
+  by (rule string_content_byte[OF string_content_single])
+
+private lemma escaped_string_content_valid:
+  "string_content_valid s (escaped_string_content s)"
+proof (induction s rule: escaped_string_content.induct)
+  case (1 a b c rest)
+  let ?escape = "if a = CHR 0xE2 then map_of text_direction_escapes (b,c) else None"
+  show ?case
+  proof (cases ?escape)
+    case None
+    have tail: "string_content_valid (b # c # rest) (escaped_string_content (b # c # rest))"
+      using 1 None by simp
+    show ?thesis using string_content_byte[OF tail, of a] None
+      by (simp only: escaped_string_content.simps(1) option.case)
+  next
+    case (Some digits)
+    then have a: "a = CHR 0xE2" and entry: "map_of text_direction_escapes (b,c) = Some digits"
+      by (auto split: if_splits)
+    have tail: "string_content_valid rest (escaped_string_content rest)"
+      using 1 Some by simp
+    show ?thesis using string_content_direction[OF entry tail] Some
+      unfolding a by (simp only: escaped_string_content.simps(1) option.case refl if_True append_Cons append_Nil append_assoc)
+  qed
+qed (simp_all add: string_content_empty string_content_single string_content_pair)
+
+private lemma read_quoted_string:
+  "read_literal_text (quote # escaped_string_content s @ [quote]) = Some (LStr (source_bytes s))"
+proof -
+  let ?chunk = "escaped_string_content s"
+  have clean: "CHR 0x0D \<notin> set ?chunk" and size: "length s \<le> length ?chunk"
+    using escaped_string_content_valid[of s] unfolding string_content_valid_def by simp_all
+  have enough: "length s \<le> Suc (length ?chunk)" using size by simp
+  have decode: "escaped_chars (Suc (length ?chunk)) False ?chunk = Some s"
+    using escaped_string_content_valid[of s] enough unfolding string_content_valid_def by blast
+  show ?thesis using clean decode by (simp add: read_literal_text_def Let_def literal_line_endings_no_cr
+      string_lit_def del: escaped_chars.simps)
+qed
+
 private lemma source_bytes_chars: "source_bytes (source_chars bs) = bs"
 proof -
   have byte_inverse: "byte_of_char (char_of_byte b) = b" for b
@@ -167,25 +333,33 @@ qed
 lemma read_printed_string:
   "read_lit (Atom LiteralTok (literal_text (LStr bs))) = Some (LStr bs)"
   using read_quoted_string[of "source_chars bs"]
-  by (simp add: read_lit_def escape_string_def quoted_bytes_def source_bytes_chars)
+  by (simp add: read_lit_def quoted_string_def source_bytes_chars)
+
+lemma scan_printed_string_before_punctuation:
+  assumes boundary: "\<not> lx_name_start c"
+  shows "lx_scan (Suc n) (literal_text (LStr bs) @ c # rest) a st =
+    lx_scan n (c # rest) (Atom LiteralTok (literal_text (LStr bs)) # a) st"
+proof -
+  let ?lit = "literal_text (LStr bs)"
+  let ?content = "escaped_string_content (source_chars bs)"
+  have literal_shape: "?lit = quote # ?content @ [quote]"
+    by (simp add: quoted_string_def)
+  have closing: "lx_quoted False quote (quote # c # rest) = Some ([quote], c # rest)" by simp
+  have scanned: "lx_quoted False quote (?content @ quote # c # rest) = Some (?content @ [quote], c # rest)"
+    using escaped_string_content_valid[of "source_chars bs"] closing unfolding string_content_valid_def by blast
+  show ?thesis
+    unfolding literal_shape append_Cons
+    apply (subst lx_scan.simps)
+    using scanned boundary
+    by (simp add: lx_space_def lx_next_def lx_name_start_def lx_digit_def lx_no_suffix_def lx_prepend_def
+        spelling_view_def del: lx_scan.simps lx_quoted.simps)
+qed
 
 lemma scan_printed_string:
   assumes sep: "c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '']''"
   shows "lx_scan (Suc n) (literal_text (LStr bs) @ c # rest) a st =
     lx_scan n (c # rest) (Atom LiteralTok (literal_text (LStr bs)) # a) st"
-proof -
-  let ?lit = "literal_text (LStr bs)"
-  let ?content = "escape_string False (source_chars bs)"
-  have literal_shape: "?lit = quote # ?content @ [quote]"
-    by (simp add: quoted_bytes_def escape_string_def)
-  have boundary: "\<not> lx_name_start c" using sep by (auto simp: lx_name_start_def)
-  show ?thesis
-    unfolding literal_shape append_Cons
-    apply (subst lx_scan.simps)
-    using lex_escape_string[of False "source_chars bs" "c # rest"] boundary
-    by (simp add: lx_space_def lx_next_def lx_name_start_def lx_digit_def lx_no_suffix_def lx_prepend_def
-        spelling_view_def del: lx_scan.simps lx_quoted.simps)
-qed
+  by (rule scan_printed_string_before_punctuation; use assms in \<open>auto simp: lx_name_start_def\<close>)
 
 
 private lemma read_quoted_byte_string:
@@ -199,8 +373,8 @@ lemma read_printed_byte_string:
   using read_quoted_byte_string[of "source_chars bs"]
   by (simp add: read_lit_def escape_string_def quoted_bytes_def source_bytes_chars)
 
-lemma scan_printed_byte_string:
-  assumes sep: "c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '']''"
+lemma scan_printed_byte_string_before_punctuation:
+  assumes boundary: "\<not> lx_name_start c"
   shows "lx_scan (Suc n) (literal_text (LByteStr bs) @ c # rest) a st =
     lx_scan n (c # rest) (Atom LiteralTok (literal_text (LByteStr bs)) # a) st"
 proof -
@@ -208,7 +382,6 @@ proof -
   let ?content = "escape_string True (source_chars bs)"
   have literal_shape: "?lit = CHR ''b'' # quote # ?content @ [quote]"
     by (simp add: quoted_bytes_def escape_string_def)
-  have boundary: "\<not> lx_name_start c" using sep by (auto simp: lx_name_start_def)
   show ?thesis
     unfolding literal_shape append_Cons
     apply (subst lx_scan.simps)
@@ -216,6 +389,12 @@ proof -
     by (simp add: lx_word_def lx_span_def lx_space_def lx_next_def lx_name_start_def lx_name_char_def lx_digit_def
         lx_no_suffix_def lx_prepend_def spelling_view_def Let_def del: lx_scan.simps lx_quoted.simps)
 qed
+
+lemma scan_printed_byte_string:
+  assumes sep: "c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '']''"
+  shows "lx_scan (Suc n) (literal_text (LByteStr bs) @ c # rest) a st =
+    lx_scan n (c # rest) (Atom LiteralTok (literal_text (LByteStr bs)) # a) st"
+  by (rule scan_printed_byte_string_before_punctuation; use assms in \<open>auto simp: lx_name_start_def\<close>)
 
 
 private lemma successful_byte_escape_append:

@@ -109,6 +109,14 @@ definition read_closure_param :: "nat \<Rightarrow> symtab \<Rightarrow> lexeme 
      | [p,t] \<Rightarrow> map_option (apsnd Some) (read_param fuel tab ts)
      | _ \<Rightarrow> None)"
 
+definition read_closure_body :: "expr reader \<Rightarrow> ty option \<Rightarrow> expr reader" where
+  "read_closure_body parse ret ts =
+    (case ret of None \<Rightarrow> parse ts
+     | Some _ \<Rightarrow>
+        (case ts of Group Curly inner # rest \<Rightarrow>
+            map_option (\<lambda>e. (e, rest)) (whole parse [Group Curly inner])
+         | _ \<Rightarrow> None))"
+
 definition read_closure :: "nat \<Rightarrow> symtab \<Rightarrow> expr reader \<Rightarrow> bool \<Rightarrow> expr reader" where
   "read_closure fuel tab parse moved ts = do {
      (raw, tail) \<leftarrow> (if ty_starts (ty_sym ''||'') ts then Some ([], tl ts)
@@ -119,7 +127,7 @@ definition read_closure :: "nat \<Rightarrow> symtab \<Rightarrow> expr reader \
      args \<leftarrow> ty_map_options (read_closure_param fuel tab) (ty_csv raw);
      (ret, more) \<leftarrow> (if ty_starts (ty_sym ''->'') tail then
          map_option (apfst Some) (read_type fuel tab (tl tail)) else Some (None, tail));
-     (body, rest) \<leftarrow> parse more;
+     (body, rest) \<leftarrow> read_closure_body parse ret more;
      Some (expr_node (EClosure moved args ret body), rest)
    }"
 

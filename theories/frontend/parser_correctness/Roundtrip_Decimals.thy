@@ -102,7 +102,7 @@ private lemma digit_not_space: "lx_digit c \<Longrightarrow> \<not> lx_space c"
   by (auto simp: lx_digit_def lx_space_def)
 
 private lemma scan_decimal_next:
-  assumes sep: "c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '']''"
+  assumes sep: "c = CHR ''('' \<or> c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '':'' \<or> c = CHR '']'' \<or> c = CHR ''['' \<or> c = CHR ''.'' \<or> c = CHR ''|''"
   shows "lx_next (decimal_text value @ c # rest) =
     Some (LiteralTok, decimal_text value, c # rest)"
 proof -
@@ -143,8 +143,8 @@ proof -
     by (simp del: lx_numeric_def)
 qed
 
-lemma scan_decimal:
-  assumes "c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '']''"
+lemma scan_decimal_before_punctuation:
+  assumes "c = CHR ''('' \<or> c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '':'' \<or> c = CHR '']'' \<or> c = CHR ''['' \<or> c = CHR ''.'' \<or> c = CHR ''|''"
   shows "lx_scan (Suc n) (decimal_text value @ c # rest) a st =
     lx_scan n (c # rest) (Atom LiteralTok (decimal_text value) # a) st"
 proof -
@@ -156,6 +156,18 @@ proof -
     unfolding shape append_Cons
     by (subst lx_scan.simps; simp add: digit_not_space[OF digit] token spelling_view_def del: lx_scan.simps)
 qed
+
+lemma scan_decimal_before_postfix:
+  assumes "c = CHR ''('' \<or> c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '':'' \<or> c = CHR '']'' \<or> c = CHR ''['' \<or> c = CHR ''.''"
+  shows "lx_scan (Suc n) (decimal_text value @ c # rest) a st =
+    lx_scan n (c # rest) (Atom LiteralTok (decimal_text value) # a) st"
+  by (rule scan_decimal_before_punctuation; use assms in \<open>elim disjE; simp\<close>)
+
+lemma scan_decimal:
+  assumes "c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '']''"
+  shows "lx_scan (Suc n) (decimal_text value @ c # rest) a st =
+    lx_scan n (c # rest) (Atom LiteralTok (decimal_text value) # a) st"
+  using scan_decimal_before_postfix assms by blast
 
 lemma read_decimal:
   "read_lit (Atom LiteralTok (decimal_text value)) = Some (LInt (int value) None)"

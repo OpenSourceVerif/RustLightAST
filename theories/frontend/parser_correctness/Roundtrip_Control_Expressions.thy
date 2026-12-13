@@ -1,5 +1,5 @@
 theory Roundtrip_Control_Expressions
-  imports Roundtrip_Source_Control
+  imports Roundtrip_Source_Control Roundtrip_Pattern_Forms
 begin
 
 record printed_block_expression =
@@ -37,7 +37,7 @@ definition while_block_expression where
      printed_control_steps = printed_while_steps guard body\<rparr>"
 
 lemma while_block_expression_valid:
-  assumes guard: "binary_tree_valid tab guard" and body: "printed_block_valid tab body"
+  assumes guard: "condition_argument_valid tab guard" and body: "printed_block_valid tab body"
   shows "printed_control_valid tab (while_block_expression guard body)"
 proof -
   have block: "block_expression (printed_while_ast guard body)"
@@ -46,7 +46,7 @@ proof -
     using printed_block_fuel[OF body]
     by (cases "printed_block_content body = []"; simp add: printed_brace_steps_def braces_def)
   have budget: "printed_while_steps guard body \<le> length (printed_while_text guard body)"
-    using braces binary_fuel[OF guard, of 0]
+    using braces condition_argument_width[OF guard]
     unfolding printed_while_steps_def printed_while_text_def parens_def enclosure_def by (simp; arith)
   show ?thesis unfolding while_block_expression_def printed_control_valid_def
     using block budget print_printed_while[OF guard body] read_printed_while[OF guard body]
@@ -137,27 +137,27 @@ qed
 
 private definition guarded_block_text where
   "guarded_block_text keyword guard body =
-    keyword @ '' '' @ parens (binary_text 0 guard) @ '' '' @ braces (printed_block_content body)"
+    keyword @ '' '' @ parens (argument_text guard) @ '' '' @ braces (printed_block_content body)"
 
 definition guarded_block_tokens where
   "guarded_block_tokens keyword guard body =
-    [token_name keyword, Group Round (binary_tokens 0 guard), Group Curly (printed_block_tokens body)]"
+    [token_name keyword, Group Round (argument_tokens guard), Group Curly (printed_block_tokens body)]"
 
 private definition guarded_block_steps where
-  "guarded_block_steps guard body = binary_steps 0 guard + printed_brace_steps body + 5"
+  "guarded_block_steps guard body = argument_steps guard + printed_brace_steps body + 5"
 
 private lemma scan_guarded_block:
-  assumes cond: "binary_tree_valid tab guard" and body: "printed_block_valid tab body_form"
+  assumes cond: "condition_argument_valid tab guard" and body: "printed_block_valid tab body_form"
     and word: "printed_identifier keyword"
   shows "lx_scan (guarded_block_steps guard body_form + n)
       (guarded_block_text keyword guard body_form @ rest) a st =
     lx_scan n rest (rev (guarded_block_tokens keyword guard body_form) @ a) st"
 proof -
-  let ?guard = "parens (binary_text 0 guard)"
+  let ?guard = "parens (argument_text guard)"
   let ?body = "braces (printed_block_content body_form)"
-  let ?g = "binary_steps 0 guard"
+  let ?g = "argument_steps guard"
   let ?b = "printed_brace_steps body_form"
-  let ?groups = "Group Round (binary_tokens 0 guard) # token_name keyword # a"
+  let ?groups = "Group Round (argument_tokens guard) # token_name keyword # a"
   let ?fuel = "Suc (?b + n)"
 
   have heading: "lx_scan (Suc (Suc (?g + 2 + ?fuel))) (keyword @ CHR '' '' # ?guard @ CHR '' '' # ?body @ rest) a st =
@@ -172,7 +172,7 @@ proof -
 
   have guard: "lx_scan (?g + 2 + ?fuel) (?guard @ CHR '' '' # ?body @ rest) (token_name keyword # a) st =
       lx_scan ?fuel (CHR '' '' # ?body @ rest) ?groups st"
-    using scans[OF scans_as_round[OF binary_lexes[OF cond, of 0]] space_ending,
+    using scans[OF scans_as_round[OF condition_argument_lexes[OF cond]] space_ending,
           of ?fuel "?body @ rest" "token_name keyword # a" st]
     by (simp only: parens_def enclosure_def append_Cons append_Nil rev.simps)
 
@@ -347,21 +347,21 @@ qed
 
 definition if_block_expression where
   "if_block_expression guard yes alt =
-    \<lparr>printed_control_ast = expr_node (EIf (binary_ast guard) (printed_block_ast yes)
+    \<lparr>printed_control_ast = expr_node (EIf (argument_ast guard) (printed_block_ast yes)
          (map_option printed_else_ast alt)),
      printed_control_text = guarded_block_text ''if'' guard yes @ case_option [] printed_else_text alt,
      printed_control_tokens = guarded_block_tokens ''if'' guard yes @ case_option [] printed_else_tokens alt,
      printed_control_steps = guarded_block_steps guard yes + case_option 0 printed_else_steps alt\<rparr>"
 
 private lemma read_if_with_closed_branches:
-  assumes cond: "binary_tree_valid tab guard" and yes: "printed_block_valid tab yes"
+  assumes cond: "condition_argument_valid tab guard" and yes: "printed_block_valid tab yes"
     and alt: "all_opt (printed_alternate_valid tab) alt"
     and stop: "\<not> ty_starts (token_name ''else'') rest"
     and budget: "4 * weight (printed_control_tokens (if_block_expression guard yes alt)) + 1 \<le> fuel"
   shows "read_prefix fuel tab records (printed_control_tokens (if_block_expression guard yes alt) @ rest) =
     Some (printed_control_ast (if_block_expression guard yes alt),rest)"
 proof -
-  let ?condition = "binary_tokens 0 guard"
+  let ?condition = "argument_tokens guard"
   let ?yes = "printed_block_tokens yes"
   let ?after = "case_option [] printed_else_tokens alt @ rest"
   have weight: "weight (printed_control_tokens (if_block_expression guard yes alt)) =
@@ -372,21 +372,12 @@ proof -
   have fuel: "fuel = Suc (Suc (Suc n))" unfolding n by simp
   have enough: "4 * weight ?condition + 2 \<le> n" and total: "4 * weight ?yes + 4 \<le> Suc (Suc n)"
     using budget unfolding weight fuel by (simp only: add_mult_distrib2; arith)+
-  have empty: "operator_boundary 0 []" by simp
-  have read: "read_expr n tab True 0 ?condition = Some (binary_ast guard,[])"
-    using read_binary_tokens[OF cond enough empty] by (simp only: append_Nil2)
-  have no_comma: "last ?condition \<noteq> ty_sym '',''"
-  proof
-    assume last: "last ?condition = ty_sym '',''"
-    have member: "last ?condition \<in> set ?condition" by (rule last_in_set[OF binary_tokens_nonempty])
-    show False using member[unfolded last] tokens_no_comma[of 0 guard] by contradiction
-  qed
   have branch: "read_if_condition
        (ty_fuel (token_name ''if'' # Group Round ?condition # Group Curly ?yes # ?after)) tab
        (read_expr (Suc (Suc n)) tab False 0) (read_expr (Suc (Suc n)) tab False 4)
        (Group Round ?condition # Group Curly ?yes # ?after) =
-       Some (EIf (binary_ast guard), Group Curly ?yes # ?after)"
-    by (rule read_grouped_if_condition[OF read binary_tokens_nonempty no_comma])
+       Some (EIf (argument_ast guard), Group Curly ?yes # ?after)"
+    by (rule read_grouped_if_condition[OF condition_argument_tokens[OF cond enough]])
   have block: "read_rust_block (Suc (Suc n)) tab ?yes = Some (printed_block_ast yes)"
     by (rule printed_block_fuel_applies[OF yes total])
   have other: "read_if_else (Suc (Suc n)) tab ?after = Some (map_option printed_else_ast alt,rest)"
@@ -410,14 +401,14 @@ proof -
        (read_expr (Suc (Suc n)) tab False 0)
        (read_expr (Suc (Suc n)) tab False (Suc (snd (write_operator OpAnd))))
        (Group Round ?condition # Group Curly ?yes # ?after) =
-       Some (EIf (binary_ast guard), Group Curly ?yes # ?after)" using branch by simp
+       Some (EIf (argument_ast guard), Group Curly ?yes # ?after)" using branch by simp
   show ?thesis using read_if_prefix[OF rule_head block other]
     by (simp only: fuel if_block_expression_def printed_block_expression.select_convs
          guarded_block_tokens_def append_assoc append_Cons append_Nil)
 qed
 
 lemma if_block_expression_valid:
-  assumes guard: "binary_tree_valid tab guard" and yes: "printed_block_valid tab yes"
+  assumes guard: "condition_argument_valid tab guard" and yes: "printed_block_valid tab yes"
     and alt: "all_opt (printed_alternate_valid tab) alt"
   shows "printed_control_valid tab (if_block_expression guard yes alt)"
 proof -
@@ -441,7 +432,7 @@ proof -
       (map_option (expression_text tab 0 \<circ> printed_else_ast) alt) = ?else_text"
     using alt by (cases alt; simp add: all_opt_def alternate_printed; simp add: else_text_def)
   have printed: "expression_text tab p ?ast = parenthesize p 0 ?text" for p
-    using print_binary[OF guard, of 0] print_printed_block[OF yes] print_else
+    using condition_argument_print[OF guard] print_printed_block[OF yes] print_else
     by (simp only: if_block_expression_def printed_block_expression.select_convs expr_node_def
         expression_text.simps expression_kind_text.simps guarded_block_text_def option.map_comp
         append_assoc append_Cons append_Nil)
@@ -468,7 +459,7 @@ proof -
     using printed_block_fuel[OF yes]
     by (cases "printed_block_content yes = []"; simp add: printed_brace_steps_def braces_def)
   have then_size: "?then_steps \<le> length ?then_text"
-    using then_braces binary_fuel[OF guard, of 0]
+    using then_braces condition_argument_width[OF guard]
     unfolding guarded_block_steps_def guarded_block_text_def parens_def enclosure_def
     by (simp; arith)
   have else_size: "?else_steps \<le> length ?else_text"
@@ -566,15 +557,48 @@ proof -
   show thesis using head parsed that by simp
 qed
 
+definition condition_pattern_valid where
+  "condition_pattern_valid tab p =
+    (match_rendered_pattern_valid tab p \<and> binder_separators_clear (match_pattern_tokens p))"
+
+private lemma condition_pattern_scan:
+  assumes "condition_pattern_valid tab p"
+  shows "scans_as (match_pattern_steps p) (match_pattern_text p) (match_pattern_tokens p)"
+  using assms unfolding condition_pattern_valid_def match_rendered_pattern_valid_def by blast
+
+private lemma condition_pattern_first:
+  assumes "condition_pattern_valid tab p"
+  obtains c cs where "match_pattern_text p @ rest = c # cs" "\<not> lx_space c"
+proof -
+  obtain c cs where "match_pattern_text p = c # cs" "\<not> lx_space c"
+    using assms unfolding condition_pattern_valid_def match_rendered_pattern_valid_def by blast
+  then show thesis using that[of c "cs @ rest"] by simp
+qed
+
+private lemma condition_pattern_width:
+  assumes "condition_pattern_valid tab p"
+  shows "match_pattern_steps p \<le> length (match_pattern_text p)"
+  using assms unfolding condition_pattern_valid_def match_rendered_pattern_valid_def by blast
+
+private lemma condition_pattern_read:
+  assumes "condition_pattern_valid tab p" "2 * weight (match_pattern_tokens p) + 1 \<le> n"
+  shows "read_pattern n tab (match_pattern_tokens p) = Some (match_pattern_ast p)"
+  using assms unfolding condition_pattern_valid_def match_rendered_pattern_valid_def by blast
+
+private lemma condition_pattern_eq:
+  assumes "condition_pattern_valid tab p"
+  shows "ty_sym ''='' \<notin> set (match_pattern_tokens p)"
+  using assms unfolding condition_pattern_valid_def binder_separators_clear_def by blast
+
 definition if_let_head_text where
-  "if_let_head_text p = ''if let '' @ parameter_head_text p @ '' = ''"
+  "if_let_head_text p = ''if let '' @ match_pattern_text p @ '' = ''"
 
 definition if_let_head_tokens where
   "if_let_head_tokens p = [token_name ''if'', token_name ''let''] @
-      parameter_head_tokens p @ [ty_sym ''='']"
+      match_pattern_tokens p @ [ty_sym ''='']"
 
 definition if_let_head_steps where
-  "if_let_head_steps p = 7 + parameter_head_steps p"
+  "if_let_head_steps p = 7 + match_pattern_steps p"
 
 private lemma scan_keyword_and_space:
   assumes word: "printed_identifier keyword" and after: "\<not> lx_space c"
@@ -588,43 +612,27 @@ proof -
 qed
 
 lemma scan_if_let_head:
-  assumes valid: "parameter_head_valid tab p" and after: "\<not> lx_space c"
+  assumes valid: "condition_pattern_valid tab p" and after: "\<not> lx_space c"
   shows "lx_scan (if_let_head_steps p + n) (if_let_head_text p @ c # rest) a st =
       lx_scan n (c # rest) (rev (if_let_head_tokens p) @ a) st"
 proof -
   let ?acc = "token_name ''let'' # token_name ''if'' # a"
   let ?rhs = "c # rest"
   let ?assignment = "'' = '' @ ?rhs"
-  let ?first = "parameter_head_text p @ ?assignment"
+  let ?first = "match_pattern_text p @ ?assignment"
   let ?second = "''let '' @ ?first"
-  let ?fuel = "parameter_head_steps p + Suc (Suc (Suc n))"
+  let ?fuel = "match_pattern_steps p + Suc (Suc (Suc n))"
   have pat: "lx_scan ?fuel ?first ?acc st =
-       lx_scan (Suc (Suc (Suc n))) ?assignment (rev (parameter_head_tokens p) @ ?acc) st"
-    using scan_parameter_head[OF valid, of "CHR '' ''" "Suc (Suc (Suc n))" "CHR ''='' # CHR '' '' # ?rhs" ?acc st]
+       lx_scan (Suc (Suc (Suc n))) ?assignment (rev (match_pattern_tokens p) @ ?acc) st"
+    using scans[OF condition_pattern_scan[OF valid] space_ending, of "Suc (Suc (Suc n))" "CHR ''='' # CHR '' '' # ?rhs" ?acc st]
     by (simp only: append_Cons append_Nil simp_thms)
-  have assign: "lx_scan (Suc (Suc (Suc n))) ?assignment (rev (parameter_head_tokens p) @ ?acc) st =
-      lx_scan n ?rhs (ty_sym ''='' # rev (parameter_head_tokens p) @ ?acc) st"
+  have assign: "lx_scan (Suc (Suc (Suc n))) ?assignment (rev (match_pattern_tokens p) @ ?acc) st =
+      lx_scan n ?rhs (ty_sym ''='' # rev (match_pattern_tokens p) @ ?acc) st"
     by (rule scan_assignment_separator[OF after])
   have id: "printed_identifier ''if''" "printed_identifier ''let''"
     by (simp_all add: printed_identifier_def simple_identifier_def lx_name_start_def lx_name_char_def)
   obtain first tail where first: "?first = first # tail" and first_nonspace: "\<not> lx_space first"
-  proof (cases p)
-    case Anonymous
-    show ?thesis by (rule that[of "CHR ''_''" ?assignment]; simp add: Anonymous lx_space_def)
-  next
-    case (Named m s i)
-    have ready: "printed_identifier s" using valid unfolding Named by simp
-    obtain x xs where name: "s = x # xs" and no_space: "\<not> lx_space x"
-      using ready by (cases s; auto simp: printed_identifier_def simple_identifier_def lx_name_start_def lx_space_def)
-    show ?thesis
-    proof (cases m)
-      case Shared
-      show ?thesis by (rule that[of x "xs @ ?assignment"]; simp add: Named Shared name no_space)
-    next
-      case Mut
-      show ?thesis by (rule that[of "CHR ''m''" "''ut '' @ s @ ?assignment"]; simp add: Named Mut lx_space_def)
-    qed
-  qed
+    by (rule condition_pattern_first[OF valid])
   have let_word: "lx_scan (Suc (Suc ?fuel)) ?second (token_name ''if'' # a) st = lx_scan ?fuel ?first ?acc st"
     using scan_keyword_and_space[OF id(2) first_nonspace, of ?fuel tail "token_name ''if'' # a" st]
     unfolding first by (simp only: append_Cons append_Nil)
@@ -641,60 +649,53 @@ proof -
 qed
 
 lemma print_if_let_head:
-  assumes "parameter_head_valid tab p"
-  shows "''if let '' @ pattern_text tab (parameter_pattern p) @ '' = '' = if_let_head_text p"
-proof (cases p)
-  case Anonymous
-  then show ?thesis by (simp add: pattern_text_def if_let_head_text_def)
-next
-  case (Named m s i)
-  have ids: "symbol tab s = Some i" using assms unfolding Named by simp
-  show ?thesis unfolding Named
-    by (cases m; simp add: pattern_text_def if_let_head_text_def printed_name[OF ids])
-qed
+  assumes "condition_pattern_valid tab p"
+  shows "''if let '' @ pattern_text tab (match_pattern_ast p) @ '' = '' = if_let_head_text p"
+  using assms unfolding condition_pattern_valid_def match_rendered_pattern_valid_def if_let_head_text_def
+  by simp
 
 definition if_let_block_tokens where
   "if_let_block_tokens p guard yes =
-     if_let_head_tokens p @ [Group Round (binary_tokens 0 guard), Group Curly (printed_block_tokens yes)]"
+     if_let_head_tokens p @ [Group Round (argument_tokens guard), Group Curly (printed_block_tokens yes)]"
 
 definition if_let_block_text where
   "if_let_block_text p guard yes =
-     if_let_head_text p @ parens (binary_text 0 guard) @ '' '' @ braces (printed_block_content yes)"
+     if_let_head_text p @ parens (argument_text guard) @ '' '' @ braces (printed_block_content yes)"
 
 definition if_let_block_steps where
   "if_let_block_steps p guard yes =
-     if_let_head_steps p + (binary_steps 0 guard + 3 + printed_brace_steps yes)"
+     if_let_head_steps p + (argument_steps guard + 3 + printed_brace_steps yes)"
 
 definition if_let_expression where
   "if_let_expression p guard yes alt =
-    \<lparr>printed_control_ast = expr_node (EIfLet (parameter_pattern p) (binary_ast guard) (printed_block_ast yes)
+    \<lparr>printed_control_ast = expr_node (EIfLet (match_pattern_ast p) (argument_ast guard) (printed_block_ast yes)
          (map_option printed_else_ast alt)),
      printed_control_text = if_let_block_text p guard yes @ case_option [] printed_else_text alt,
      printed_control_tokens = if_let_block_tokens p guard yes @ case_option [] printed_else_tokens alt,
      printed_control_steps = if_let_block_steps p guard yes + case_option 0 printed_else_steps alt\<rparr>"
 
 private lemma scan_if_let_block:
-  assumes pattern: "parameter_head_valid tab p" and cond: "binary_tree_valid tab guard"
+  assumes pattern: "condition_pattern_valid tab p" and cond: "condition_argument_valid tab guard"
     and body: "printed_block_valid tab yes"
   shows "lx_scan (if_let_block_steps p guard yes + n) (if_let_block_text p guard yes @ rest) a st =
     lx_scan n rest (rev (if_let_block_tokens p guard yes) @ a) st"
 proof -
-  let ?guard = "parens (binary_text 0 guard)"
+  let ?guard = "parens (argument_text guard)"
   let ?body = "braces (printed_block_content yes)"
   let ?acc = "rev (if_let_head_tokens p) @ a"
-  let ?groups = "Group Round (binary_tokens 0 guard) # ?acc"
+  let ?groups = "Group Round (argument_tokens guard) # ?acc"
   let ?fuel = "Suc (printed_brace_steps yes + n)"
-  let ?guard_fuel = "binary_steps 0 guard + 2 + ?fuel"
+  let ?guard_fuel = "argument_steps guard + 2 + ?fuel"
   let ?rest = "?guard @ CHR '' '' # ?body @ rest"
   have guard_start: "\<not> lx_space (CHR ''('')" by (simp add: lx_space_def)
   have first: "lx_scan (if_let_head_steps p + ?guard_fuel) (if_let_head_text p @ ?rest) a st =
       lx_scan ?guard_fuel ?rest ?acc st"
     using scan_if_let_head[OF pattern guard_start, of ?guard_fuel
-        "binary_text 0 guard @ '')'' @ CHR '' '' # ?body @ rest" a st]
+        "argument_text guard @ '')'' @ CHR '' '' # ?body @ rest" a st]
     by (simp only: parens_def enclosure_def append_Cons append_Nil append_assoc)
   have guard: "lx_scan ?guard_fuel ?rest ?acc st =
       lx_scan ?fuel (CHR '' '' # ?body @ rest) ?groups st"
-    using scans[OF scans_as_round[OF binary_lexes[OF cond, of 0]] space_ending,
+    using scans[OF scans_as_round[OF condition_argument_lexes[OF cond]] space_ending,
         of ?fuel "?body @ rest" ?acc st] by (simp only: parens_def enclosure_def append_Cons append_Nil rev.simps)
   obtain tail_blocks where brace: "?body = CHR ''{'' # tail_blocks"
     by (cases "printed_block_content yes = []"; auto simp: braces_def)
@@ -711,16 +712,16 @@ proof -
 qed
 
 private lemma read_if_let_with_closed_branches:
-  assumes pat: "parameter_head_valid tab p"
-    and cond: "binary_tree_valid tab guard" and yes: "printed_block_valid tab yes"
+  assumes pat: "condition_pattern_valid tab p"
+    and cond: "condition_argument_valid tab guard" and yes: "printed_block_valid tab yes"
     and alt: "all_opt (printed_alternate_valid tab) alt"
     and stop: "\<not> ty_starts (token_name ''else'') rest"
     and budget: "4 * weight (printed_control_tokens (if_let_expression p guard yes alt)) + 1 \<le> fuel"
   shows "read_prefix fuel tab records (printed_control_tokens (if_let_expression p guard yes alt) @ rest) =
     Some (printed_control_ast (if_let_expression p guard yes alt),rest)"
 proof -
-  let ?ps = "parameter_head_tokens p"
-  let ?g = "binary_tokens 0 guard"
+  let ?ps = "match_pattern_tokens p"
+  let ?g = "argument_tokens guard"
   let ?b = "printed_block_tokens yes"
   let ?a = "case_option [] printed_else_tokens alt"
   let ?tail = "?a @ rest"
@@ -735,27 +736,15 @@ proof -
   have fuel: "fuel = Suc (Suc (Suc n))" unfolding n by simp
   have enough: "4 * weight ?g + 2 \<le> n" and total: "4 * weight ?b + 4 \<le> Suc (Suc n)"
     using budget unfolding mass fuel by (simp only: add_mult_distrib2; arith)+
-  have empty: "operator_boundary 0 []" by simp
-  have read: "read_expr n tab True 0 ?g = Some (binary_ast guard,[])"
-    using read_binary_tokens[OF cond enough empty] by (simp only: append_Nil2)
-  have no_comma: "last ?g \<noteq> ty_sym '',''"
-    using tokens_no_comma[of 0 guard] last_in_set[OF binary_tokens_nonempty[of 0 guard]] by metis
-  have no_equal: "ty_sym ''='' \<notin> set ?ps"
-  proof (cases p)
-    case Anonymous
-    then show ?thesis by (simp add: ty_sym_def)
-  next
-    case (Named m s i)
-    show ?thesis unfolding Named by (cases m; simp add: ty_sym_def)
-  qed
-  obtain k where positive: "ty_fuel (token_name ''if'' # ?ts) = Suc k"
-    unfolding ty_fuel_def by (simp add: mult_Suc_right)
-  have pattern: "read_pattern (ty_fuel (token_name ''if'' # ?ts)) tab ?ps = Some (parameter_pattern p)"
-    unfolding positive by (rule read_parameter_head[OF pat])
+  have no_equal: "ty_sym ''='' \<notin> set ?ps" by (rule condition_pattern_eq[OF pat])
+  have pattern_budget: "2 * weight ?ps + 1 \<le> ty_fuel (token_name ''if'' # ?ts)"
+    by (simp only: ty_fuel_def weight_def[symmetric] weight_nil_cons weight_append; arith)
+  have pattern: "read_pattern (ty_fuel (token_name ''if'' # ?ts)) tab ?ps = Some (match_pattern_ast p)"
+    by (rule condition_pattern_read[OF pat pattern_budget])
   have branch: "read_if_condition (ty_fuel (token_name ''if'' # ?ts)) tab
       (read_expr (Suc (Suc n)) tab False 0) (read_expr (Suc (Suc n)) tab False (Suc (snd (write_operator OpAnd))))
-      ?ts = Some (EIfLet (parameter_pattern p) (binary_ast guard),Group Curly ?b # ?tail)"
-    using read_grouped_if_let_condition[OF pattern no_equal read binary_tokens_nonempty no_comma] by simp
+      ?ts = Some (EIfLet (match_pattern_ast p) (argument_ast guard),Group Curly ?b # ?tail)"
+    using read_grouped_if_let_condition[OF pattern no_equal condition_argument_tokens[OF cond enough]] by simp
   have block: "read_rust_block (Suc (Suc n)) tab ?b = Some (printed_block_ast yes)"
     by (rule printed_block_fuel_applies[OF yes total])
   have other: "read_if_else (Suc (Suc n)) tab ?tail = Some (map_option printed_else_ast alt,rest)"
@@ -780,7 +769,7 @@ proof -
 qed
 
 lemma if_let_expression_valid:
-  assumes pattern: "parameter_head_valid tab p" and guard: "binary_tree_valid tab guard" and yes: "printed_block_valid tab yes"
+  assumes pattern: "condition_pattern_valid tab p" and guard: "condition_argument_valid tab guard" and yes: "printed_block_valid tab yes"
     and alt: "all_opt (printed_alternate_valid tab) alt"
   shows "printed_control_valid tab (if_let_expression p guard yes alt)"
 proof -
@@ -804,7 +793,7 @@ proof -
       (map_option (expression_text tab 0 \<circ> printed_else_ast) alt) = ?else_text"
     using alt by (cases alt; simp add: all_opt_def alternate_printed; simp add: else_text_def)
   have printed: "expression_text tab precedence ?ast = parenthesize precedence 0 ?text" for precedence
-    using print_binary[OF guard, of 0] print_printed_block[OF yes] print_else
+    using condition_argument_print[OF guard] print_printed_block[OF yes] print_else
     by (simp only: if_let_expression_def printed_block_expression.select_convs expr_node_def
         expression_text.simps expression_kind_text.simps if_let_block_text_def print_if_let_head[OF pattern, symmetric] option.map_comp
         append_assoc append_Cons append_Nil)
@@ -829,16 +818,9 @@ proof -
     using printed_block_fuel[OF yes]
     by (cases "printed_block_content yes = []"; simp add: printed_brace_steps_def braces_def)
   have head_size: "if_let_head_steps p \<le> length (if_let_head_text p)"
-  proof (cases p)
-    case Anonymous
-    then show ?thesis by (simp add: if_let_head_steps_def if_let_head_text_def)
-  next
-    case (Named m s i)
-    show ?thesis unfolding Named
-      by (cases m; simp add: if_let_head_steps_def if_let_head_text_def)
-  qed
+    using condition_pattern_width[OF pattern] by (simp add: if_let_head_steps_def if_let_head_text_def)
   have then_size: "?then_steps \<le> length ?then_text"
-    using head_size then_braces binary_fuel[OF guard, of 0]
+    using head_size then_braces condition_argument_width[OF guard]
     unfolding if_let_block_steps_def if_let_block_text_def parens_def enclosure_def
     by (simp; arith)
   have else_size: "?else_steps \<le> length ?else_text"
@@ -960,103 +942,78 @@ lemma read_if_condition_with_let_chain:
   using assms unfolding read_if_condition_def by (simp add: Let_def del: read_if_chain.simps)
 
 definition chain_clause_prefix_text where
-  "chain_clause_prefix_text p = case_option [] (\<lambda>head. ''let '' @ parameter_head_text head @ '' = '') p"
+  "chain_clause_prefix_text p = case_option [] (\<lambda>head. ''let '' @ match_pattern_text head @ '' = '') p"
 
 definition chain_clause_prefix_tokens where
   "chain_clause_prefix_tokens p = case_option [] (\<lambda>head. token_name ''let'' #
-        parameter_head_tokens head @ [ty_sym ''='']) p"
+        match_pattern_tokens head @ [ty_sym ''='']) p"
 
 definition chain_clause_prefix_steps where
-  "chain_clause_prefix_steps p = case_option 0 (\<lambda>head. 5 + parameter_head_steps head) p"
+  "chain_clause_prefix_steps p = case_option 0 (\<lambda>head. 5 + match_pattern_steps head) p"
 
 definition chain_clause_text where
-  "chain_clause_text x = chain_clause_prefix_text (fst x) @ parens (binary_text 0 (snd x))"
+  "chain_clause_text x = chain_clause_prefix_text (fst x) @ parens (argument_text (snd x))"
 
 definition chain_clause_tokens where
-  "chain_clause_tokens x = chain_clause_prefix_tokens (fst x) @ [Group Round (binary_tokens 0 (snd x))]"
+  "chain_clause_tokens x = chain_clause_prefix_tokens (fst x) @ [Group Round (argument_tokens (snd x))]"
 
 definition chain_clause_steps where
-  "chain_clause_steps x = chain_clause_prefix_steps (fst x) + (2 + binary_steps 0 (snd x))"
+  "chain_clause_steps x = chain_clause_prefix_steps (fst x) + (2 + argument_steps (snd x))"
 
 definition chain_clause_ast where
-  "chain_clause_ast x = (map_option parameter_pattern (fst x), binary_ast (snd x))"
+  "chain_clause_ast x = (map_option match_pattern_ast (fst x), argument_ast (snd x))"
 
 definition chain_clause_valid where
-  "chain_clause_valid tab x = (all_opt (parameter_head_valid tab) (fst x) \<and> binary_tree_valid tab (snd x))"
+  "chain_clause_valid tab x = (all_opt (condition_pattern_valid tab) (fst x) \<and> condition_argument_valid tab (snd x))"
 
 lemma read_canonical_chain_clause:
   assumes clause: "chain_clause_valid tab x" and stop: "stopped_suffix 4 rest"
-    and budget: "4 * weight (binary_tokens 0 (snd x)) + 2 \<le> n"
-    and positive: "0 < p_fuel"
+    and budget: "4 * weight (argument_tokens (snd x)) + 2 \<le> n"
+    and pattern_budget: "2 * weight (chain_clause_tokens x) + 1 \<le> p_fuel"
   shows "read_if_clause p_fuel tab (read_expr (Suc (Suc n)) tab False 4)
           (chain_clause_tokens x @ rest) = Some (chain_clause_ast x,rest)"
 proof -
   obtain p g where x: "x = (p,g)" by (cases x)
-  have valid: "binary_tree_valid tab g" and p: "all_opt (parameter_head_valid tab) p"
+  have valid: "condition_argument_valid tab g" and p: "all_opt (condition_pattern_valid tab) p"
     using clause unfolding x chain_clause_valid_def by simp_all
-  have fuel: "4 * weight (binary_tokens 0 g) + 2 \<le> n" using budget unfolding x by simp
-  have boundary: "operator_boundary 0 []" by simp
-  have e: "read_expr n tab True 0 (binary_tokens 0 g) = Some (binary_ast g,[])"
-    using read_binary_tokens[OF valid fuel boundary] by (simp only: append_Nil2)
-  have nonempty: "binary_tokens 0 g \<noteq> []" by (rule binary_tokens_nonempty)
-  have no_comma: "last (binary_tokens 0 g) \<noteq> ty_sym '',''"
-    using tokens_no_comma[of 0 g] last_in_set[OF nonempty] by metis
+  have fuel: "4 * weight (argument_tokens g) + 2 \<le> n" using budget unfolding x by simp
   show ?thesis
   proof (cases p)
     case None
-    show ?thesis using read_grouped_boolean_chain_clause[OF e nonempty no_comma stop, of p_fuel]
+    show ?thesis using read_grouped_boolean_chain_clause[OF condition_argument_tokens[OF valid fuel] stop, of p_fuel]
       unfolding x None by (simp only: chain_clause_tokens_def chain_clause_prefix_tokens_def chain_clause_ast_def
         fst_conv snd_conv option.case option.map append_Nil append_Cons)
   next
     case (Some head)
-    have valid_head: "parameter_head_valid tab head" using p unfolding Some all_opt_def by simp
-    obtain f where positive: "p_fuel = Suc f" using positive by (cases p_fuel; auto)
-    have pat: "read_pattern p_fuel tab (parameter_head_tokens head) = Some (parameter_pattern head)"
-      unfolding positive by (rule read_parameter_head[OF valid_head])
-    have separator: "ty_sym ''='' \<notin> set (parameter_head_tokens head)"
-    proof (cases head)
-      case Anonymous
-      then show ?thesis by (simp add: ty_sym_def)
-    next
-      case (Named m s i)
-      show ?thesis unfolding Named by (cases m; simp add: ty_sym_def)
-    qed
-    show ?thesis using read_grouped_binding_chain_clause[OF pat separator e nonempty no_comma stop]
+    have valid_head: "condition_pattern_valid tab head" using p unfolding Some all_opt_def by simp
+    have enough: "2 * weight (match_pattern_tokens head) + 1 \<le> p_fuel"
+      using pattern_budget unfolding x Some
+      by (simp only: chain_clause_tokens_def chain_clause_prefix_tokens_def option.case fst_conv snd_conv
+           weight_append weight_nil_cons; arith)
+    have pat: "read_pattern p_fuel tab (match_pattern_tokens head) = Some (match_pattern_ast head)"
+      by (rule condition_pattern_read[OF valid_head enough])
+    have separator: "ty_sym ''='' \<notin> set (match_pattern_tokens head)"
+      by (rule condition_pattern_eq[OF valid_head])
+    show ?thesis using read_grouped_binding_chain_clause[OF pat separator condition_argument_tokens[OF valid fuel] stop]
       unfolding x Some by (simp only: chain_clause_tokens_def chain_clause_prefix_tokens_def chain_clause_ast_def
         fst_conv snd_conv option.case option.map append_Nil append_Cons append_assoc)
   qed
 qed
 
 private lemma scan_let_clause_head:
-  assumes valid: "parameter_head_valid tab p" and after: "\<not> lx_space c"
-  shows "lx_scan ((5 + parameter_head_steps p) + n) ((''let '' @ parameter_head_text p @ '' = '') @ c # rest) a st =
-      lx_scan n (c # rest) (rev (token_name ''let'' # parameter_head_tokens p @ [ty_sym ''='']) @ a) st"
+  assumes valid: "condition_pattern_valid tab p" and after: "\<not> lx_space c"
+  shows "lx_scan ((5 + match_pattern_steps p) + n) ((''let '' @ match_pattern_text p @ '' = '') @ c # rest) a st =
+      lx_scan n (c # rest) (rev (token_name ''let'' # match_pattern_tokens p @ [ty_sym ''='']) @ a) st"
 proof -
   let ?value = "c # rest"
   let ?eq = "'' = '' @ ?value"
-  let ?pattern = "parameter_head_text p @ ?eq"
+  let ?pattern = "match_pattern_text p @ ?eq"
   let ?acc = "token_name ''let'' # a"
-  let ?fuel = "parameter_head_steps p + Suc (Suc (Suc n))"
+  let ?fuel = "match_pattern_steps p + Suc (Suc (Suc n))"
   have ident: "printed_identifier ''let''"
     by (simp add: printed_identifier_def simple_identifier_def lx_name_start_def lx_name_char_def)
   obtain first tail where p: "?pattern = first # tail" and first: "\<not> lx_space first"
-  proof (cases p)
-    case Anonymous
-    show ?thesis by (rule that[of "CHR ''_''" ?eq]; simp add: Anonymous lx_space_def)
-  next
-    case (Named m s i)
-    have name: "printed_identifier s" using valid unfolding Named by simp
-    obtain x xs where sx: "s = x # xs" and x: "\<not> lx_space x"
-      using name by (cases s; auto simp: printed_identifier_def simple_identifier_def lx_name_start_def lx_space_def)
-    show ?thesis
-    proof (cases m)
-      case Shared
-      show ?thesis by (rule that[of x "xs @ ?eq"]; simp add: Named Shared sx x)
-    next
-      case Mut
-      show ?thesis by (rule that[of "CHR ''m''" "''ut '' @ s @ ?eq"]; simp add: Named Mut lx_space_def)
-    qed
-  qed
+    by (rule condition_pattern_first[OF valid])
   have keyword: "lx_scan (Suc (Suc ?fuel)) (''let '' @ ?pattern) a st =
       lx_scan ?fuel ?pattern ?acc st"
   proof -
@@ -1066,13 +1023,13 @@ proof -
     show ?thesis using read unfolding p by (simp only: append_Cons append_Nil scan_space[OF first])
   qed
   have pat: "lx_scan ?fuel ?pattern ?acc st =
-       lx_scan (Suc (Suc (Suc n))) ?eq (rev (parameter_head_tokens p) @ ?acc) st"
-    using scan_parameter_head[OF valid, of "CHR '' ''" "Suc (Suc (Suc n))" "CHR ''='' # CHR '' '' # ?value" ?acc st]
+       lx_scan (Suc (Suc (Suc n))) ?eq (rev (match_pattern_tokens p) @ ?acc) st"
+    using scans[OF condition_pattern_scan[OF valid] space_ending, of "Suc (Suc (Suc n))" "CHR ''='' # CHR '' '' # ?value" ?acc st]
     by (simp only: append_Cons append_Nil simp_thms)
-  have assign: "lx_scan (Suc (Suc (Suc n))) ?eq (rev (parameter_head_tokens p) @ ?acc) st =
-      lx_scan n ?value (ty_sym ''='' # rev (parameter_head_tokens p) @ ?acc) st"
+  have assign: "lx_scan (Suc (Suc (Suc n))) ?eq (rev (match_pattern_tokens p) @ ?acc) st =
+      lx_scan n ?value (ty_sym ''='' # rev (match_pattern_tokens p) @ ?acc) st"
     by (rule scan_assignment_separator[OF after])
-  have steps: "(5 + parameter_head_steps p) + n = Suc (Suc ?fuel)" by arith
+  have steps: "(5 + match_pattern_steps p) + n = Suc (Suc ?fuel)" by arith
   show ?thesis using trans[OF keyword trans[OF pat assign]]
     by (simp only: steps append_assoc append_Cons append_Nil rev_append rev.simps)
 qed
@@ -1083,10 +1040,10 @@ lemma scan_canonical_chain_clause:
        lx_scan n (CHR '' '' # rest) (rev (chain_clause_tokens x) @ a) st"
 proof -
   obtain p g where x: "x = (p,g)" by (cases x)
-  have ready: "binary_tree_valid tab g" and p: "all_opt (parameter_head_valid tab) p"
+  have ready: "condition_argument_valid tab g" and p: "all_opt (condition_pattern_valid tab) p"
     using clause unfolding x chain_clause_valid_def by simp_all
-  let ?guard = "parens (binary_text 0 g) @ CHR '' '' # rest"
-  let ?fuel = "2 + binary_steps 0 g + n"
+  let ?guard = "parens (argument_text g) @ CHR '' '' # rest"
+  let ?fuel = "2 + argument_steps g + n"
   let ?acc = "rev (chain_clause_prefix_tokens p) @ a"
   have head: "lx_scan (chain_clause_prefix_steps p + ?fuel) (chain_clause_prefix_text p @ ?guard) a st =
       lx_scan ?fuel ?guard ?acc st"
@@ -1096,15 +1053,15 @@ proof -
       chain_clause_prefix_tokens_def by (simp del: lx_scan.simps)
   next
     case (Some h)
-    have h: "parameter_head_valid tab h" using p unfolding Some all_opt_def by simp
+    have h: "condition_pattern_valid tab h" using p unfolding Some all_opt_def by simp
     have start: "\<not> lx_space (CHR ''('')" by (simp add: lx_space_def)
-    show ?thesis using scan_let_clause_head[OF h start, of ?fuel "binary_text 0 g @ '')'' @ CHR '' '' # rest" a st]
+    show ?thesis using scan_let_clause_head[OF h start, of ?fuel "argument_text g @ '')'' @ CHR '' '' # rest" a st]
       unfolding Some chain_clause_prefix_steps_def chain_clause_prefix_text_def
         chain_clause_prefix_tokens_def by (simp only: option.case parens_def enclosure_def append_Cons append_Nil append_assoc)
   qed
   have guard: "lx_scan ?fuel ?guard ?acc st =
-      lx_scan n (CHR '' '' # rest) (Group Round (binary_tokens 0 g) # ?acc) st"
-    using scans[OF scans_as_round[OF binary_lexes[OF ready, of 0]] space_ending, of n rest ?acc st]
+      lx_scan n (CHR '' '' # rest) (Group Round (argument_tokens g) # ?acc) st"
+    using scans[OF scans_as_round[OF condition_argument_lexes[OF ready]] space_ending, of n rest ?acc st]
     by (simp only: parens_def enclosure_def append_Cons append_Nil rev.simps add.commute)
   show ?thesis using trans[OF head guard]
     unfolding x chain_clause_steps_def chain_clause_text_def chain_clause_tokens_def
@@ -1205,7 +1162,7 @@ qed
 lemma read_canonical_if_chain:
   assumes forms: "list_all (chain_clause_valid tab) fs" and nonempty: "fs \<noteq> []"
     and budget: "4 * weight (printed_if_chain_tokens fs) + 2 \<le> n"
-    and positive: "0 < p_fuel" and length: "length fs \<le> k"
+    and pattern_budget: "2 * weight (printed_if_chain_tokens fs) + 1 \<le> p_fuel" and length: "length fs \<le> k"
   shows "read_if_chain k (read_if_clause p_fuel tab (read_expr (Suc (Suc n)) tab False 4))
       (printed_if_chain_tokens fs @ Group Curly body # rest) =
       Some (map chain_clause_ast fs,Group Curly body # rest)"
@@ -1226,11 +1183,12 @@ proof -
     have piece: "chain_clause_tokens form \<in> set (map chain_clause_tokens fs)" using f(1) by auto
     have mass: "weight (chain_clause_tokens form) \<le> weight (printed_if_chain_tokens fs)"
       unfolding printed_if_chain_tokens_def by (rule weight_join_contains[OF piece])
-    have bound: "weight (binary_tokens 0 (snd form)) \<le> weight (chain_clause_tokens form)"
+    have bound: "weight (argument_tokens (snd form)) \<le> weight (chain_clause_tokens form)"
       unfolding chain_clause_tokens_def by (simp only: weight_append group_token_count weight_nil_cons; arith)
-    have fuel: "4 * weight (binary_tokens 0 (snd form)) + 2 \<le> n" using budget mass bound by arith
+    have fuel: "4 * weight (argument_tokens (snd form)) + 2 \<le> n" using budget mass bound by arith
+    have pat_fuel: "2 * weight (chain_clause_tokens form) + 1 \<le> p_fuel" using pattern_budget mass by arith
     show "?reader (ts @ tail) = Some (node,tail)"
-      using read_canonical_chain_clause[OF valid stop fuel positive] unfolding f(2,3) .
+      using read_canonical_chain_clause[OF valid stop fuel pat_fuel] unfolding f(2,3) .
   qed
 qed
 
@@ -1341,7 +1299,8 @@ proof -
   have enough: "4 * weight ?condition + 2 \<le> n" and total: "4 * weight ?yes + 4 \<le> Suc (Suc n)"
     using budget unfolding mass fuel by (simp only: add_mult_distrib2; arith)+
   have nonempty: "fs \<noteq> []" using forms(2) by auto
-  have positive: "0 < ?pattern_fuel" by (simp add: ty_fuel_def)
+  have positive: "2 * weight ?condition + 1 \<le> ?pattern_fuel"
+    by (simp only: ty_fuel_def weight_def[symmetric] weight_nil_cons weight_append; arith)
   have size: "length fs \<le> Suc (length ?tokens)" using canonical_if_chain_count[of fs] by simp
   have chain: "read_if_chain (Suc (length ?tokens))
       (read_if_clause ?pattern_fuel tab (read_expr (Suc (Suc n)) tab False 4)) ?tokens =
@@ -1380,22 +1339,22 @@ private lemma chain_clause_layout:
   shows "if_clause_text tab (map_prod id (expression_text tab 0) (chain_clause_ast f)) = chain_clause_text f"
 proof -
   obtain p guard where f: "f = (p,guard)" by (cases f)
-  have guard: "binary_tree_valid tab guard" and pattern: "all_opt (parameter_head_valid tab) p"
+  have guard: "condition_argument_valid tab guard" and pattern: "all_opt (condition_pattern_valid tab) p"
     using assms unfolding f chain_clause_valid_def by simp_all
   show ?thesis
   proof (cases p)
     case None
     then show ?thesis unfolding f by (simp add: chain_clause_ast_def if_clause_text_def chain_clause_text_def
-         chain_clause_prefix_text_def print_binary[OF guard])
+         chain_clause_prefix_text_def condition_argument_print[OF guard])
   next
     case (Some head)
-    have valid: "parameter_head_valid tab head" using pattern unfolding Some all_opt_def by simp
-    have layout: "''let '' @ pattern_text tab (parameter_pattern head) @ '' = '' =
-        ''let '' @ parameter_head_text head @ '' = ''"
+    have valid: "condition_pattern_valid tab head" using pattern unfolding Some all_opt_def by simp
+    have layout: "''let '' @ pattern_text tab (match_pattern_ast head) @ '' = '' =
+        ''let '' @ match_pattern_text head @ '' = ''"
       using print_if_let_head[OF valid] by (simp add: if_let_head_text_def)
     show ?thesis unfolding f Some
       by (simp only: chain_clause_ast_def if_clause_text_def chain_clause_text_def chain_clause_prefix_text_def
-          fst_conv snd_conv option.map option.case prod.case map_prod_simp id_apply layout print_binary[OF guard])
+          fst_conv snd_conv option.map option.case prod.case map_prod_simp id_apply layout condition_argument_print[OF guard])
   qed
 qed
 
@@ -1404,7 +1363,7 @@ private lemma chain_clause_steps_bound:
   shows "chain_clause_steps f \<le> length (chain_clause_text f)"
 proof -
   obtain p guard where f: "f = (p,guard)" by (cases f)
-  have guard: "binary_tree_valid tab guard" and pattern: "all_opt (parameter_head_valid tab) p"
+  have guard: "condition_argument_valid tab guard" and pattern: "all_opt (condition_pattern_valid tab) p"
     using assms unfolding f chain_clause_valid_def by simp_all
   have prefix: "chain_clause_prefix_steps p \<le> length (chain_clause_prefix_text p)"
   proof (cases p)
@@ -1412,17 +1371,11 @@ proof -
     then show ?thesis by (simp add: chain_clause_prefix_steps_def chain_clause_prefix_text_def)
   next
     case (Some head)
-    have bound: "chain_clause_prefix_steps (Some head) \<le> length (chain_clause_prefix_text (Some head))"
-    proof (cases head)
-      case Anonymous
-      then show ?thesis by (simp add: chain_clause_prefix_steps_def chain_clause_prefix_text_def)
-    next
-      case (Named mut name id)
-      then show ?thesis by (cases mut; simp add: chain_clause_prefix_steps_def chain_clause_prefix_text_def)
-    qed
-    show ?thesis unfolding Some by (rule bound)
+    have valid: "condition_pattern_valid tab head" using pattern unfolding Some all_opt_def by simp
+    show ?thesis unfolding Some using condition_pattern_width[OF valid]
+      by (simp add: chain_clause_prefix_steps_def chain_clause_prefix_text_def)
   qed
-  show ?thesis using prefix binary_fuel[OF guard, of 0] unfolding f
+  show ?thesis using prefix condition_argument_width[OF guard] unfolding f
     by (simp add: chain_clause_steps_def chain_clause_text_def parens_def enclosure_def; arith)
 qed
 

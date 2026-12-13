@@ -192,7 +192,7 @@ proof -
   have valid: "binary_tree_valid fixed_table ?tree" by (induction q; simp_all)
   have block: "binary_block_valid fixed_table [] (Some ?tree)"
     using valid by (simp add: binary_block_valid_def)
-  let ?form = "FunctionForm [] Priv ''f'' 7 [] None (ordinary_printed_block [] (Some ?tree))"
+  let ?form = "FunctionForm [] Priv ''f'' 7 [] [] None [] (ordinary_printed_block [] (Some ?tree))"
   have eligible: "list_all (item_form_valid fixed_table) [?form]"
     using table_reference ordinary_printed_block_valid[OF block]
     by (simp add: item_name_valid_def printed_identifier_def simple_identifier_def
@@ -203,7 +203,7 @@ proof -
   have names: "list_all (\<lambda>s. symbol fixed_table s \<noteq> None)
     ([] # concat (map token_names (module_attribute_tokens [] @ concat (map item_form_tokens [?form]))))"
     using table_reference table_names known
-    by (simp add: module_attribute_tokens_def qualified_printed_function_tokens_def printed_body_function_tokens_def ordinary_printed_block_def
+    by (simp add: module_attribute_tokens_def generic_qualified_printed_function_tokens_def generic_printed_body_function_tokens_def ordinary_printed_block_def
         function_prefix_tokens_def outer_attribute_tokens_def function_parameter_tokens_def return_form_tokens_def)
   have "parse_module fixed_table (print_module fixed_table (function_module 7 (binary_ast ?tree))) =
       Some (fixed_table, function_module 7 (binary_ast ?tree))"

@@ -1,5 +1,5 @@
 theory Roundtrip_Or_Patterns
-  imports Roundtrip_Wrapped_Patterns
+  imports Roundtrip_Constructor_Patterns Roundtrip_Associated_Patterns
 begin
 
 context begin
@@ -67,7 +67,7 @@ definition nested_pattern_steps where
   "nested_pattern_steps f =
     (if is_or_pattern (match_pattern_ast f) then match_pattern_steps f + 2 else match_pattern_steps f)"
 
-private lemma nested_pattern_print:
+lemma nested_pattern_print:
   assumes "match_rendered_pattern_valid tab f"
   shows "pattern_text_in tab True (match_pattern_ast f) = nested_pattern_text f"
 proof -
@@ -77,19 +77,19 @@ proof -
     by (cases "match_pattern_ast f"; simp add: Let_def)
 qed
 
-private lemma nested_pattern_read:
+lemma nested_pattern_read:
   assumes valid: "match_rendered_pattern_valid tab f" and piece: "comma_pattern_piece f"
-    and fuel: "weight (nested_pattern_tokens f) + 1 \<le> n"
+    and fuel: "2 * weight (nested_pattern_tokens f) + 1 \<le> n"
   shows "read_pattern n tab (nested_pattern_tokens f) = Some (match_pattern_ast f)"
 proof -
-  have read: "\<forall>k. weight (match_pattern_tokens f) + 1 \<le> k \<longrightarrow>
+  have read: "\<forall>k. 2 * weight (match_pattern_tokens f) + 1 \<le> k \<longrightarrow>
     read_pattern k tab (match_pattern_tokens f) = Some (match_pattern_ast f)"
     using valid[unfolded match_rendered_pattern_valid_def, THEN conjunct2, THEN conjunct2, THEN conjunct2,
         THEN conjunct2, THEN conjunct2, THEN conjunct2, THEN conjunct2] .
   show ?thesis
   proof (cases "is_or_pattern (match_pattern_ast f)")
   case False
-  have enough: "weight (match_pattern_tokens f) + 1 \<le> n" using fuel unfolding nested_pattern_tokens_def if_not_P[OF False] .
+  have enough: "2 * weight (match_pattern_tokens f) + 1 \<le> n" using fuel unfolding nested_pattern_tokens_def if_not_P[OF False] .
   show ?thesis unfolding nested_pattern_tokens_def if_not_P[OF False]
     by (rule read[rule_format, OF enough])
 next
@@ -97,9 +97,9 @@ next
   let ?inner = "match_pattern_tokens f"
   have n_positive: "0 < n" using fuel by arith
   then obtain k where n: "n = Suc k" by (cases n; auto)
-  have inner: "weight ?inner + 1 \<le> k"
+  have inner: "2 * weight ?inner + 1 \<le> k"
     using fuel unfolding nested_pattern_tokens_def if_P[OF True] n
-    by (simp add: weight_def group_token_count)
+    by (simp add: weight_def group_token_count; arith)
   have inside: "read_pattern k tab ?inner = Some (match_pattern_ast f)" by (rule read[rule_format, OF inner])
   have csv: "ty_parts (ty_sym '','') ?inner = [?inner]"
   proof -
@@ -116,7 +116,7 @@ next
   qed
 qed
 
-private lemma nested_pattern_scan:
+lemma nested_pattern_scan:
   assumes valid: "match_rendered_pattern_valid tab f"
   shows "scans_as (nested_pattern_steps f) (nested_pattern_text f) (nested_pattern_tokens f)"
 proof -
@@ -126,19 +126,19 @@ proof -
     using bare scans_as_round[OF bare] by (cases "is_or_pattern (match_pattern_ast f)"; simp add: parens_def enclosure_def)
 qed
 
-private lemma nested_pattern_start:
+lemma nested_pattern_start:
   assumes valid: "match_rendered_pattern_valid tab f"
   shows "\<exists>c cs. nested_pattern_text f = c # cs \<and> \<not> lx_space c"
   using valid unfolding nested_pattern_text_def match_rendered_pattern_valid_def
   by (cases "is_or_pattern (match_pattern_ast f)"; auto simp: parens_def enclosure_def lx_space_def)
 
-private lemma nested_pattern_steps_bound:
+lemma nested_pattern_steps_bound:
   assumes valid: "match_rendered_pattern_valid tab f"
   shows "nested_pattern_steps f \<le> length (nested_pattern_text f)"
   using valid unfolding nested_pattern_steps_def nested_pattern_text_def match_rendered_pattern_valid_def
   by (cases "is_or_pattern (match_pattern_ast f)"; simp add: parens_def enclosure_def)
 
-private lemma nested_pattern_known:
+lemma nested_pattern_known:
   "printed_token_names_known tab (match_pattern_tokens f) \<Longrightarrow>
     printed_token_names_known tab (nested_pattern_tokens f)"
   unfolding nested_pattern_tokens_def printed_token_names_known_def
@@ -238,13 +238,13 @@ lemma read_printed_or_pattern:
     and alternatives: "1 < length fs"
     and inside: "\<And>f. f \<in> set fs \<Longrightarrow>
          \<not> is_or_pattern (match_pattern_ast f) \<Longrightarrow> ty_sym ''|'' \<notin> set (match_pattern_tokens f)"
-    and fuel: "weight (match_pattern_tokens (printed_or_pattern fs)) + 1 \<le> n"
+    and fuel: "2 * weight (match_pattern_tokens (printed_or_pattern fs)) + 1 \<le> n"
   shows "read_pattern n tab (match_pattern_tokens (printed_or_pattern fs)) = Some (match_pattern_ast (printed_or_pattern fs))"
 proof -
   let ?chunks = "map nested_pattern_tokens fs"
   have n_positive: "0 < n" using fuel by arith
   then obtain k where n: "n = Suc k" by (cases n; auto)
-  have budget: "weight (join_tokens (ty_sym ''|'') ?chunks) \<le> k"
+  have budget: "2 * weight (join_tokens (ty_sym ''|'') ?chunks) \<le> k"
     using fuel unfolding n printed_or_pattern_def match_rendered_pattern.select_convs by simp
   have child: "match_rendered_pattern_valid tab f" and piece: "comma_pattern_piece f" if "f \<in> set fs" for f
     using valid pieces that unfolding list_all_iff by blast+
@@ -258,8 +258,8 @@ proof -
     proof (intro ballI)
       fix f assume f: "f \<in> set fs"
       have occurrence: "nested_pattern_tokens f \<in> set ?chunks" using f by simp
-      have cost: "weight (nested_pattern_tokens f) + 1 \<le> k"
-        using weight_join_contains_with_separator[OF occurrence enough] budget by (rule order_trans)
+      have cost: "2 * weight (nested_pattern_tokens f) + 1 \<le> k"
+        using weight_join_contains_with_separator[OF occurrence enough] budget by arith
       show "read_pattern k tab (nested_pattern_tokens f) = Some (match_pattern_ast f)"
         by (rule nested_pattern_read[OF child[OF f] piece[OF f] cost])
     qed
@@ -281,7 +281,7 @@ private lemma joined_pattern_marker_absent:
   shows "marker \<notin> set (join_tokens (ty_sym ''|'') chunks)"
   using assms by (induction chunks; simp)
 
-private lemma nested_pattern_comma:
+lemma nested_pattern_comma:
   "comma_pattern_piece f \<Longrightarrow> opaque_angle_chunk (ty_sym '','') 0 (nested_pattern_tokens f)"
   unfolding nested_pattern_tokens_def comma_pattern_piece_def
   by (cases "is_or_pattern (match_pattern_ast f)"; auto intro: opaque_angle_chunk_with_atom simp: ty_sym_def)
@@ -364,8 +364,19 @@ proof -
     using nested_pattern_shape[OF piece inside[OF first]] by blast
   have nonempty: "join_tokens (ty_sym ''|'') ?chunks \<noteq> []"
     unfolding fs using first_child by simp
+  have children: "list_all binder_separators_clear ?chunks"
+  proof -
+    have "binder_separators_clear (nested_pattern_tokens f)" if "comma_pattern_piece f" for f
+      using that unfolding nested_pattern_tokens_def comma_pattern_piece_def
+      by (cases "is_or_pattern (match_pattern_ast f)"; simp add: binder_separators_clear_def ty_sym_def)
+    then show ?thesis using assms(1) by (auto simp: list_all_iff)
+  qed
+  have clear: "binder_separators_clear (join_tokens (ty_sym ''|'') ?chunks)"
+    unfolding binder_separators_clear_def
+    by (intro conjI joined_pattern_marker_absent; use children in
+         \<open>auto simp: list_all_iff binder_separators_clear_def ty_sym_def\<close>)
   show ?thesis unfolding comma_pattern_piece_def printed_or_pattern_def match_rendered_pattern.select_convs
-    using nonempty joined[OF opaque] by (simp only: is_or_pattern.simps; blast)
+    using clear nonempty joined[OF opaque] by (simp only: is_or_pattern.simps; blast)
 qed
 
 lemma printed_or_pattern_names:
@@ -433,18 +444,17 @@ qed
 private lemma certify_source_or_members:
   assumes parsed: "ty_map_options (read_pattern n tab) (split_delimited (ty_sym ''|'') tokens) = Some ps"
     and alternatives: "1 < length ps" and known: "list_all (source_token_valid tab) tokens"
-    and scope: "list_all allowed ps"
-    and child: "\<And>us p. list_all (source_token_valid tab) us \<Longrightarrow> allowed p \<Longrightarrow>
+    and child: "\<And>us p. list_all (source_token_valid tab) us \<Longrightarrow>
         read_pattern n tab us = Some p \<Longrightarrow> \<exists>f. certified_pattern_piece tab f p"
   shows "\<exists>f. certified_pattern_piece tab f (POr ps)"
 proof -
   let ?check = "\<lambda>f. match_rendered_pattern_valid tab f \<and> printed_token_names_known tab (match_pattern_tokens f) \<and> comma_pattern_piece f"
   have forms: "\<exists>fs. list_all ?check fs \<and> map match_pattern_ast fs = ps"
-  proof (rule shaped_reader_list_images[OF parsed source_alternative_pieces[OF known] scope])
+  proof (rule reader_list_images[OF parsed source_alternative_pieces[OF known]])
     fix us p
-    assume us: "list_all (source_token_valid tab) us" and p: "allowed p" and read: "read_pattern n tab us = Some p"
+    assume us: "list_all (source_token_valid tab) us" and read: "read_pattern n tab us = Some p"
     show "\<exists>f. ?check f \<and> match_pattern_ast f = p"
-      using child[OF us p read] unfolding certified_pattern_piece_def by blast
+      using child[OF us read] unfolding certified_pattern_piece_def by blast
   qed
   obtain fs where fs: "list_all ?check fs" "map match_pattern_ast fs = ps" using forms by blast
   have valid: "list_all (match_rendered_pattern_valid tab) fs"
@@ -476,25 +486,54 @@ proof -
   have bar: "ty_sym ''|'' \<notin> set (range_pattern_tokens lo kind hi)"
     by (cases lo; cases hi; cases kind; auto simp: range_pattern_tokens_def integer_endpoint_tokens_def ty_sym_def
        split: lit.splits if_splits)
+  have end_clear: "binder_separators_clear (case_option [] integer_endpoint_tokens l)" for l
+    by (cases l; auto simp: binder_separators_clear_def integer_endpoint_tokens_def ty_sym_def split: lit.splits if_splits)
+  have clear: "binder_separators_clear (range_pattern_tokens lo kind hi)"
+    using end_clear[of lo] end_clear[of hi]
+    by (cases kind; simp add: binder_separators_clear_def range_pattern_tokens_def ty_sym_def)
   show ?thesis unfolding comma_pattern_piece_def printed_integer_range_form_def match_rendered_pattern.select_convs
-    using comma bar by (auto intro: flat_chunk_angle_opaque simp: range_pattern_tokens_def)
+    using clear comma bar by (auto intro: flat_chunk_angle_opaque simp: range_pattern_tokens_def)
 qed
 
-fun source_match_pattern where
-  "source_match_pattern (PTuple ps) = (ps \<noteq> [] \<and> list_all source_match_pattern ps)"
-| "source_match_pattern (POr ps) = (1 < length ps \<and> list_all source_match_pattern ps)"
-| "source_match_pattern (PRef _ p) = source_match_pattern p"
-| "source_match_pattern (PAt _ x p) = ((\<exists>i. x = Raw i) \<and> source_match_pattern p)"
-| "source_match_pattern (PRange _ _ _) = True"
-| "source_match_pattern (PLit _) = True"
-| "source_match_pattern p = source_binding_pattern p"
+private lemma range_pattern_boundary:
+  assumes valid: "supported_integer_range lo kind hi"
+  shows "binder_pattern_form (printed_integer_range_form lo kind hi)"
+proof -
+  have lo: "all_opt integer_endpoint lo" and hi: "all_opt integer_endpoint hi"
+    using valid unfolding supported_integer_range_def by blast+
+  have head: "binder_front (pattern_text initial_symtab (PRange lo kind hi))"
+  proof (cases lo)
+    case None
+    then show ?thesis unfolding printed_integer_range_text optional_endpoint_text_def
+      by (cases kind; simp add: binder_front_def)
+  next
+    case (Some l)
+    have endpoint: "integer_endpoint l" using lo unfolding Some by (simp add: all_opt_def)
+    obtain c cs where first: "literal_text l = c # cs" "c \<noteq> CHR ''|''" "c \<noteq> CHR ''=''"
+      by (rule first_range_endpoint[OF endpoint]; simp)
+    show ?thesis unfolding printed_integer_range_text Some
+      by (simp add: first optional_endpoint_text_def binder_front_def)
+  qed
+  have endpoint: "flat_chunk (ty_sym '':'') (case_option [] integer_endpoint_tokens l)" for l
+    by (cases l; auto simp: flat_chunk_def integer_endpoint_tokens_def ty_sym_def split: lit.splits if_splits)
+  have colon: "opaque_angle_chunk (ty_sym '':'') 0 (range_pattern_tokens lo kind hi)"
+    using endpoint[of lo] endpoint[of hi] unfolding range_pattern_tokens_def
+    by (intro flat_chunk_angle_opaque; cases kind; simp add: flat_chunk_def list_all_append ty_sym_def)
+  have scan: "scans_at_binder_separator (printed_integer_range_steps lo hi)
+      (pattern_text initial_symtab (PRange lo kind hi)) (range_pattern_tokens lo kind hi)"
+    unfolding scans_at_binder_separator_def
+    by (intro allI impI; rule scan_printed_integer_range[OF lo hi]; auto simp: range_boundary_def)
+  show ?thesis using head colon scan unfolding binder_pattern_form_def printed_integer_range_form_def by simp
+qed
 
 private lemma source_match_pattern_leaf:
   assumes parsed: "read_pattern n tab tokens = Some p"
     and source: "list_all (source_token_valid tab) tokens"
-    and scope: "source_match_pattern p"
     and not_tuple: "\<And>ps. p \<noteq> PTuple ps" and not_or: "\<And>ps. p \<noteq> POr ps"
     and not_wrapper: "\<not> ((\<exists>m q. p = PRef m q) \<or> (\<exists>m x q. p = PAt m x q))"
+    and not_constructor: "\<And>q args. p \<noteq> PCtor q args"
+    and not_record: "\<And>q fields rest. p \<noteq> PStruct q fields rest"
+    and not_assoc: "\<And>q args i. p \<noteq> PAssocUnit q args i"
   shows "\<exists>f. certified_pattern_piece tab f p"
 proof (cases "source_binding_pattern p")
   case True
@@ -502,15 +541,22 @@ proof (cases "source_binding_pattern p")
     "printed_token_names_known tab (binding_pattern_tokens f)"
     using read_source_binding_pattern[OF parsed source True] by blast
   have bar_reflexive: "ty_same_atom (ty_sym ''|'') (ty_sym ''|'')" by (simp add: ty_sym_def)
+  have clear: "binder_separators_clear (binding_pattern_tokens f)"
+    using binding_pattern_flat[of "'';''" f] binding_pattern_flat[of "''=''" f] binding_pattern_flat[of "'':''" f]
+      binding_pattern_flat[of "''=>''" f]
+    by (auto simp: binder_separators_clear_def flat_chunk_def list_all_iff ty_sym_def)
   have piece: "comma_pattern_piece (match_binding_pattern f)"
-    using binding_pattern_flat[of "'',''" f] binding_pattern_flat[of "''|''" f] binding_pattern_nonempty[of f] bar_reflexive
+    using binding_pattern_flat[of "'',''" f] binding_pattern_flat[of "''|''" f] binding_pattern_nonempty[of f] bar_reflexive clear
     unfolding comma_pattern_piece_def match_binding_pattern_def match_rendered_pattern.select_convs
     by (auto intro: flat_chunk_angle_opaque simp: flat_chunk_def list_all_iff)
-  show ?thesis using match_binding_pattern_valid[OF f(1)] f(2,3) piece
+  have open_head: "\<not> needs_binder_boundary p" using True not_tuple not_wrapper not_constructor not_record not_assoc by (cases p; auto)
+  show ?thesis using match_binding_pattern_valid[OF f(1)] f(2,3) piece open_head
     unfolding certified_pattern_piece_def by (intro exI[of _ "match_binding_pattern f"]; simp add: match_binding_pattern_def)
 next
   case False
-  from scope False not_tuple not_or not_wrapper consider
+  have variable: "source_binding_pattern p" if "p = PVar m x" for m x
+    using source_pattern_is_source_binding[OF parsed[unfolded that]] unfolding that by simp
+  from variable False not_tuple not_or not_wrapper not_constructor not_record not_assoc consider
     (Range) lo kind hi where "p = PRange lo kind hi"
   | (Literal) l where "p = PLit l"
     by (cases p; auto)
@@ -520,19 +566,18 @@ next
     have valid: "supported_integer_range lo kind hi"
       by (rule source_pattern_range_supported[OF parsed[unfolded Range]])
     show ?thesis unfolding certified_pattern_piece_def Range
-      using integer_range_form_valid[OF valid] integer_range_form_names_known[OF valid] range_pattern_comma_piece[of lo kind hi]
+      using range_pattern_boundary[OF valid] integer_range_form_valid[OF valid] integer_range_form_names_known[OF valid] range_pattern_comma_piece[of lo kind hi]
       by (intro exI[of _ "printed_integer_range_form lo kind hi"]; simp add: printed_integer_range_form_def)
   next
     case (Literal l)
     show ?thesis using read_source_literal_pattern[OF parsed[unfolded Literal] source]
-      unfolding Literal certified_pattern_piece_def by blast
+      unfolding Literal certified_pattern_piece_def by simp
   qed
 qed
 
-private lemma source_match_pattern_witness:
+lemma source_match_pattern_witness:
   assumes parsed: "read_pattern n tab tokens = Some p"
     and source: "list_all (source_token_valid tab) tokens"
-    and scope: "source_match_pattern p"
   shows "\<exists>f. certified_pattern_piece tab f p"
   using assms
 proof (induction n arbitrary: p tokens)
@@ -540,89 +585,124 @@ proof (induction n arbitrary: p tokens)
   then show ?case by simp
 next
   case (Suc n)
-  show ?case
-  proof (cases "(\<exists>m q. p = PRef m q) \<or> (\<exists>m x q. p = PAt m x q)")
-    case True
-    have ref: "p = PRef m q \<Longrightarrow> source_match_pattern q" for m q using Suc.prems(3) by simp
-    have bind: "p = PAt m x q \<Longrightarrow> source_match_pattern q" for m x q using Suc.prems(3) by simp
-    show ?thesis
-      by (rule certify_source_pattern_wrapper[where scope=source_match_pattern, OF Suc.prems(1,2) True ref bind Suc.prems(3) Suc.IH])
+  consider (Associated) q args i where "p = PAssocUnit q args i"
+    | (Record) q fs rest where "p = PStruct q fs rest"
+    | (Constructor) q args where "p = PCtor q args"
+    | (Wrapper) "(\<exists>m q. p = PRef m q) \<or> (\<exists>m x q. p = PAt m x q)"
+    | (Alternatives) ps where "p = POr ps"
+    | (Tuple) ps where "p = PTuple ps"
+    | (Leaf) "\<And>ps. p \<noteq> PTuple ps" "\<And>ps. p \<noteq> POr ps"
+        "\<not> ((\<exists>m q. p = PRef m q) \<or> (\<exists>m x q. p = PAt m x q))"
+        "\<And>q args. p \<noteq> PCtor q args" "\<And>q fs rest. p \<noteq> PStruct q fs rest"
+        "\<And>q args i. p \<noteq> PAssocUnit q args i"
+    by (cases p; blast)
+  then show ?case
+  proof cases
+    case (Associated q args i)
+    show ?thesis unfolding Associated
+    proof (rule certify_source_associated_pattern[OF Suc.prems(1)[unfolded Associated] Suc.prems(2)])
+      fix inner
+      assume read: "read_pattern n tab inner = Some (PAssocUnit q args i)"
+        and source: "list_all (source_token_valid tab) inner"
+      show "\<exists>f. certified_pattern_piece tab f (PAssocUnit q args i)"
+        by (rule Suc.IH[OF read source])
+    qed
   next
-    case False
-    note no_wrapper = False
-    show ?thesis
-    proof (cases "\<exists>ps. p = PTuple ps")
-      case False
-      note not_tuple = False
-      show ?thesis
-      proof (cases "\<exists>ps. p = POr ps")
-        case False
-        show ?thesis using source_match_pattern_leaf[OF Suc.prems] not_tuple False no_wrapper by blast
-      next
-        case True
-        obtain ps where p: "p = POr ps" using True by blast
-        have children: "list_all source_match_pattern ps" using Suc.prems(3) unfolding p by simp
-        from read_or_pattern_origin[OF Suc.prems(1)[unfolded p]] consider
-          (Grouped) ts where "tokens = [Group Round ts]" "read_pattern n tab ts = Some p"
-        | (Alternatives) "1 < length ps"
-            "ty_map_options (read_pattern n tab) (split_delimited (ty_sym ''|'') tokens) = Some ps"
-          unfolding p by blast
-        then show ?thesis
-        proof cases
-          case (Grouped ts)
-          have source: "list_all (source_token_valid tab) ts"
-            using Suc.prems(2) unfolding Grouped(1) by (simp add: source_token_valid_def list_all_iff)
-          show ?thesis by (rule Suc.IH[OF Grouped(2) source Suc.prems(3)])
-        next
-          case Alternatives
-          show ?thesis unfolding p
-          proof (rule certify_source_or_members[OF Alternatives(2,1) Suc.prems(2) children])
-            fix us child
-            assume us: "list_all (source_token_valid tab) us" and allowed: "source_match_pattern child"
-              and child: "read_pattern n tab us = Some child"
-            show "\<exists>f. certified_pattern_piece tab f child"
-              by (rule Suc.IH[OF child us allowed])
-          qed
-        qed
-      qed
+    case (Record q fs rest)
+    show ?thesis unfolding Record
+    proof (rule certify_source_record_pattern[OF Suc.prems(1)[unfolded Record] Suc.prems(2)])
+      fix inside
+      assume read: "read_pattern n tab inside = Some (PStruct q fs rest)"
+        and src: "list_all (source_token_valid tab) inside"
+      show "\<exists>f. certified_pattern_piece tab f (PStruct q fs rest)"
+        by (rule Suc.IH[OF read src])
     next
-      case True
-      obtain ps where p: "p = PTuple ps" using True by blast
-      have ps: "ps \<noteq> []" "list_all source_match_pattern ps" using Suc.prems(3) unfolding p by simp_all
-      from read_tuple_pattern_origin[OF Suc.prems(1)[unfolded p]] consider
-        (Grouped) ts where "tokens = [Group Round ts]" "read_pattern n tab ts = Some p"
-      | (Tuple) ts where "tokens = [Group Round ts]" "ty_map_options (read_pattern n tab) (ty_csv ts) = Some ps"
-        unfolding p by blast
-      then show ?thesis
-      proof cases
-        case (Grouped ts)
-        have source: "list_all (source_token_valid tab) ts"
-          using Suc.prems(2) unfolding Grouped(1) by (simp add: source_token_valid_def list_all_iff)
-        show ?thesis by (rule Suc.IH[OF Grouped(2) source Suc.prems(3)])
-      next
-        case (Tuple ts)
-        have source: "list_all (source_token_valid tab) ts"
-          using Suc.prems(2) unfolding Tuple(1) by (simp add: source_token_valid_def list_all_iff)
-        show ?thesis unfolding p
-        proof (rule certify_source_tuple_members[OF Tuple(2) source ps(2,1)])
-          fix us child
-          assume us: "list_all (source_token_valid tab) us" and allowed: "source_match_pattern child"
-            and child: "read_pattern n tab us = Some child"
-          show "\<exists>f. certified_pattern_piece tab f child"
-            by (rule Suc.IH[OF child us allowed])
-        qed
+      fix input sub
+      assume read: "read_pattern n tab input = Some sub"
+        and src: "list_all (source_token_valid tab) input"
+      show "\<exists>f. certified_pattern_piece tab f sub"
+        by (rule Suc.IH[OF read src])
+    qed
+  next
+    case (Constructor q args)
+    show ?thesis unfolding Constructor
+    proof (rule certify_source_constructor_pattern[OF Suc.prems(1)[unfolded Constructor] Suc.prems(2)])
+      fix inside
+      assume read: "read_pattern n tab inside = Some (PCtor q args)"
+        and src: "list_all (source_token_valid tab) inside"
+      show "\<exists>f. certified_pattern_piece tab f (PCtor q args)"
+        by (rule Suc.IH[OF read src])
+    next
+      fix input sub
+      assume read: "read_pattern n tab input = Some sub"
+        and src: "list_all (source_token_valid tab) input"
+      show "\<exists>f. certified_pattern_piece tab f sub"
+        by (rule Suc.IH[OF read src])
+    qed
+  next
+    case Wrapper
+    show ?thesis
+      by (rule certify_source_pattern_wrapper[OF Suc.prems Wrapper Suc.IH])
+  next
+    case (Alternatives ps)
+    from read_or_pattern_origin[OF Suc.prems(1)[unfolded Alternatives]] consider
+      (Grouped) ts where "tokens = [Group Round ts]" "read_pattern n tab ts = Some p"
+    | (Parsed) "1 < length ps"
+        "ty_map_options (read_pattern n tab) (split_delimited (ty_sym ''|'') tokens) = Some ps"
+      unfolding Alternatives by blast
+    then show ?thesis
+    proof cases
+      case (Grouped ts)
+      have source: "list_all (source_token_valid tab) ts"
+        using Suc.prems(2) unfolding Grouped(1) by (simp add: source_token_valid_def list_all_iff)
+      show ?thesis by (rule Suc.IH[OF Grouped(2) source])
+    next
+      case Parsed
+      show ?thesis unfolding Alternatives
+      proof (rule certify_source_or_members[OF Parsed(2,1) Suc.prems(2)])
+        fix us child
+        assume us: "list_all (source_token_valid tab) us"
+          and child: "read_pattern n tab us = Some child"
+        show "\<exists>f. certified_pattern_piece tab f child" by (rule Suc.IH[OF child us])
       qed
     qed
+  next
+    case (Tuple ps)
+    from read_tuple_pattern_origin[OF Suc.prems(1)[unfolded Tuple]] consider
+      (Grouped) ts where "tokens = [Group Round ts]" "read_pattern n tab ts = Some p"
+    | (Parsed) ts where "tokens = [Group Round ts]" "ty_map_options (read_pattern n tab) (ty_csv ts) = Some ps" "ts \<noteq> []"
+      unfolding Tuple by blast
+    then show ?thesis
+    proof cases
+      case (Grouped ts)
+      have source: "list_all (source_token_valid tab) ts"
+        using Suc.prems(2) unfolding Grouped(1) by (simp add: source_token_valid_def list_all_iff)
+      show ?thesis by (rule Suc.IH[OF Grouped(2) source])
+    next
+      case (Parsed ts)
+      have source: "list_all (source_token_valid tab) ts"
+        using Suc.prems(2) unfolding Parsed(1) by (simp add: source_token_valid_def list_all_iff)
+      have nonempty: "ps \<noteq> []" by (rule nonempty_pattern_components[OF Parsed(2,3)])
+      show ?thesis unfolding Tuple
+      proof (rule certify_source_tuple_members[OF Parsed(2) source nonempty])
+        fix us child
+        assume us: "list_all (source_token_valid tab) us"
+          and child: "read_pattern n tab us = Some child"
+        show "\<exists>f. certified_pattern_piece tab f child" by (rule Suc.IH[OF child us])
+      qed
+    qed
+  next
+    case Leaf
+    show ?thesis by (rule source_match_pattern_leaf[OF Suc.prems Leaf])
   qed
 qed
 
 lemma read_source_match_pattern:
   assumes parsed: "read_pattern n tab tokens = Some p"
     and source: "list_all (source_token_valid tab) tokens"
-    and scope: "source_match_pattern p"
   obtains f where "match_rendered_pattern_valid tab f" "match_pattern_ast f = p"
     "printed_token_names_known tab (match_pattern_tokens f)"
-  using source_match_pattern_witness[OF parsed source scope] that
+  using source_match_pattern_witness[OF parsed source] that
   unfolding certified_pattern_piece_def by blast
 
 end

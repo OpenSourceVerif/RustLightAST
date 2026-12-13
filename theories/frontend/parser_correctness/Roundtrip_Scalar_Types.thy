@@ -80,6 +80,41 @@ next
   then show ?thesis by simp
 qed simp_all
 
+private lemma read_named_scalar_before_where:
+  assumes lookup: "symbol tab s = Some i" and name: "ty_ident s" "s \<noteq> ''_''" "s \<noteq> ''dyn''"
+  shows "read_type (Suc k) tab (Atom NameTok s # token_name ''where'' # rest) =
+    Some (named_type s [i] [], token_name ''where'' # rest)"
+  using lookup name
+  by (simp add: type_name_ref[OF lookup] token_name_def del: read_type.simps(1))
+
+lemma read_scalar_type_before_where:
+  assumes scalar: "scalar_type t" and names: "scalar_type_names tab t"
+  shows "read_type (Suc k) tab (scalar_type_token t # token_name ''where'' # rest) = Some (t, token_name ''where'' # rest)"
+  using scalar
+proof (cases t)
+  case TyUnit
+  then show ?thesis by (simp add: ty_csv_def ty_parts_def)
+next
+  case TyBool
+  then obtain i where "symbol tab ''bool'' = Some i" using names
+    by (auto simp: scalar_type_names_def split: option.splits)
+  then show ?thesis unfolding TyBool by (simp add: read_named_scalar_before_where ty_ident_def named_type_def del: read_type.simps)
+next
+  case (TyInt i)
+  then obtain n where "symbol tab (integer_type_text i) = Some n" using names integer_type_token_known(4)[of i]
+    by (auto simp: scalar_type_names_def split: option.splits)
+  from read_named_scalar_before_where[OF this integer_type_token_known(1-3)[of i], of k rest]
+  show ?thesis unfolding TyInt by (simp only: scalar_type_token.simps integer_type_token_known(6))
+next
+  case TyStr
+  then obtain i where "symbol tab ''str'' = Some i" using names
+    by (auto simp: scalar_type_names_def split: option.splits)
+  then show ?thesis unfolding TyStr by (simp add: read_named_scalar_before_where ty_ident_def named_type_def del: read_type.simps)
+next
+  case TyNever
+  then show ?thesis by simp
+qed simp_all
+
 lemma read_scalar_type_terminal:
   assumes scalar: "scalar_type t" and names: "scalar_type_names tab t"
   shows "read_type (Suc k) tab ([scalar_type_token t]) = Some (t, [])"
@@ -150,12 +185,12 @@ qed simp_all
 
 
 lemma lex_scalar_type_delimited:
-  assumes scalar: "scalar_type t" and boundary: "c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '','' \<or> c = CHR '';'' \<or> c = CHR '']''"
+  assumes scalar: "scalar_type t" and boundary: "c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '','' \<or> c = CHR '';'' \<or> c = CHR '']'' \<or> c = CHR ''|''"
   shows "lx_scan (scalar_type_scan_steps t + n) (type_text tab t @ c # rest) a st =
     lx_scan n (c # rest) (scalar_type_token t # a) st"
 proof -
-  have delim: "c = CHR ''('' \<or> c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '':'' \<or> c = CHR '']''"
-    using boundary by blast
+  have delim: "\<not> lx_name_char c" "c \<noteq> CHR ''#''" "c \<noteq> CHR 0x22" "c \<noteq> CHR 0x27"
+    using boundary by (auto simp: lx_name_char_def lx_name_start_def lx_digit_def)
   have one: "1 + n = Suc n" by simp
   have open_round: "lx_scan (Suc k) (CHR ''('' # ts) acc stk = lx_scan k ts [] ((Round, acc) # stk)"
     for k ts acc stk
@@ -176,17 +211,17 @@ proof -
     case TyBool
     have name: "printed_identifier ''bool''"
       by (simp add: printed_identifier_def simple_identifier_def lx_name_char_def lx_name_start_def)
-    from scan_printed_identifier_at_separator[OF name delim, of n rest a st] show ?thesis unfolding TyBool
+    from scan_identifier_at_name_boundary[OF name delim, of n rest a st] show ?thesis unfolding TyBool
       by (simp only: scalar_type_scan_steps.simps type_text.simps scalar_type_token.simps one)
   next
     case TyStr
     have name: "printed_identifier ''str''"
       by (simp add: printed_identifier_def simple_identifier_def lx_name_char_def lx_name_start_def)
-    from scan_printed_identifier_at_separator[OF name delim, of n rest a st] show ?thesis unfolding TyStr
+    from scan_identifier_at_name_boundary[OF name delim, of n rest a st] show ?thesis unfolding TyStr
       by (simp only: scalar_type_scan_steps.simps type_text.simps scalar_type_token.simps one)
   next
     case (TyInt i)
-    from scan_printed_identifier_at_separator[OF integer_type_token_known(5)[of i] delim, of n rest a st]
+    from scan_identifier_at_name_boundary[OF integer_type_token_known(5)[of i] delim, of n rest a st]
     show ?thesis unfolding TyInt
       by (simp only: scalar_type_scan_steps.simps type_text.simps scalar_type_token.simps one)
   next

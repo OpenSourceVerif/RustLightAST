@@ -1,5 +1,5 @@
 theory Roundtrip_Source_Control
-  imports Roundtrip_Control_Bodies
+  imports Roundtrip_Control_Bodies Roundtrip_Source_Infix
 begin
 
 context begin
@@ -322,9 +322,9 @@ qed
 lemma source_while_parts:
   assumes read: "read_prefix fuel tab records tokens = Some (expr_node (EWhile condition body),rest)"
     and source: "list_all (source_token_valid tab) tokens"
-    and condition: "source_binary_expr condition"
+    and condition: "source_value_argument condition"
   shows "\<exists>n ts guard. n < fuel \<and> read_rust_block n tab ts = Some body \<and>
-      list_all (source_token_valid tab) ts \<and> expression_form tab guard condition \<and>
+      list_all (source_token_valid tab) ts \<and> source_argument_form tab guard condition \<and>
       printed_token_names_known tab [token_name ''while''] \<and> list_all (source_token_valid tab) rest"
   using read source
 proof (induction fuel arbitrary: records tokens rest rule: less_induct)
@@ -342,9 +342,9 @@ proof (induction fuel arbitrary: records tokens rest rule: less_induct)
       and body: "read_rust_block n tab inner = Some body"
       by (rule source_while_prefix[OF parsed[unfolded ts]])
     have valid: "list_all (source_token_valid tab) ts" using less.prems(2) unfolding ts by simp
-    obtain g where g: "expression_form tab g condition"
+    obtain g where g: "source_argument_form tab g condition"
       and remaining: "list_all (source_token_valid tab) (Group Curly inner # rest)"
-      using read_source_binary_expression_form[OF guard condition valid] by blast
+      using read_source_value_argument[OF guard condition valid] by blast
     have grp: "source_token_valid tab (Group Curly inner)" and rest: "list_all (source_token_valid tab) rest"
       using remaining by simp_all
     have inner: "list_all (source_token_valid tab) inner" by (rule source_valid_curly[OF grp])
@@ -367,7 +367,7 @@ proof (induction fuel arbitrary: records tokens rest rule: less_induct)
       using less.prems(2) unfolding tokens by simp_all
     have inner: "list_all (source_token_valid tab) inner" using head by (simp add: source_token_valid_def list_all_iff)
     obtain f inside g where f: "f < p" "read_rust_block f tab inside = Some body"
-      "list_all (source_token_valid tab) inside" "expression_form tab g condition"
+      "list_all (source_token_valid tab) inside" "source_argument_form tab g condition"
       "printed_token_names_known tab [token_name ''while'']"
       using less.IH[OF smaller read inner] by blast
     show ?thesis using f less_trans[OF f(1) smaller] rest by blast
@@ -386,7 +386,7 @@ private lemma if_condition_not_native_block:
   unfolding read_if_condition_def native_block_node_def
   by (auto simp: Let_def map_option_eq_Some split: if_splits option.splits prod.splits)
 
-private lemma source_bare_native_block:
+lemma source_bare_native_block:
   assumes parse: "read_prefix (Suc n) tab records tokens = Some (expr_node (native_block_node repeat b),rest)"
     and bare: "starts_block_expression tokens"
   shows "\<exists>inside. tokens = native_block_tokens repeat inside @ rest \<and> read_rust_block n tab inside = Some b"

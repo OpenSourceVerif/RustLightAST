@@ -696,13 +696,13 @@ lemma lexeme_list_front:
     (\<exists>d body rest. ts = Group d body # rest)"
   by (cases ts; auto split: lexeme.splits; metis lexeme.exhaust)
 
-lemma shaped_reader_list_images:
+lemma reader_list_images:
   assumes read: "ty_map_options reader inputs = Some outputs"
-    and input: "list_all input_valid inputs" and output_ok: "list_all output_valid outputs"
-    and element: "\<And>x y. input_valid x \<Longrightarrow> output_valid y \<Longrightarrow> reader x = Some y \<Longrightarrow>
+    and input: "list_all input_valid inputs"
+    and element: "\<And>x y. input_valid x \<Longrightarrow> reader x = Some y \<Longrightarrow>
        \<exists>f. form_valid f \<and> ast f = y"
   shows "\<exists>forms. list_all form_valid forms \<and> map ast forms = outputs"
-  using read input output_ok
+  using read input
 proof (induction inputs arbitrary: outputs)
   case Nil
   then show ?case by (intro exI[of _ "[]"]; simp)
@@ -713,11 +713,9 @@ next
     using Cons.prems(1) by (cases "reader first"; auto simp: map_option_eq_Some)
   have head_in: "input_valid first" and tail_in: "list_all input_valid rest"
     using Cons.prems(2) by simp_all
-  have head_out: "output_valid y" and tail_out: "list_all output_valid ys"
-    using Cons.prems(3) unfolding outputs by simp_all
-  obtain f where f: "form_valid f" "ast f = y" using element[OF head_in head_out read] by blast
+  obtain f where f: "form_valid f" "ast f = y" using element[OF head_in read] by blast
   obtain forms where forms: "list_all form_valid forms" "map ast forms = ys"
-    using Cons.IH[OF remaining tail_in tail_out] by blast
+    using Cons.IH[OF remaining tail_in] by blast
   show ?case using f forms unfolding outputs by (intro exI[of _ "f # forms"]; simp)
 qed
 

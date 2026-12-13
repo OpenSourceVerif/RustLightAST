@@ -336,7 +336,7 @@ proof (intro allI impI)
       lx_scan (Suc (Suc n)) (CHR '' '' # ?tail) (ty_sym ''='' # ?acc) st" by (rule scan_lint_equals)
   have next_piece: "lx_scan (Suc (Suc n)) (CHR '' '' # ?tail) (ty_sym ''='' # ?acc) st =
       lx_scan (Suc n) ?tail (ty_sym ''='' # ?acc) st"
-    by (simp add: quoted_bytes_def scan_lint_space lx_space_def del: lx_scan.simps)
+    by (simp add: quoted_string_def scan_lint_space lx_space_def del: lx_scan.simps)
   have boundary: "c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '']''" using sep by blast
   have fuel: "5 + n = Suc (Suc (Suc (Suc (Suc n))))" by simp
   show "lx_scan (5 + n) (lint_piece_text (ReasonPiece bytes) @ c # rest) a st =
@@ -371,7 +371,7 @@ qed
 private lemma lint_text_pieces:
   "lint_text (LintSettings paths reason) =
     ''allow'' @ parens (comma_join (map lint_piece_text (pieces_of_lint paths reason)))"
-  by (cases reason; simp add: pieces_of_lint_def quoted_bytes_def comp_def)
+  by (cases reason; simp add: pieces_of_lint_def comp_def)
 
 private lemma lint_token_pieces:
   "lint_arguments_tokens paths reason = join_tokens (ty_sym '','') (map lint_piece_tokens (pieces_of_lint paths reason))"

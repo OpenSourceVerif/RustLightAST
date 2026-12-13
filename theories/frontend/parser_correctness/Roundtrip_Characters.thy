@@ -545,14 +545,13 @@ lemma character_literal_start:
   "\<exists>cs. literal_text (LChar n) = CHR 0x27 # cs"
   by (cases "n < 128"; simp add: quoted_bytes_def Let_def)
 
-lemma scan_printed_character:
+lemma scan_printed_character_before_punctuation:
   assumes scalar: "unicode_scalar ch"
-    and sep: "c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '']''"
+    and boundary: "\<not> lx_name_start c"
   shows "lx_scan (Suc n) (literal_text (LChar ch) @ c # rest) a st =
     lx_scan n (c # rest) (Atom LiteralTok (literal_text (LChar ch)) # a) st"
 proof -
   let ?lit = "literal_text (LChar ch)"
-  have boundary: "\<not> lx_name_start c" using sep by (auto simp: lx_name_start_def)
   have next_token: "lx_next (?lit @ c # rest) = Some (LiteralTok,(?lit,c # rest))"
   proof (cases "ch < 128")
     case True
@@ -568,6 +567,13 @@ proof -
     using next_token[unfolded head append_Cons]
     by (simp add: lx_space_def spelling_view_def del: lx_scan.simps)
 qed
+
+lemma scan_printed_character:
+  assumes scalar: "unicode_scalar ch"
+    and sep: "c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '']''"
+  shows "lx_scan (Suc n) (literal_text (LChar ch) @ c # rest) a st =
+    lx_scan n (c # rest) (Atom LiteralTok (literal_text (LChar ch)) # a) st"
+  by (rule scan_printed_character_before_punctuation; use assms in \<open>auto simp: lx_name_start_def\<close>)
 
 end
 

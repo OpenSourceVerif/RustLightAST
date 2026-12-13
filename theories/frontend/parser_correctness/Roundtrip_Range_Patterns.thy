@@ -1,5 +1,5 @@
 theory Roundtrip_Range_Patterns
-  imports Roundtrip_Match
+  imports Roundtrip_Pattern_Forms
 begin
 
 context begin
@@ -206,53 +206,6 @@ proof (induction n rule: less_induct)
   qed
 qed
 
-private lemma decimal_lx_after_dot:
-  "lx_next (decimal_text n @ CHR ''.'' # rest) =
-    Some (LiteralTok,decimal_text n,CHR ''.'' # rest)"
-proof -
-  let ?word = "decimal_text n"
-  let ?dot = "CHR ''.''"
-  let ?after = "?dot # rest"
-  obtain c cs where head: "?word = c # cs" "lx_digit c"
-    using decimal_starts_digit[of n] by blast
-  have digit: "list_all lx_digit ?word" by (rule decimal_digits_only)
-  have stop: "\<not> lx_num_char ?dot" "\<not> lx_name_char ?dot"
-    by (simp_all add: lx_num_char_def lx_name_char_def lx_name_start_def lx_digit_def)
-  have take: "list_all lx_num_char digits \<Longrightarrow>
-      lx_span lx_num_char (digits @ ?after) = (digits,?after)" for digits
-    using stop(1) by (induction digits; simp add: lx_span_def)
-  have span: "lx_span lx_num_char (?word @ ?after) = (?word,?after)"
-    by (rule take; use digit in \<open>simp add: lx_num_char_def list_all_iff\<close>)
-  have suffix: "lx_span lx_name_char ?after = ([],?after)"
-    using stop(2) by (simp add: lx_span_def)
-  have nonradix: "take 2 (?word @ ?after) \<notin> set [''0b'', ''0o'', ''0x'']"
-  proof (cases cs)
-    case Nil
-    show ?thesis unfolding head(1) Nil by simp
-  next
-    case (Cons d ds)
-    have "lx_digit d" using digit unfolding head(1) Cons by simp
-    then show ?thesis unfolding head(1) Cons by (auto simp: lx_digit_def)
-  qed
-  have number: "lx_numeric (?word @ ?after) = Some (?word,?after)"
-    unfolding lx_numeric_def Let_def using nonradix span suffix
-    by (simp add: lx_decimal_def lx_number_suffix_def del: decimal_text.simps)
-  have not_name: "\<not> lx_name_start c" using head(2) by (auto simp: lx_digit_def lx_name_start_def)
-  show ?thesis using number head(2) not_name unfolding head(1) append_Cons
-    by (simp add: lx_next_def del: lx_numeric_def)
-qed
-
-private lemma scan_decimal_before_dot:
-  "lx_scan (Suc fuel) (decimal_text n @ CHR ''.'' # rest) a st =
-   lx_scan fuel (CHR ''.'' # rest) (Atom LiteralTok (decimal_text n) # a) st"
-proof -
-  obtain c cs where head: "decimal_text n = c # cs" "lx_digit c" using decimal_starts_digit[of n] by blast
-  have safe: "\<not> lx_space c" using head(2) by (auto simp: lx_digit_def lx_space_def)
-  show ?thesis unfolding head(1) append_Cons
-    using decimal_lx_after_dot[of n rest, unfolded head(1) append_Cons]
-    by (subst lx_scan.simps; simp add: safe spelling_view_def del: lx_scan.simps)
-qed
-
 private lemma scan_range_closed:
   "lx_scan (Suc fuel) (''..='' @ rest) a st =
    lx_scan fuel rest (ty_sym ''..='' # a) st"
@@ -274,7 +227,7 @@ fun range_endpoint_steps where
 
 definition range_boundary where
   "range_boundary c = (c = CHR ''.'' \<or> c = CHR '' '' \<or> c = CHR '')'' \<or>
-       c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '']'')"
+       c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '']'' \<or> c = CHR '':'' \<or> c = CHR ''|'')"
 
 private lemma positive_integer_layout:
   "0 \<le> v \<Longrightarrow> literal_text (LInt v ty) = decimal_text (nat v) @ optional_text [] integer_type_text ty"
@@ -297,14 +250,7 @@ proof (cases ty)
   case None
   have layout: "literal_text (LInt v ty) = decimal_text (nat v)"
     unfolding None using positive_integer_layout[OF nonnegative, of None] by (simp add: optional_text_def del: decimal_text.simps)
-  show ?thesis
-  proof (cases "c = CHR ''.''")
-    case True
-    show ?thesis unfolding True layout by (rule scan_decimal_before_dot)
-  next
-    case False
-    show ?thesis unfolding layout by (rule scan_decimal; use c False in \<open>simp add: range_boundary_def\<close>)
-  qed
+  show ?thesis unfolding layout by (rule scan_decimal_before_punctuation; use c in \<open>auto simp: range_boundary_def\<close>)
 next
   case (Some t)
   have "v = int (nat v)" using nonnegative by simp
@@ -312,7 +258,7 @@ next
   ultimately show ?thesis unfolding Some by (metis scan_printed_typed_decimal)
 qed
 
-private lemma scan_pattern_range_endpoint:
+lemma scan_pattern_range_endpoint:
   assumes endpoint: "integer_endpoint l" and c: "range_boundary c"
   shows "lx_scan (range_endpoint_steps l + n) (literal_text l @ c # rest) a st =
       lx_scan n (c # rest) (rev (integer_endpoint_tokens l) @ a) st"
@@ -361,9 +307,9 @@ private lemma scan_optional_range_endpoint:
   using p by (cases endp; simp add: optional_endpoint_steps_def optional_endpoint_text_def all_opt_def
        scan_pattern_range_endpoint[OF _ c] del: lx_scan.simps)
 
-private lemma first_range_endpoint:
+lemma first_range_endpoint:
   assumes p: "integer_endpoint l"
-  obtains c cs where "literal_text l = c # cs" "\<not> lx_space c" "c \<noteq> CHR ''.''" "c \<noteq> CHR ''=''"
+  obtains c cs where "literal_text l = c # cs" "\<not> lx_space c" "c \<noteq> CHR ''.''" "c \<noteq> CHR ''|''" "c \<noteq> CHR ''=''"
 proof (cases l)
   case (LInt v t)
   show thesis
@@ -387,18 +333,17 @@ qed (use p in auto)
 definition printed_integer_range_steps where
   "printed_integer_range_steps lo hi = optional_endpoint_steps lo + 1 + optional_endpoint_steps hi"
 
-private lemma printed_integer_range_text:
+lemma printed_integer_range_text:
   "pattern_text tab (PRange lo kind hi) = optional_endpoint_text lo @
     (case kind of HalfOpen \<Rightarrow> ''..'' | Closed \<Rightarrow> ''..='') @ optional_endpoint_text hi"
   by (cases lo; cases hi; simp add: pattern_text_def optional_endpoint_text_def optional_text_def)
 
 lemma scan_printed_integer_range:
   assumes lo: "all_opt integer_endpoint lo" and hi: "all_opt integer_endpoint hi"
-  shows "scans_as (printed_integer_range_steps lo hi) (pattern_text tab (PRange lo kind hi)) (range_pattern_tokens lo kind hi)"
-  unfolding scans_as_def
-proof (intro allI impI)
-  fix n :: nat and c :: char and rest :: string and a :: "lexeme list" and st :: "(delim \<times> lexeme list) list"
-  assume boundary: "c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '';'' \<or> c = CHR '','' \<or> c = CHR '']''"
+    and boundary: "range_boundary c" "c \<noteq> CHR ''.''"
+  shows "lx_scan (printed_integer_range_steps lo hi + n) (pattern_text tab (PRange lo kind hi) @ c # rest) a st =
+     lx_scan n (c # rest) (rev (range_pattern_tokens lo kind hi) @ a) st"
+proof -
   let ?r = "optional_endpoint_text hi @ c # rest"
   let ?p = "case kind of HalfOpen \<Rightarrow> ''..'' | Closed \<Rightarrow> ''..=''"
   let ?n = "optional_endpoint_steps hi + n"
@@ -408,7 +353,7 @@ proof (intro allI impI)
   obtain h hs where r: "?r = h # hs" "h \<noteq> CHR ''.''" "h \<noteq> CHR ''=''"
   proof (cases hi)
     case None
-    then show thesis using boundary by (intro that[of c rest]; auto simp: optional_endpoint_text_def)
+    then show thesis using boundary by (intro that[of c rest]; auto simp: optional_endpoint_text_def range_boundary_def)
   next
     case (Some l)
     then have "integer_endpoint l" using hi by (simp add: all_opt_def)
@@ -522,7 +467,7 @@ proof -
   have lo: "all_opt integer_endpoint lo" and hi: "all_opt integer_endpoint hi"
     and shape: "if kind = Closed then hi \<noteq> None else lo \<noteq> None \<or> hi \<noteq> None"
     using scope unfolding supported_integer_range_def by blast+
-  have read: "read_pattern n tab ?tokens = Some ?p" if n: "weight ?tokens + 1 \<le> n" for n
+  have read: "read_pattern n tab ?tokens = Some ?p" if n: "2 * weight ?tokens + 1 \<le> n" for n
   proof -
     obtain k where n: "n = Suc k" using n by (cases n; simp)
     show ?thesis unfolding n
@@ -554,7 +499,7 @@ proof -
     using optional_range_endpoint_cost[OF lo] optional_range_endpoint_cost[OF hi]
     unfolding printed_integer_range_steps_def printed_integer_range_text by (cases kind; simp; arith)
   have lex: "scans_as ?steps ?text ?tokens"
-    by (rule scan_printed_integer_range[OF lo hi])
+    unfolding scans_as_def by (intro allI impI; rule scan_printed_integer_range[OF lo hi]; auto simp: range_boundary_def)
   have name: "pattern_text initial_symtab ?p = ?text"
     by (simp only: printed_integer_range_text)
   show ?thesis unfolding match_rendered_pattern_valid_def printed_integer_range_form_def

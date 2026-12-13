@@ -98,7 +98,7 @@ definition prepend_printed_statement where
      printed_block_steps = statement_head_steps s + 1 + printed_block_steps f +
       (if printed_block_content f = [] then 0 else 1)\<rparr>"
 
-private lemma braces_injective:
+lemma braces_injective:
   assumes "braces a = braces b"
   shows "a = b"
   using assms

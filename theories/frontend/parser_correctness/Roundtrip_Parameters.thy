@@ -25,18 +25,6 @@ fun parameter_head_text where
   "parameter_head_text Anonymous = ''_''"
 | "parameter_head_text (Named m name i) = mut_text m @ name"
 
-definition parameter_tokens where
-  "parameter_tokens = (\<lambda>(head,t). parameter_head_tokens head @ ty_sym '':'' # compound_type_tokens t)"
-
-definition parameter_valid where
-  "parameter_valid tab = (\<lambda>(head,t). parameter_head_valid tab head \<and> compound_type_valid tab t)"
-
-definition parameter_text where
-  "parameter_text = (\<lambda>(head,t). parameter_head_text head @ '': '' @ compound_type_text t)"
-
-definition parameter_ast where
-  "parameter_ast = (\<lambda>(head,t). (parameter_pattern head,compound_type_ast t))"
-
 lemma read_parameter_head:
   assumes "parameter_head_valid tab head"
   shows "read_pattern (Suc fuel) tab (parameter_head_tokens head) = Some (parameter_pattern head)"
@@ -57,101 +45,6 @@ proof (cases head)
 next
   case (Named m name i)
   then show ?thesis by (cases m; simp add: flat_chunk_def ty_sym_def)
-qed
-
-private lemma read_parameter:
-  assumes valid: "parameter_valid tab p" and fuel: "2 * weight (parameter_tokens p) \<le> Suc k"
-  shows "read_param (Suc k) tab (parameter_tokens p) = Some (parameter_ast p)"
-proof -
-  obtain head t where p: "p = (head,t)" by (cases p) auto
-  have head: "parameter_head_valid tab head" and ty: "compound_type_valid tab t"
-    using valid by (simp_all add: p parameter_valid_def)
-  have budget: "2 * weight (compound_type_tokens t) \<le> Suc k"
-    using fuel unfolding p by (simp add: parameter_tokens_def; arith)
-  have read: "read_type (Suc k) tab (compound_type_tokens t) = Some (compound_type_ast t,[])"
-    using read_compound_type_at_boundary[OF ty budget, of "[]"] by simp
-  let ?input = "[parameter_head_tokens head, compound_type_tokens t]"
-  let ?colon = "ty_sym '':''"
-  have split: "ty_parts ?colon (join_tokens ?colon ?input) = ?input"
-  proof (rule split_angle_joined_parts)
-    show "list_all (opaque_angle_chunk ?colon 0) ?input"
-      using flat_chunk_angle_opaque[OF flat_parameter_head[of "'':''" head]] compound_type_opaque[OF ty, of "'':''"] by simp
-    show "?input \<noteq> []" by simp
-    show "ty_same_atom ?colon ?colon" by (simp add: ty_sym_def)
-  qed
-  have params: "parameter_tokens p = join_tokens ?colon ?input"
-    unfolding p by (simp add: parameter_tokens_def)
-  have "read_param (Suc k) tab (join_tokens ?colon ?input) = Some (parameter_ast p)"
-    unfolding read_param_def
-    by (simp only: split list.case read_parameter_head[OF head] Option.bind.simps
-        whole_def read option.case prod.case
-        p parameter_ast_def)
-  then show ?thesis by (simp only: params)
-qed
-
-lemma opaque_parameter_before_comma:
-  assumes "parameter_valid tab p"
-  shows "parameter_tokens p \<noteq> [] \<and> opaque_angle_chunk (ty_sym '','') 0 (parameter_tokens p)"
-proof -
-  obtain head t where p: "p = (head,t)" by (cases p; auto)
-  have valid: "compound_type_valid tab t" using assms unfolding p by (simp add: parameter_valid_def)
-  let ?comma = "ty_sym '',''"
-  have head: "opaque_angle_chunk ?comma 0 (parameter_head_tokens head)"
-    by (rule flat_chunk_angle_opaque[OF flat_parameter_head])
-  have colon: "opaque_angle_chunk ?comma 0 [ty_sym '':'']"
-    by (rule opaque_angle_chunk_with_atom; simp add: ty_sym_def)
-  have tail: "opaque_angle_chunk ?comma 0 (compound_type_tokens t)"
-    by (rule compound_type_opaque[OF valid]; simp)
-  have prefix: "opaque_angle_chunk ?comma 0 (parameter_head_tokens head @ [ty_sym '':''] @ compound_type_tokens t)"
-    by (intro opaque_angle_chunk_append head colon tail)
-  show ?thesis using prefix unfolding p parameter_tokens_def by simp
-qed
-
-lemma read_parameter_list:
-  assumes valid: "list_all (parameter_valid tab) ps"
-    and fuel: "2 * weight (join_tokens (ty_sym '','') (map parameter_tokens ps)) \<le> Suc k"
-  shows "ty_map_options (read_param (Suc k) tab) (ty_csv (join_tokens (ty_sym '','') (map parameter_tokens ps))) =
-    Some (map parameter_ast ps)"
-proof -
-  have "parameter_tokens p \<noteq> [] \<and> opaque_angle_chunk (ty_sym '','') 0 (parameter_tokens p)"
-    if "p \<in> set ps" for p
-  proof -
-    have "parameter_valid tab p" using that valid by (auto simp: list_all_iff)
-    then show ?thesis by (rule opaque_parameter_before_comma)
-  qed
-  then have flat: "list_all (\<lambda>t. t \<noteq> [] \<and> opaque_angle_chunk (ty_sym '','') 0 t) (map parameter_tokens ps)"
-    by (auto simp: list_all_iff)
-  have parsed: "list_all (\<lambda>p. read_param (Suc k) tab (parameter_tokens p) = Some (parameter_ast p)) ps"
-    unfolding list_all_iff
-  proof (intro ballI)
-    fix p assume p: "p \<in> set ps"
-    have member: "parameter_tokens p \<in> set (map parameter_tokens ps)" using p by simp
-    have valid: "parameter_valid tab p" using valid p unfolding list_all_iff by blast
-    have budget: "2 * weight (parameter_tokens p) \<le> Suc k"
-      using weight_join_contains[OF member, of "ty_sym '',''"] fuel by arith
-    show "read_param (Suc k) tab (parameter_tokens p) = Some (parameter_ast p)"
-      by (rule read_parameter[OF valid budget])
-  qed
-  show ?thesis unfolding csv_of_angle_chunks[OF flat]
-    by (rule read_complete_list[where reader="read_param (Suc k) tab" and encode=parameter_tokens
-          and expected=parameter_ast, OF parsed])
-qed
-
-lemma parameter_text_agrees:
-  assumes "parameter_valid tab (head,t)"
-  shows "pattern_text_in tab True (parameter_pattern head) @ '': '' @ type_text tab (compound_type_ast t) = parameter_text (head,t)"
-proof -
-  have head: "parameter_head_valid tab head" and ty: "compound_type_valid tab t"
-    using assms by (simp_all add: parameter_valid_def)
-  have "pattern_text_in tab True (parameter_pattern head) = parameter_head_text head"
-  proof (cases head)
-    case Anonymous
-    then show ?thesis by simp
-  next
-    case (Named m name i)
-    then show ?thesis using head by (cases m; simp add: printed_name)
-  qed
-  then show ?thesis by (simp add: parameter_text_def print_compound_type[OF ty])
 qed
 
 fun parameter_head_steps where
@@ -219,47 +112,278 @@ next
   qed
 qed
 
+text \<open>A signature pattern may contain its own commas. Its printed tokens
+  must survive the two splits made by read_fn_sig and read_param.\<close>
+datatype signature_binder =
+    SimpleBinder parameter_head
+  | PatternBinder pat string "lexeme list" nat
+
+fun binder_pattern where
+  "binder_pattern (SimpleBinder h) = parameter_pattern h"
+| "binder_pattern (PatternBinder p _ _ _) = p"
+
+fun binder_tokens where
+  "binder_tokens (SimpleBinder h) = parameter_head_tokens h"
+| "binder_tokens (PatternBinder _ _ ts _) = ts"
+
+fun binder_text where
+  "binder_text (SimpleBinder h) = parameter_head_text h"
+| "binder_text (PatternBinder _ text _ _) = text"
+
+fun binder_steps where
+  "binder_steps (SimpleBinder h) = parameter_head_steps h"
+| "binder_steps (PatternBinder _ _ _ n) = n"
+
+definition binder_separators_clear where
+  "binder_separators_clear ts =
+    (ty_sym '';'' \<notin> set ts \<and> ty_sym ''='' \<notin> set ts \<and> ty_sym '':'' \<notin> set ts \<and> ty_sym ''=>'' \<notin> set ts)"
+
+definition binder_front where
+  "binder_front s = (s \<noteq> [] \<and> hd s \<noteq> CHR ''|'' \<and> hd s \<noteq> CHR ''='')"
+
+lemma binder_identifier_front:
+  "printed_identifier s \<Longrightarrow> binder_front (s @ rest)"
+  by (cases s; auto simp: binder_front_def printed_identifier_def simple_identifier_def lx_name_start_def)
+
+lemma binder_path_front:
+  assumes "ns \<noteq> []" "list_all (\<lambda>n. printed_identifier (fst n)) ns"
+  shows "binder_front (text_join ''::'' (map fst ns) @ rest)"
+proof -
+  obtain x xs where ns: "ns = x # xs" using assms(1) by (cases ns; auto)
+  have name: "printed_identifier (fst x)" using assms(2) unfolding ns by simp
+  show ?thesis unfolding ns by (cases xs; simp add: binder_identifier_front[OF name])
+qed
+
+fun binder_valid where
+  "binder_valid tab (SimpleBinder h) = parameter_head_valid tab h"
+| "binder_valid tab (PatternBinder p text ts steps) =
+    (pattern_text_in tab True p = text \<and>
+     (\<exists>c cs. text = c # cs \<and> \<not> lx_space c) \<and> steps \<le> length text \<and>
+     opaque_angle_chunk (ty_sym '':'') 0 ts \<and> opaque_angle_chunk (ty_sym '','') 0 ts \<and>
+     (\<forall>n. 2 * weight ts + 1 \<le> n \<longrightarrow> read_pattern n tab ts = Some p) \<and>
+     binder_separators_clear ts \<and> scans_as steps text ts \<and>
+     ts \<noteq> [] \<and> ty_sym ''|'' \<notin> set ts \<and> binder_front text \<and>
+     (\<forall>n rest a st. lx_scan (steps + n) (text @ CHR ''|'' # rest) a st =
+       lx_scan n (CHR ''|'' # rest) (rev ts @ a) st) \<and>
+     (\<forall>n rest a st. lx_scan (steps + n) (text @ CHR '':'' # rest) a st =
+       lx_scan n (CHR '':'' # rest) (rev ts @ a) st))"
+
+lemma read_binder:
+  assumes valid: "binder_valid tab head" and budget: "2 * weight (binder_tokens head) + 1 \<le> Suc k"
+  shows "read_pattern (Suc k) tab (binder_tokens head) = Some (binder_pattern head)"
+  using valid budget by (cases head; auto intro: read_parameter_head simp del: read_pattern.simps)
+
+lemma binder_delimiters:
+  assumes valid: "binder_valid tab head"
+  shows "opaque_angle_chunk (ty_sym '':'') 0 (binder_tokens head)"
+    "opaque_angle_chunk (ty_sym '','') 0 (binder_tokens head)"
+  using valid by (cases head; auto intro: flat_chunk_angle_opaque flat_parameter_head)+
+
+definition parameter_tokens where
+  "parameter_tokens = (\<lambda>(head,t). binder_tokens head @ ty_sym '':'' # compound_type_tokens t)"
+
+definition parameter_valid where
+  "parameter_valid tab = (\<lambda>(head,t). binder_valid tab head \<and> compound_type_valid tab t)"
+
+definition parameter_text where
+  "parameter_text = (\<lambda>(head,t). binder_text head @ '': '' @ compound_type_text t)"
+
+definition parameter_ast where
+  "parameter_ast = (\<lambda>(head,t). (binder_pattern head,compound_type_ast t))"
+
+lemma read_parameter:
+  assumes valid: "parameter_valid tab p" and fuel: "2 * weight (parameter_tokens p) \<le> Suc k"
+  shows "read_param (Suc k) tab (parameter_tokens p) = Some (parameter_ast p)"
+proof -
+  obtain head t where p: "p = (head,t)" by (cases p) auto
+  have head: "binder_valid tab head" and ty: "compound_type_valid tab t"
+    using valid by (simp_all add: p parameter_valid_def)
+  have budget: "2 * weight (compound_type_tokens t) \<le> Suc k"
+    using fuel unfolding p by (simp add: parameter_tokens_def; arith)
+  have read: "read_type (Suc k) tab (compound_type_tokens t) = Some (compound_type_ast t,[])"
+    using read_compound_type_at_boundary[OF ty budget, of "[]"] by simp
+  have enough: "2 * weight (binder_tokens head) + 1 \<le> Suc k"
+    using fuel unfolding p by (simp add: parameter_tokens_def ty_sym_def; arith)
+  let ?input = "[binder_tokens head, compound_type_tokens t]"
+  let ?colon = "ty_sym '':''"
+  have split: "ty_parts ?colon (join_tokens ?colon ?input) = ?input"
+  proof (rule split_angle_joined_parts)
+    show "list_all (opaque_angle_chunk ?colon 0) ?input"
+      using binder_delimiters(1)[OF head] compound_type_opaque[OF ty, of "'':''"] by simp
+    show "?input \<noteq> []" by simp
+    show "ty_same_atom ?colon ?colon" by (simp add: ty_sym_def)
+  qed
+  have params: "parameter_tokens p = join_tokens ?colon ?input"
+    unfolding p by (simp add: parameter_tokens_def)
+  have "read_param (Suc k) tab (join_tokens ?colon ?input) = Some (parameter_ast p)"
+    unfolding read_param_def
+    by (simp only: split list.case read_binder[OF head enough] Option.bind.simps
+        whole_def read option.case prod.case
+        p parameter_ast_def)
+  then show ?thesis by (simp only: params)
+qed
+
+lemma opaque_parameter_before_comma:
+  assumes "parameter_valid tab p"
+  shows "parameter_tokens p \<noteq> [] \<and> opaque_angle_chunk (ty_sym '','') 0 (parameter_tokens p)"
+proof -
+  obtain head t where p: "p = (head,t)" by (cases p; auto)
+  have valid: "compound_type_valid tab t" using assms unfolding p by (simp add: parameter_valid_def)
+  let ?comma = "ty_sym '',''"
+  have head: "opaque_angle_chunk ?comma 0 (binder_tokens head)"
+    by (rule binder_delimiters(2)[where tab=tab]; use assms in \<open>simp add: p parameter_valid_def\<close>)
+  have colon: "opaque_angle_chunk ?comma 0 [ty_sym '':'']"
+    by (rule opaque_angle_chunk_with_atom; simp add: ty_sym_def)
+  have tail: "opaque_angle_chunk ?comma 0 (compound_type_tokens t)"
+    by (rule compound_type_opaque[OF valid]; simp)
+  have prefix: "opaque_angle_chunk ?comma 0 (binder_tokens head @ [ty_sym '':''] @ compound_type_tokens t)"
+    by (intro opaque_angle_chunk_append head colon tail)
+  show ?thesis using prefix unfolding p parameter_tokens_def by simp
+qed
+
+lemma read_parameter_list:
+  assumes valid: "list_all (parameter_valid tab) ps"
+    and fuel: "2 * weight (join_tokens (ty_sym '','') (map parameter_tokens ps)) \<le> Suc k"
+  shows "ty_map_options (read_param (Suc k) tab) (ty_csv (join_tokens (ty_sym '','') (map parameter_tokens ps))) =
+    Some (map parameter_ast ps)"
+proof -
+  have "parameter_tokens p \<noteq> [] \<and> opaque_angle_chunk (ty_sym '','') 0 (parameter_tokens p)"
+    if "p \<in> set ps" for p
+  proof -
+    have "parameter_valid tab p" using that valid by (auto simp: list_all_iff)
+    then show ?thesis by (rule opaque_parameter_before_comma)
+  qed
+  then have flat: "list_all (\<lambda>t. t \<noteq> [] \<and> opaque_angle_chunk (ty_sym '','') 0 t) (map parameter_tokens ps)"
+    by (auto simp: list_all_iff)
+  have parsed: "list_all (\<lambda>p. read_param (Suc k) tab (parameter_tokens p) = Some (parameter_ast p)) ps"
+    unfolding list_all_iff
+  proof (intro ballI)
+    fix p assume p: "p \<in> set ps"
+    have member: "parameter_tokens p \<in> set (map parameter_tokens ps)" using p by simp
+    have valid: "parameter_valid tab p" using valid p unfolding list_all_iff by blast
+    have budget: "2 * weight (parameter_tokens p) \<le> Suc k"
+      using weight_join_contains[OF member, of "ty_sym '',''"] fuel by arith
+    show "read_param (Suc k) tab (parameter_tokens p) = Some (parameter_ast p)"
+      by (rule read_parameter[OF valid budget])
+  qed
+  show ?thesis unfolding csv_of_angle_chunks[OF flat]
+    by (rule read_complete_list[where reader="read_param (Suc k) tab" and encode=parameter_tokens
+          and expected=parameter_ast, OF parsed])
+qed
+
+lemma print_signature_binder:
+  assumes head: "binder_valid tab head"
+  shows "pattern_text_in tab True (binder_pattern head) = binder_text head"
+proof (cases head)
+  case (SimpleBinder h)
+  show ?thesis
+  proof (cases h)
+    case Anonymous
+    then show ?thesis unfolding SimpleBinder by simp
+  next
+    case (Named m name i)
+    have sym: "symbol tab name = Some i" using head unfolding SimpleBinder Named by simp
+    show ?thesis unfolding SimpleBinder Named by (cases m; simp add: printed_name[OF sym])
+  qed
+next
+  case PatternBinder
+  then show ?thesis using head by simp
+qed
+
+lemma binder_text_starts:
+  assumes head: "binder_valid tab head"
+  shows "\<exists>c cs. binder_text head = c # cs \<and> \<not> lx_space c"
+proof (cases head)
+  case (SimpleBinder h)
+  have ok: "parameter_head_valid tab h" using head unfolding SimpleBinder by simp
+  show ?thesis
+  proof (cases h)
+    case Anonymous
+    then show ?thesis unfolding SimpleBinder by (simp add: lx_space_def)
+  next
+    case (Named m name i)
+    have "printed_identifier name" using ok by (simp add: Named)
+    from identifier_start[OF this] show ?thesis unfolding SimpleBinder Named by (cases m; auto simp: lx_space_def)
+  qed
+next
+  case PatternBinder
+  then show ?thesis using head by simp
+qed
+
+lemma binder_steps_bound:
+  assumes head: "binder_valid tab head"
+  shows "binder_steps head \<le> length (binder_text head)"
+proof (cases head)
+  case (SimpleBinder h)
+  have ok: "parameter_head_valid tab h" using head unfolding SimpleBinder by simp
+  show ?thesis
+  proof (cases h)
+    case Anonymous
+    then show ?thesis unfolding SimpleBinder by simp
+  next
+    case (Named m name i)
+    have "printed_identifier name" using ok by (simp add: Named)
+    from identifier_start[OF this] show ?thesis unfolding SimpleBinder Named by (cases m; auto)
+  qed
+next
+  case PatternBinder
+  then show ?thesis using head by simp
+qed
+
+lemma parameter_text_agrees:
+  assumes "parameter_valid tab (head,t)"
+  shows "pattern_text_in tab True (binder_pattern head) @ '': '' @ type_text tab (compound_type_ast t) = parameter_text (head,t)"
+proof -
+  have head: "binder_valid tab head" and ty: "compound_type_valid tab t"
+    using assms by (simp_all add: parameter_valid_def)
+  have "pattern_text_in tab True (binder_pattern head) = binder_text head"
+    by (rule print_signature_binder[OF head])
+  then show ?thesis by (simp add: parameter_text_def print_compound_type[OF ty])
+qed
+
 definition parameter_steps where
-  "parameter_steps = (\<lambda>(head,t). parameter_head_steps head + 2 + compound_type_steps t)"
+  "parameter_steps = (\<lambda>(head,t). binder_steps head + 2 + compound_type_steps t)"
 
 lemma parameter_nonspace:
   assumes "parameter_valid tab p"
   shows "\<exists>c cs. parameter_text p = c # cs \<and> \<not> lx_space c"
 proof -
   obtain head t where p: "p = (head,t)" by (cases p) auto
-  have "parameter_head_valid tab head" using assms unfolding p parameter_valid_def by simp
-  then have "\<exists>c cs. parameter_head_text head = c # cs \<and> \<not> lx_space c"
-  proof (cases head)
-    case Anonymous
-    then show ?thesis by (simp add: lx_space_def)
-  next
-    case (Named m name i)
-    with assms p have "printed_identifier name" by (simp add: parameter_valid_def)
-    from identifier_start[OF this] show ?thesis unfolding Named by (cases m; auto simp: lx_space_def)
-  qed
+  have "binder_valid tab head" using assms unfolding p parameter_valid_def by simp
+  then have "\<exists>c cs. binder_text head = c # cs \<and> \<not> lx_space c"
+    by (rule binder_text_starts)
   then show ?thesis unfolding p parameter_text_def by auto
 qed
 
-lemma scan_parameter:
-  assumes valid: "parameter_valid tab p" and split: "c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '','' \<or> c = CHR '';'' \<or> c = CHR '']''"
+lemma scan_parameter_at_end:
+  assumes valid: "parameter_valid tab p" and split: "c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '','' \<or> c = CHR '';'' \<or> c = CHR '']'' \<or> c = CHR ''|''"
   shows "lx_scan (parameter_steps p + n) (parameter_text p @ c # rest) a st =
       lx_scan n (c # rest) (rev (parameter_tokens p) @ a) st"
 proof -
   obtain head t where p: "p = (head,t)" by (cases p) auto
-  have head: "parameter_head_valid tab head" and ty: "compound_type_valid tab t"
+  have head: "binder_valid tab head" and ty: "compound_type_valid tab t"
     using valid by (simp_all add: p parameter_valid_def)
   let ?text = "compound_type_text t"
   let ?n = "compound_type_steps t + n"
   let ?tail = "?text @ c # rest"
-  let ?acc = "rev (parameter_head_tokens head) @ a"
+  let ?acc = "rev (binder_tokens head) @ a"
   obtain x xs where x: "?text = x # xs" and ns: "\<not> lx_space x"
     using compound_type_start[OF ty] by blast
-  have colon_boundary: "CHR '':'' = CHR ''('' \<or> CHR '':'' = CHR '' '' \<or> CHR '':'' = CHR '')'' \<or>
-      CHR '':'' = CHR '';'' \<or> CHR '':'' = CHR '','' \<or> CHR '':'' = CHR '':'' \<or> CHR '':'' = CHR '']''" by simp
-  have read_head: "lx_scan (parameter_head_steps head + Suc (Suc ?n))
-       (parameter_head_text head @ '': '' @ ?tail) a st =
+  have scan: "lx_scan (binder_steps head + u) (binder_text head @ CHR '':'' # xs) a st =
+      lx_scan u (CHR '':'' # xs) ?acc st" for u xs
+  proof (cases head)
+    case (SimpleBinder h)
+    have ok: "parameter_head_valid tab h" using head unfolding SimpleBinder by simp
+    show ?thesis unfolding SimpleBinder binder_steps.simps binder_text.simps binder_tokens.simps
+      by (rule scan_parameter_head[OF ok]; simp)
+  next
+    case PatternBinder
+    then show ?thesis using head by auto
+  qed
+  have read_head: "lx_scan (binder_steps head + Suc (Suc ?n))
+       (binder_text head @ '': '' @ ?tail) a st =
        lx_scan (Suc (Suc ?n)) ('': '' @ ?tail) ?acc st"
-    using scan_parameter_head[OF head colon_boundary, of "Suc (Suc ?n)" "CHR '' '' # ?tail" a st]
+    using scan[of "Suc (Suc ?n)" "CHR '' '' # ?tail"]
     by (simp only: append_assoc append_Cons append_Nil)
   have colon: "lx_scan (Suc (Suc ?n)) ('': '' @ ?tail) ?acc st =
       lx_scan (Suc ?n) (CHR '' '' # ?tail) (ty_sym '':'' # ?acc) st"
@@ -269,16 +393,22 @@ proof -
       lx_scan ?n ?tail (ty_sym '':'' # ?acc) st"
     using skip_parameter_space[OF ns, of ?n "xs @ c # rest" "ty_sym '':'' # ?acc" st]
     by (simp only: x append_Cons)
-  have ending: "c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '','' \<or> c = CHR '';'' \<or> c = CHR '']''" using split by blast
+  have ending: "c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '','' \<or> c = CHR '';'' \<or> c = CHR '']'' \<or> c = CHR ''|''" using split by blast
   have read_type: "lx_scan ?n ?tail (ty_sym '':'' # ?acc) st =
       lx_scan n (c # rest) (rev (compound_type_tokens t) @ ty_sym '':'' # ?acc) st"
-    by (rule scans[OF compound_type_lexes[OF ty]]; use ending in blast)
-  have fuel: "parameter_head_steps head + 2 + compound_type_steps t + n =
-     parameter_head_steps head + Suc (Suc ?n)" by simp
+    by (rule scan_type_end[OF compound_type_scan_end[OF ty]]; use ending in blast)
+  have fuel: "binder_steps head + 2 + compound_type_steps t + n =
+     binder_steps head + Suc (Suc ?n)" by simp
   show ?thesis unfolding p parameter_steps_def parameter_text_def parameter_tokens_def
     using trans[OF read_head trans[OF colon trans[OF skip read_type]]]
     by (simp only: prod.case fuel append_assoc rev_append rev.simps append_Cons append_Nil)
 qed
+
+lemma scan_parameter:
+  assumes valid: "parameter_valid tab p" and split: "c = CHR '' '' \<or> c = CHR '')'' \<or> c = CHR '','' \<or> c = CHR '';'' \<or> c = CHR '']''"
+  shows "lx_scan (parameter_steps p + n) (parameter_text p @ c # rest) a st =
+      lx_scan n (c # rest) (rev (parameter_tokens p) @ a) st"
+  by (rule scan_parameter_at_end[OF valid]; use split in blast)
 
 fun parameter_list_steps where
   "parameter_list_steps [] = 0"
@@ -342,17 +472,10 @@ private lemma parameter_steps_bound:
   shows "parameter_steps p \<le> length (parameter_text p)"
 proof -
   obtain head t where p: "p = (head,t)" by (cases p) auto
-  have head: "parameter_head_valid tab head" and ty: "compound_type_valid tab t"
+  have head: "binder_valid tab head" and ty: "compound_type_valid tab t"
     using valid by (simp_all add: p parameter_valid_def)
-  have step_head: "parameter_head_steps head \<le> length (parameter_head_text head)"
-  proof (cases head)
-    case Anonymous
-    then show ?thesis by simp
-  next
-    case (Named m name i)
-    then have "printed_identifier name" using head by simp
-    from identifier_start[OF this] show ?thesis unfolding Named by (cases m; auto)
-  qed
+  have step_head: "binder_steps head \<le> length (binder_text head)"
+    by (rule binder_steps_bound[OF head])
   show ?thesis using step_head compound_type_text_fuel[OF ty]
     by (simp add: p parameter_steps_def parameter_text_def)
 qed
@@ -552,54 +675,6 @@ next
     have src: "source_token_valid tab (Group Round args)" using Suc.prems(2) unfolding ts by simp
     show ?thesis by (rule Suc.IH[OF read grouped_pattern_source[OF src] Suc.prems(3)])
   qed
-qed
-
-definition source_parameter_supported where
-  "source_parameter_supported pair =
-      (case pair of (p,t) \<Rightarrow> source_parameter_head p \<and> source_compound_type t)"
-
-lemma read_source_parameter_form:
-  assumes read: "read_param n tab ts = Some target"
-    and source: "list_all (source_token_valid tab) ts" and supported: "source_parameter_supported target"
-  shows "\<exists>f. parameter_valid tab f \<and> parameter_ast f = target \<and>
-    printed_token_names_known tab (parameter_tokens f)"
-proof -
-  obtain p ty where target: "target = (p,ty)" by (cases target; auto)
-  have good: "source_parameter_head p" "source_compound_type ty"
-    using supported unfolding source_parameter_supported_def target by simp_all
-  obtain lhs rhs where parts: "ty_parts (ty_sym '':'') ts = [lhs,rhs]"
-    and pattern: "read_pattern n tab lhs = Some p" and type: "whole (read_type n tab) rhs = Some ty"
-    using read unfolding read_param_def target
-    by (cases "ty_parts (ty_sym '':'') ts"; auto simp: Option.bind_eq_Some_conv split: list.splits)
-  have each: "list_all (list_all (source_token_valid tab)) (ty_parts (ty_sym '':'') ts)"
-    unfolding ty_parts_def by (rule ty_split_keeps_tokens[OF source]; simp)
-  have inputs: "list_all (source_token_valid tab) lhs" "list_all (source_token_valid tab) rhs"
-    using each unfolding parts by simp_all
-  obtain h where h: "parameter_head_valid tab h" "parameter_pattern h = p"
-    "printed_token_names_known tab (parameter_head_tokens h)"
-    using read_source_parameter_head[OF pattern inputs(1) good(1)] by blast
-  have parse: "read_type n tab rhs = Some (ty,[])"
-    using type unfolding whole_def by (auto split: option.splits prod.splits list.splits)
-  obtain f where f: "compound_type_valid tab f" "compound_type_ast f = ty"
-    using read_source_compound_type[OF parse inputs(2) good(2)] by blast
-  show ?thesis
-    using h f compound_type_names_known[OF f(1)] unfolding target
-    by (intro exI[of _ "(h,f)"]; simp add: parameter_valid_def parameter_ast_def parameter_tokens_def
-         printed_token_names_known_def list_all_append ty_sym_def)
-qed
-
-lemma read_source_parameter_list:
-  assumes read: "ty_map_options (read_param n tab) (ty_csv body) = Some args"
-    and source: "list_all (source_token_valid tab) body"
-    and supported: "list_all source_parameter_supported args"
-  shows "\<exists>ps. list_all (\<lambda>p. parameter_valid tab p \<and> printed_token_names_known tab (parameter_tokens p)) ps \<and>
-    map parameter_ast ps = args"
-proof (rule shaped_reader_list_images[OF read ty_csv_keeps_tokens[OF source] supported])
-  fix ts target
-  assume source: "list_all (source_token_valid tab) ts"
-    and supported: "source_parameter_supported target" and read: "read_param n tab ts = Some target"
-  show "\<exists>f. (parameter_valid tab f \<and> printed_token_names_known tab (parameter_tokens f)) \<and> parameter_ast f = target"
-    using read_source_parameter_form[OF read source supported] by blast
 qed
 
 lemma parameter_list_tokens_known:

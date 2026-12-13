@@ -10,7 +10,8 @@ fun is_or_pattern where
 
 definition comma_pattern_piece where
   "comma_pattern_piece f =
-    (match_pattern_tokens f \<noteq> [] \<and> opaque_angle_chunk (ty_sym '','') 0 (match_pattern_tokens f) \<and>
+    (binder_separators_clear (match_pattern_tokens f) \<and>
+      match_pattern_tokens f \<noteq> [] \<and> opaque_angle_chunk (ty_sym '','') 0 (match_pattern_tokens f) \<and>
       (\<not> is_or_pattern (match_pattern_ast f) \<longrightarrow> ty_sym ''|'' \<notin> set (match_pattern_tokens f)))"
 
 definition literal_pattern_form where
@@ -104,9 +105,106 @@ qed (use expr in \<open>auto simp: expr_node_def del: literal_text.simps decimal
 private lemma literal_pattern_comma_piece:
   "binary_ast t = expr_node (ELit l) \<Longrightarrow> comma_pattern_piece (literal_pattern_form l t)"
   using binary_literal_token_form[of t l]
-  unfolding comma_pattern_piece_def literal_pattern_form_def match_rendered_pattern.select_convs
+  unfolding comma_pattern_piece_def binder_separators_clear_def literal_pattern_form_def match_rendered_pattern.select_convs
   by (auto intro!: flat_chunk_angle_opaque simp: flat_chunk_def ty_sym_def token_name_def)
 
+
+private lemma literal_binder_edge:
+  assumes expr: "binary_ast t = expr_node (ELit l)" and valid: "binary_tree_valid tab t"
+  shows "binder_pattern_form (literal_pattern_form l t)"
+proof -
+  have colon: "opaque_angle_chunk (ty_sym '':'') 0 (binary_tokens 0 t)"
+    using binary_literal_token_form[OF expr]
+    by (auto intro!: flat_chunk_angle_opaque simp: flat_chunk_def ty_sym_def token_name_def)
+  have head: "binder_front (binary_text 0 t)"
+  proof (cases t)
+    case (Number d)
+    show ?thesis using decimal_starts_digit[of d] unfolding Number
+      by (auto simp: binder_front_def lx_digit_def del: decimal_text.simps)
+  next
+    case (TypedNumber d tag)
+    obtain c cs where first: "decimal_text d = c # cs" "lx_digit c" using decimal_starts_digit[of d] by blast
+    show ?thesis using first(2) unfolding TypedNumber binary_text.simps typed_decimal_layout first(1)
+      by (auto simp: binder_front_def lx_digit_def)
+  next
+    case (BooleanValue b)
+    show ?thesis by (cases b; simp add: BooleanValue binder_front_def)
+  next
+    case (InfixValue op lhs rhs)
+    show ?thesis
+    proof (cases op)
+      case (OrdinaryInfix b)
+      show ?thesis using expr unfolding InfixValue OrdinaryInfix by (simp add: expr_node_def)
+    next
+      case (AssignmentInfix maybe)
+      show ?thesis using expr unfolding InfixValue AssignmentInfix by (cases maybe; simp add: expr_node_def)
+    qed
+  next
+    case (CharValue v)
+    obtain cs where first: "literal_text (LChar v) = CHR 0x27 # cs" using character_literal_start by blast
+    show ?thesis unfolding CharValue by (simp add: first binder_front_def del: literal_text.simps)
+  qed (use expr in \<open>auto simp: binder_front_def quoted_string_def quoted_bytes_def expr_node_def\<close>)
+  have scan: "scans_at_binder_separator (binary_steps 0 t) (binary_text 0 t) (binary_tokens 0 t)"
+    unfolding scans_at_binder_separator_def
+  proof (intro allI impI)
+    fix n c rest a st
+    assume sep: "c = CHR ''|'' \<or> c = CHR '':''"
+    have nonname: "\<not> lx_name_char c"
+      using sep by (auto simp: lx_name_char_def lx_name_start_def lx_digit_def)
+    have nonstart: "\<not> lx_name_start c" using nonname by (auto simp: lx_name_char_def)
+    show "lx_scan (binary_steps 0 t + n) (binary_text 0 t @ c # rest) a st =
+        lx_scan n (c # rest) (rev (binary_tokens 0 t) @ a) st"
+    proof (cases t)
+      case (Number d)
+      have num: "lx_scan (Suc n) (decimal_text d @ c # rest) a st =
+          lx_scan n (c # rest) (Atom LiteralTok (decimal_text d) # a) st"
+        by (rule scan_decimal_before_punctuation; use sep in blast)
+      show ?thesis unfolding Number using num by (simp del: decimal_text.simps)
+    next
+      case (TypedNumber d tag)
+      show ?thesis unfolding TypedNumber using scan_printed_typed_decimal[OF nonname, of n d tag rest a st]
+        by (simp del: literal_text.simps)
+    next
+      case (StringValue bs)
+      then show ?thesis by (simp add: scan_printed_string_before_punctuation[OF nonstart] del: literal_text.simps lx_scan.simps)
+    next
+      case (ByteStringValue bs)
+      then show ?thesis by (simp add: scan_printed_byte_string_before_punctuation[OF nonstart] del: literal_text.simps lx_scan.simps)
+    next
+      case (ByteValue b)
+      then show ?thesis by (simp add: scan_printed_byte_before_punctuation[OF nonstart] del: literal_text.simps lx_scan.simps)
+    next
+      case (CharValue v)
+      have scalar: "unicode_scalar v" using valid unfolding CharValue by simp
+      then show ?thesis unfolding CharValue by (simp add: scan_printed_character_before_punctuation[OF scalar nonstart] del: literal_text.simps lx_scan.simps)
+    next
+      case UnitValue
+      have scan: "scans_closed_piece 2 (''('' @ [] @ '')'') [Group Round []]"
+        using scan_round_closed_piece[OF scans_as_empty] by (simp add: numeral_2_eq_2)
+      show ?thesis unfolding UnitValue using scans_closed_piece_at[OF scan, of n c rest a st] by simp
+    next
+      case (BooleanValue b)
+      have words: "printed_identifier ''true''" "printed_identifier ''false''"
+        by (simp_all add: printed_identifier_def simple_identifier_def lx_name_start_def lx_name_char_def)
+      have edge: "type_prefix_separator c" using sep by (auto simp: type_prefix_separator_def)
+      show ?thesis unfolding BooleanValue
+        using scan_identifier_at_type_separator[OF words(1) edge, of n rest a st]
+          scan_identifier_at_type_separator[OF words(2) edge, of n rest a st]
+        by (cases b; simp)
+    next
+      case (InfixValue op lhs rhs)
+      show ?thesis
+    proof (cases op)
+      case (OrdinaryInfix b)
+      show ?thesis using expr unfolding InfixValue OrdinaryInfix by (simp add: expr_node_def)
+    next
+      case (AssignmentInfix maybe)
+      show ?thesis using expr unfolding InfixValue AssignmentInfix by (cases maybe; simp add: expr_node_def)
+    qed
+    qed (use expr in \<open>simp_all only: binary_ast.simps expr_node_def expr.inject ekind.distinct simp_thms\<close>)
+  qed
+  show ?thesis using colon head scan by (simp add: binder_pattern_form_def literal_pattern_form_def)
+qed
 
 lemma literal_pattern_valid:
   assumes expr: "binary_ast t = expr_node (ELit l)" and valid: "binary_tree_valid tab t"
@@ -119,7 +217,7 @@ proof -
     "token_name ''if'' \<notin> set (binary_tokens 0 t)" "ty_sym ''=>'' \<notin> set (binary_tokens 0 t)"
     using binary_literal_token_form[OF expr] by (auto simp: ty_sym_def token_name_def)+
   have read: "read_pattern n tab (binary_tokens 0 t) = Some (PLit l)"
-    if "weight (binary_tokens 0 t) + 1 \<le> n" for n
+    if "2 * weight (binary_tokens 0 t) + 1 \<le> n" for n
   proof -
     have "0 < n" using that by arith
     then obtain k where n: "n = Suc k" by (cases n; auto)
@@ -165,7 +263,7 @@ qed
 lemma source_literal_token_pattern:
   assumes read: "read_lit tok = Some l" and valid: "source_token_valid tab tok"
   obtains f where "match_rendered_pattern_valid tab f" "match_pattern_ast f = PLit l"
-    "printed_token_names_known tab (match_pattern_tokens f)" "comma_pattern_piece f"
+    "printed_token_names_known tab (match_pattern_tokens f)" "comma_pattern_piece f" "binder_pattern_form f"
 proof -
   have prefix: "read_prefix (Suc 0) tab True [tok] = Some (expr_node (ELit l),[])"
     by (subst read_prefix.simps(2); simp add: read del: read_prefix.simps)
@@ -176,7 +274,7 @@ proof -
       "printed_token_names_known tab (binary_tokens 0 t)"
     using read_expression_literal_form[OF expr tokens] by blast
   show thesis
-    by (rule that[OF literal_pattern_valid[OF t(2,1)] _ _ literal_pattern_comma_piece[OF t(2)]];
+    by (rule that[OF literal_pattern_valid[OF t(2,1)] _ _ literal_pattern_comma_piece[OF t(2)] literal_binder_edge[OF t(2,1)]];
          simp only: literal_pattern_form_def match_rendered_pattern.select_convs t(3))
 qed
 
@@ -251,7 +349,7 @@ proof -
     unfolding integer_pattern_tree_tokens integer_endpoint_tokens_def
     by (cases "v < 0"; simp add: ty_sym_def token_name_def del: literal_text.simps)+
   have read: "read_pattern n tab (binary_tokens 0 ?t) = Some (PLit ?l)"
-    if "weight (binary_tokens 0 ?t) + 1 \<le> n" for n
+    if "2 * weight (binary_tokens 0 ?t) + 1 \<le> n" for n
   proof -
     have "0 < n" using that by arith
     then obtain k where n: "n = Suc k" by (cases n; auto)
@@ -271,15 +369,35 @@ lemma integer_literal_pattern_names:
 
 private lemma integer_pattern_comma_piece:
   "comma_pattern_piece (literal_pattern_form (LInt v tag) (integer_pattern_tree v tag))"
-  unfolding comma_pattern_piece_def literal_pattern_form_def match_rendered_pattern.select_convs
+  unfolding comma_pattern_piece_def binder_separators_clear_def literal_pattern_form_def match_rendered_pattern.select_convs
     integer_pattern_tree_tokens integer_endpoint_tokens_def
   by (cases "v < 0"; auto intro!: flat_chunk_angle_opaque simp: flat_chunk_def ty_sym_def del: literal_text.simps)
 
 
+private lemma integral_binder_edge:
+  "binder_pattern_form (literal_pattern_form (LInt v tag) (integer_pattern_tree v tag))"
+proof -
+  let ?lit = "LInt v tag"
+  have valid: "integer_endpoint ?lit" by simp
+  obtain c cs where first: "literal_text ?lit = c # cs" "c \<noteq> CHR ''|''" "c \<noteq> CHR ''=''"
+    by (rule first_range_endpoint[OF valid]; simp)
+  have head: "binder_front (literal_text ?lit)" unfolding first(1)
+    by (simp add: binder_front_def first(2,3))
+  have colon: "opaque_angle_chunk (ty_sym '':'') 0 (integer_endpoint_tokens ?lit)"
+    by (rule flat_chunk_angle_opaque; simp add: flat_chunk_def integer_endpoint_tokens_def ty_sym_def)
+  have scan: "scans_at_binder_separator (range_endpoint_steps ?lit) (literal_text ?lit) (integer_endpoint_tokens ?lit)"
+    unfolding scans_at_binder_separator_def
+    by (intro allI impI; rule scan_pattern_range_endpoint[OF valid]; auto simp: range_boundary_def)
+  have steps: "binary_steps 0 (integer_pattern_tree v tag) = range_endpoint_steps ?lit"
+    by (cases "v < 0"; cases tag; simp add: integer_pattern_tree_def integer_pattern_magnitude_def unary_precedence_def Let_def)
+  show ?thesis unfolding binder_pattern_form_def literal_pattern_form_def match_rendered_pattern.select_convs
+    by (simp only: integer_pattern_tree_text integer_pattern_tree_tokens steps head colon scan simp_thms)
+qed
+
 private lemma integer_source_literal_form:
   assumes "read_pattern_integer tokens = Some l"
   shows "\<exists>f. match_rendered_pattern_valid tab f \<and> match_pattern_ast f = PLit l \<and>
-       printed_token_names_known tab (match_pattern_tokens f) \<and> comma_pattern_piece f"
+       printed_token_names_known tab (match_pattern_tokens f) \<and> comma_pattern_piece f \<and> binder_pattern_form f"
 proof -
   have "integer_endpoint l" using assms
     by (induction tokens rule: read_pattern_integer.induct;
@@ -289,14 +407,14 @@ proof -
     case (LInt v tag)
     let ?f = "literal_pattern_form (LInt v tag) (integer_pattern_tree v tag)"
     show ?thesis unfolding LInt
-      using integer_literal_pattern_valid[of tab v tag] integer_literal_pattern_names[of tab v tag] integer_pattern_comma_piece[of v tag]
+      using integer_literal_pattern_valid[of tab v tag] integer_literal_pattern_names[of tab v tag] integer_pattern_comma_piece[of v tag] integral_binder_edge[of v tag]
       by (intro exI[of _ ?f]; simp add: literal_pattern_form_def)
   next
     case (LByte b)
     have ast: "binary_ast (ByteValue b) = expr_node (ELit (LByte b))" by simp
     have valid: "binary_tree_valid tab (ByteValue b)" by simp
     let ?f = "literal_pattern_form (LByte b) (ByteValue b)"
-    show ?thesis unfolding LByte using literal_pattern_valid[OF ast valid] literal_pattern_comma_piece[OF ast]
+    show ?thesis unfolding LByte using literal_pattern_valid[OF ast valid] literal_pattern_comma_piece[OF ast] literal_binder_edge[OF ast valid]
       by (intro exI[of _ ?f]; simp add: literal_pattern_form_def printed_token_names_known_def)
   qed simp_all
 qed
@@ -304,7 +422,7 @@ qed
 lemma read_source_literal_pattern:
   assumes "read_pattern n tab tokens = Some (PLit l)" and "list_all (source_token_valid tab) tokens"
   shows "\<exists>f. match_rendered_pattern_valid tab f \<and> match_pattern_ast f = PLit l \<and>
-      printed_token_names_known tab (match_pattern_tokens f) \<and> comma_pattern_piece f"
+      printed_token_names_known tab (match_pattern_tokens f) \<and> comma_pattern_piece f \<and> binder_pattern_form f"
   using assms
 proof (induction n arbitrary: tokens)
   case 0

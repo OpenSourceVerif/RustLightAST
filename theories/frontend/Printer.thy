@@ -99,6 +99,27 @@ definition escaped_char :: "bool \<Rightarrow> char \<Rightarrow> char \<Rightar
 definition quoted_bytes :: "bool \<Rightarrow> char \<Rightarrow> byte list \<Rightarrow> string" where
   "quoted_bytes bytes q bs = q # concat (map (escaped_char bytes q) (source_chars bs)) @ [q]"
 
+text \<open>These UTF-8 sequences need an escape in a Rust string literal
+  under the default text_direction_codepoint_in_literal lint. The first
+  byte is E2 in every case.\<close>
+definition text_direction_escapes :: "((char \<times> char) \<times> string) list" where
+  "text_direction_escapes =
+    [((CHR 0x80, CHR 0xAA), ''202a''), ((CHR 0x80, CHR 0xAB), ''202b''),
+     ((CHR 0x80, CHR 0xAC), ''202c''), ((CHR 0x80, CHR 0xAD), ''202d''),
+     ((CHR 0x80, CHR 0xAE), ''202e''), ((CHR 0x81, CHR 0xA6), ''2066''),
+     ((CHR 0x81, CHR 0xA7), ''2067''), ((CHR 0x81, CHR 0xA8), ''2068''),
+     ((CHR 0x81, CHR 0xA9), ''2069'')]"
+
+fun escaped_string_content :: "string \<Rightarrow> string" where
+  "escaped_string_content (a # b # c # rest) =
+    (case (if a = CHR 0xE2 then map_of text_direction_escapes (b,c) else None) of
+       Some digits \<Rightarrow> CHR 0x5C # ''u{'' @ digits @ ''}'' @ escaped_string_content rest
+     | None \<Rightarrow> escaped_char False (CHR 0x22) a @ escaped_string_content (b # c # rest))"
+| "escaped_string_content s = concat (map (escaped_char False (CHR 0x22)) s)"
+
+definition quoted_string :: "byte list \<Rightarrow> string" where
+  "quoted_string bs = CHR 0x22 # escaped_string_content (source_chars bs) @ [CHR 0x22]"
+
 fun literal_text :: "lit \<Rightarrow> string" where
   "literal_text LUnit = ''()''"
 | "literal_text (LBool b) = (if b then ''true'' else ''false'')"
@@ -110,7 +131,7 @@ fun literal_text :: "lit \<Rightarrow> string" where
           dropWhile ((=) (CHR ''0'')) (map (\<lambda>i. hex ! (n div (16 ^ i) mod 16)) [5,4,3,2,1,0]))
        @ [CHR ''}'', CHR 0x27])"
 | "literal_text (LByte b) = CHR ''b'' # quoted_bytes True (CHR 0x27) [b]"
-| "literal_text (LStr bs) = quoted_bytes False (CHR 0x22) bs"
+| "literal_text (LStr bs) = quoted_string bs"
 | "literal_text (LByteStr bs) = CHR ''b'' # quoted_bytes True (CHR 0x22) bs"
 
 definition turbofish :: "symtab \<Rightarrow> ty list \<Rightarrow> string" where
@@ -151,7 +172,7 @@ fun lint_path_text :: "lint_path \<Rightarrow> string" where
 fun lint_text :: "lint_settings \<Rightarrow> string" where
   "lint_text (LintSettings ps reason) = ''allow'' @ parens
     (comma_join (map lint_path_text ps @ case_option [] (\<lambda>s.
-       [''reason = '' @ quoted_bytes False (CHR 0x22) s]) reason))"
+       [''reason = '' @ quoted_string s]) reason))"
 
 fun attr_text :: "attr \<Rightarrow> string" where
   "attr_text Inline = ''#[inline]'' @ newline"

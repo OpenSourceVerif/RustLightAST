@@ -39,19 +39,28 @@ qed
 lemma read_canonical_impl_target:
   assumes form: "impl_target_valid tab p t"
     and budget: "2 * weight (compound_type_tokens t) \<le> Suc n"
-  shows "read_impl_head (Suc n) tab (impl_target_tokens p t @ Group Curly body # rest) =
-    Some ((impl_target_path p,compound_type_ast t),Group Curly body # rest)"
+  shows "read_impl_head (Suc n) tab (impl_target_tokens p t @ where_clause_tokens ws @ Group Curly body # rest) =
+    Some ((impl_target_path p,compound_type_ast t),where_clause_tokens ws @ Group Curly body # rest)"
 proof -
-  let ?body = "Group Curly body # rest"
+  let ?body = "where_clause_tokens ws @ Group Curly body # rest"
   let ?ty = "compound_type_tokens t"
   have t: "compound_type_valid tab t" using form unfolding impl_target_valid_def by simp
   have bottom: "read_type (Suc n) tab (?ty @ ?body) = Some (compound_type_ast t,?body)"
-    by (rule read_compound_type_at_boundary[OF t budget]; blast)
+  proof (cases ws)
+    case Nil
+    then show ?thesis using read_compound_type_at_boundary[OF t budget, of "Group Curly body # rest"] by auto
+  next
+    case (Cons pred more)
+    with read_compound_type_before_where[OF t budget, of "where_body_tokens ws @ Group Curly body # rest"]
+    show ?thesis by (simp add: where_clause_tokens_def del: read_type.simps)
+  qed
+  have not_for: "\<not> ty_starts (token_name ''for'') ?body"
+    by (cases ws; simp add: token_name_def where_clause_tokens_def)
   show ?thesis
   proof (cases p)
     case None
     show ?thesis unfolding None impl_target_tokens_def impl_target_path_def
-      by (simp add: read_impl_head_def bottom del: read_type.simps)
+      by (simp add: read_impl_head_def bottom not_for del: read_type.simps)
   next
     case (Some path)
     let ?next = "token_name ''for'' # ?ty @ ?body"
@@ -67,7 +76,7 @@ qed
 
 lemma read_source_impl_target:
   assumes read: "read_impl_head k tab tokens = Some ((tr,t),rest)"
-    and source: "list_all (source_token_valid tab) tokens" and type: "source_compound_type t"
+    and source: "list_all (source_token_valid tab) tokens"
   obtains p f where "impl_target_valid tab p f" "impl_target_path p = tr" "compound_type_ast f = t"
     "printed_token_names_known tab (impl_target_tokens p f)" "list_all (source_token_valid tab) rest"
 proof -
@@ -79,7 +88,7 @@ proof -
     case False
     have shape: "tr = None" "t = v" "rest = tail" using impl False by simp_all
     obtain f where f: "compound_type_valid tab f" "compound_type_ast f = t" "list_all (source_token_valid tab) rest"
-      using read_source_compound_type[OF first[folded shape(2,3)] source type] by blast
+      using read_source_compound_type[OF first[folded shape(2,3)] source] by blast
     have valid: "impl_target_valid tab None f" using f(1) by (simp add: impl_target_valid_def all_opt_def)
     have names: "printed_token_names_known tab (impl_target_tokens None f)"
       using compound_type_names_known[OF f(1)] by (simp add: impl_target_tokens_def)
@@ -104,7 +113,7 @@ proof -
     have keyword: "printed_token_names_known tab [token_name ''for'']"
       by (rule source_prefix_names_known[OF p(3) prefix])
     obtain f where f: "compound_type_valid tab f" "compound_type_ast f = t" "list_all (source_token_valid tab) rest"
-      using read_source_compound_type[OF target_read src type] by blast
+      using read_source_compound_type[OF target_read src] by blast
     have valid: "impl_target_valid tab (Some p) f" using p(1) f(1)
       by (simp add: impl_target_valid_def all_opt_def)
     have path: "impl_target_path (Some p) = tr" by (simp add: relative tr impl_target_path_def)
@@ -147,18 +156,22 @@ lemma read_canonical_impl_method:
     and name: "symbol tab s = Some i" "decl_name s"
     and result: "return_form_valid tab r" and body: "printed_block_valid tab f"
     and params: "list_all (parameter_valid tab) ps"
+    and gs: "list_all (bare_generic_valid tab) gs"
+    and ws: "list_all (where_predicate_valid tab) ws"
+    and where_fuel: "2 * weight (where_clause_tokens ws) \<le> Suc k"
     and fuel: "2 * weight (return_form_tokens r) \<le> Suc k" "2 * weight (function_parameter_tokens ps) \<le> Suc k"
-  shows "read_method (Suc k) tab (qualified_printed_function_tokens attrs v s ps r f @ rest) =
-     Some (FnDecl attrs v (FnSig i [] (map parameter_ast ps) (map_option compound_type_ast r) []) (printed_block_ast f),rest)"
+    and generic_fuel: "2 * weight (bare_generic_header_tokens gs) \<le> Suc k"
+  shows "read_method (Suc k) tab (generic_qualified_printed_function_tokens attrs v s gs ps r ws f @ rest) =
+     Some (FnDecl attrs v (FnSig i (map bare_generic_ast gs) (map parameter_ast ps) (map_option compound_type_ast r) (map where_predicate_ast ws)) (printed_block_ast f),rest)"
 proof -
-  let ?written = "printed_body_function_tokens s ps r f @ rest"
-  let ?body = "tl (printed_body_function_tokens s ps r f) @ rest"
-  let ?fn = "FnDecl attrs v (FnSig i [] (map parameter_ast ps) (map_option compound_type_ast r) []) (printed_block_ast f)"
-  have fn: "?written = Atom NameTok ''fn'' # ?body" by (simp add: printed_body_function_tokens_def)
-  let ?sig = "FnSig i [] (map parameter_ast ps) (map_option compound_type_ast r) []"
+  let ?written = "generic_printed_body_function_tokens s gs ps r ws f @ rest"
+  let ?body = "tl (generic_printed_body_function_tokens s gs ps r ws f) @ rest"
+  let ?fn = "FnDecl attrs v (FnSig i (map bare_generic_ast gs) (map parameter_ast ps) (map_option compound_type_ast r) (map where_predicate_ast ws)) (printed_block_ast f)"
+  have fn: "?written = Atom NameTok ''fn'' # ?body" by (simp add: generic_printed_body_function_tokens_def)
+  let ?sig = "FnSig i (map bare_generic_ast gs) (map parameter_ast ps) (map_option compound_type_ast r) (map where_predicate_ast ws)"
   have raw: "read_item (Suc (Suc k)) tab (Atom NameTok ''fn'' # ?body) =
       Some (IFn (FnDecl [] Priv ?sig (printed_block_ast f)),rest)"
-    using read_named_printed_body_function[OF name result body params fuel, of rest] by (simp only: fn)
+    using read_named_generic_printed_body_function[OF name result body params gs ws where_fuel fuel generic_fuel, of rest] by (simp only: fn)
   have core: "read_fn_decl (Suc k) tab [] Priv ?body =
      Some (FnDecl [] Priv ?sig (printed_block_ast f),rest)"
     using raw by (auto simp: read_vis_def token_name_def split: option.splits prod.splits)
@@ -171,7 +184,7 @@ proof -
     unfolding fn by (rule read_visibility; simp)
   have keyword: "after_token (token_name ''fn'') ?written = Some ?body"
     unfolding fn by (simp add: after_token_def token_name_def)
-  show ?thesis unfolding read_method_def qualified_printed_function_tokens_def append_assoc
+  show ?thesis unfolding read_method_def generic_qualified_printed_function_tokens_def append_assoc
     by (simp only: attr vis keyword body Option.bind.simps prod.case)
 qed
 
@@ -198,15 +211,19 @@ lemma read_impl_method_form:
     and fuel: "2 * weight (item_form_tokens f) \<le> Suc n"
   shows "read_method (Suc n) tab (item_form_tokens f @ rest) = Some (impl_method_ast f,rest)"
 proof -
-  obtain attrs v s i ps r body where f: "f = FunctionForm attrs v s i ps r body"
+  obtain attrs v s i gs ps r ws body where f: "f = FunctionForm attrs v s i gs ps r ws body"
     using impl_method_function[OF valid] by (cases f; auto simp: attributed_item_def split: if_splits)
   have args: "list_all attribute_valid attrs" "symbol tab s = Some i" "decl_name s"
-    "return_form_valid tab r" "printed_block_valid tab body" "list_all (parameter_valid tab) ps"
+    "return_form_valid tab r" "printed_block_valid tab body" "list_all (parameter_valid tab) ps" "list_all (bare_generic_valid tab) gs" "list_all (where_predicate_valid tab) ws"
     using valid unfolding f by (simp_all add: impl_method_form_valid_def item_name_valid_def)
   have ret_fuel: "2 * weight (return_form_tokens r) \<le> Suc n"
     and params_fuel: "2 * weight (function_parameter_tokens ps) \<le> Suc n"
-    using fuel unfolding f item_form_tokens.simps qualified_printed_function_tokens_def printed_body_function_tokens_def
+    using fuel unfolding f item_form_tokens.simps generic_qualified_printed_function_tokens_def generic_printed_body_function_tokens_def
     by (simp only: weight_append weight_nil_cons group_token_count; arith)+
+  have where_fuel: "2 * weight (where_clause_tokens ws) \<le> Suc n"
+    and generic_fuel: "2 * weight (bare_generic_header_tokens gs) \<le> Suc n"
+    using fuel unfolding f item_form_tokens.simps generic_qualified_printed_function_tokens_def generic_printed_body_function_tokens_def
+    by (simp only: weight_append; arith)+
   have attrs: "length attrs < Suc n"
   proof -
     have pos: "0 < length (item_form_tokens f)" using item_form_nonempty_tokens[of f] by simp
@@ -215,7 +232,7 @@ proof -
   qed
   show ?thesis unfolding f item_form_tokens.simps impl_method_ast_def item_form_ast.simps
      implementation_method_value.simps option.sel
-    by (rule read_canonical_impl_method[OF args(1) attrs args(2-6) ret_fuel params_fuel])
+    by (rule read_canonical_impl_method[OF args(1) attrs args(2-8) where_fuel ret_fuel params_fuel generic_fuel])
 qed
 
 definition impl_methods_tokens where
@@ -324,22 +341,22 @@ proof -
 qed
 
 definition printed_impl_tokens where
-  "printed_impl_tokens attrs p t fs = function_prefix_tokens attrs Priv @
-     token_name ''impl'' # impl_target_tokens p t @ [Group Curly (impl_methods_tokens fs)]"
+  "printed_impl_tokens attrs gs p t ws fs = function_prefix_tokens attrs Priv @
+     token_name ''impl'' # bare_generic_header_tokens gs @ impl_target_tokens p t @ where_clause_tokens ws @ [Group Curly (impl_methods_tokens fs)]"
 
 definition printed_impl_text where
-  "printed_impl_text attrs p t fs = function_prefix_text attrs Priv @
-     ''impl '' @ impl_target_text p t @ '' '' @ braces (impl_methods_text fs)"
+  "printed_impl_text attrs gs p t ws fs = function_prefix_text attrs Priv @
+     ''impl'' @ bare_generic_header_text gs @ '' '' @ impl_target_text p t @ where_clause_text ws @ '' '' @ braces (impl_methods_text fs)"
 
 definition printed_impl_ast where
-  "printed_impl_ast attrs p t fs =
-     IImpl attrs [] (impl_target_path p) (compound_type_ast t) [] (map impl_method_ast fs)"
+  "printed_impl_ast attrs gs p t ws fs =
+     IImpl attrs (map bare_generic_ast gs) (impl_target_path p) (compound_type_ast t) (map where_predicate_ast ws) (map impl_method_ast fs)"
 
 definition impl_target_steps where
   "impl_target_steps p t = case_option 0 (\<lambda>path. plain_type_steps path + 3) p + compound_type_steps t"
 
 definition printed_impl_steps where
-  "printed_impl_steps attrs p t fs = function_prefix_steps attrs Priv + 3 + impl_target_steps p t + impl_body_steps fs"
+  "printed_impl_steps attrs gs p t ws fs = function_prefix_steps attrs Priv + 3 + bare_generic_header_steps gs + impl_target_steps p t + where_clause_steps ws + impl_body_steps fs"
 
 private lemma plain_impl_type_not_generics:
   assumes "plain_type_valid tab p"
@@ -366,11 +383,11 @@ proof -
   have types: "\<not> ty_starts (ty_sym ''<'') (compound_type_tokens t @ rest)"
   proof (cases t)
     case (GenericType f a)
-    have f: "type_path_tree_valid tab f" using good unfolding GenericType by simp
+    have f: "type_path_tree_valid tab f" and plain: "unprefixed_type_tree f" using good unfolding GenericType by simp_all
     obtain h xs where "compound_type_tokens t = h # xs"
-      "h = ty_sym ''::'' \<or> (\<exists>s. h = Atom NameTok s \<and> ty_ident s)"
-      using type_path_tree_token_front[OF f] unfolding GenericType compound_type_tokens.simps by blast
-    then show ?thesis by (auto simp: ty_sym_def)
+      "(\<exists>body. h = Group Square body) \<or> (\<exists>xs. h = Group Round xs \<and> xs \<noteq> [token_name ''crate'']) \<or> h = Atom NameTok ''_'' \<or> h = token_name ''dyn'' \<or> h = ty_sym ''!'' \<or> h = ty_sym ''::'' \<or> (\<exists>s. h = Atom NameTok s \<and> ty_ident s)"
+      using type_path_tree_token_front[OF f plain] unfolding GenericType compound_type_tokens.simps by blast
+    then show ?thesis by (auto simp: ty_sym_def token_name_def)
   next
     case (ReferenceType l m a)
     obtain word xs where head: "prepend_reference (reference_lifetime_tokens l @ reference_mut_tokens m @ compound_type_tokens a) = Atom PunctTok word # xs"
@@ -400,30 +417,39 @@ qed
 lemma read_printed_impl:
   assumes attrs: "list_all attribute_valid attrs" and attrs_budget: "length attrs \<le> Suc n"
     and target: "impl_target_valid tab p t" and forms: "list_all (impl_method_form_valid tab) fs"
+    and generics: "list_all (bare_generic_valid tab) gs"
+    and predicates: "list_all (where_predicate_valid tab) ws"
+    and wh_fuel: "2 * weight (where_clause_tokens ws) \<le> Suc n"
     and types: "2 * weight (compound_type_tokens t) \<le> Suc n"
     and methods: "2 * weight (impl_methods_tokens fs) \<le> Suc n"
-  shows "read_item (Suc (Suc n)) tab (printed_impl_tokens attrs p t fs @ rest) =
-    Some (printed_impl_ast attrs p t fs,rest)"
+    and generic_fuel: "2 * weight (bare_generic_header_tokens gs) \<le> Suc n"
+  shows "read_item (Suc (Suc n)) tab (printed_impl_tokens attrs gs p t ws fs @ rest) =
+    Some (printed_impl_ast attrs gs p t ws fs,rest)"
 proof -
   let ?group = "Group Curly (impl_methods_tokens fs)"
-  let ?header = "impl_target_tokens p t @ ?group # rest"
-  let ?input = "Atom NameTok ''impl'' # ?header"
-  have attr: "read_attrs (Suc (Suc n)) (printed_impl_tokens attrs p t fs @ rest) = Some (attrs,?input)"
-    using read_attrs_before_keyword[OF attrs attrs_budget, of Priv "''impl''" ?header]
+  let ?clause = "where_clause_tokens ws @ ?group # rest"
+  let ?header = "impl_target_tokens p t @ ?clause"
+  let ?written = "bare_generic_header_tokens gs @ ?header"
+  let ?input = "Atom NameTok ''impl'' # ?written"
+  have attr: "read_attrs (Suc (Suc n)) (printed_impl_tokens attrs gs p t ws fs @ rest) = Some (attrs,?input)"
+    using read_attrs_before_keyword[OF attrs attrs_budget, of Priv "''impl''" ?written]
     by (simp only: printed_impl_tokens_def token_name_def append_assoc append_Cons append_Nil visibility_tokens.simps)
-  have no_gen: "read_generics (Suc n) tab ?header = Some ([],?header)"
-    using impl_target_not_generics[OF target, of "?group # rest"] by (simp add: read_generics_def)
-  have target: "read_impl_head (Suc n) tab ?header = Some ((impl_target_path p,compound_type_ast t),?group # rest)"
+  have gen: "read_generics (Suc n) tab ?written = Some (map bare_generic_ast gs,?header)"
+    by (rule read_bare_generic_header[OF generics generic_fuel impl_target_not_generics[OF target]])
+  have target_read: "read_impl_head (Suc n) tab ?header = Some ((impl_target_path p,compound_type_ast t),?clause)"
     by (rule read_canonical_impl_target[OF target types])
+  have clauses: "read_where (Suc n) tab ?clause = Some (map where_predicate_ast ws,?group # rest)"
+    by (rule read_where_clause[OF predicates wh_fuel]; simp add: where_clause_boundary_def)
   show ?thesis
-    by (subst read_item.simps(2); simp add: attr no_gen target read_impl_method_list[OF forms methods]
-        printed_impl_ast_def read_where_def read_vis_def take_block_def token_name_def Let_def
+    by (subst read_item.simps(2); simp add: attr gen target_read clauses read_impl_method_list[OF forms methods]
+        printed_impl_ast_def read_vis_def take_block_def token_name_def Let_def
         del: read_item.simps read_many.simps read_type.simps)
 qed
 
 lemma print_impl_item:
   assumes target: "impl_target_valid tab p t" and forms: "list_all (impl_method_form_valid tab) fs"
-  shows "item_text tab (printed_impl_ast attrs p t fs) = printed_impl_text attrs p t fs"
+    and generics: "list_all (bare_generic_valid tab) gs" and predicates: "list_all (where_predicate_valid tab) ws"
+  shows "item_text tab (printed_impl_ast attrs gs p t ws fs) = printed_impl_text attrs gs p t ws fs"
 proof -
   have rendered_methods: "map (function_text tab) (map impl_method_ast fs) = map item_form_text fs"
     unfolding map_map
@@ -434,19 +460,16 @@ proof -
     show "(function_text tab \<circ> impl_method_ast) f = item_form_text f"
       using print_item_form[OF item] unfolding impl_method_function[OF valid] by simp
   qed
-  have target_text: "(case_option [] (\<lambda>ps. path_text tab ps @ '' for '') (impl_target_path p) @
-      type_text tab (compound_type_ast t)) @ ('' '' @ braces (text_join newline (map item_form_text fs))) =
-        impl_target_text p t @ '' '' @ braces (text_join newline (map item_form_text fs))"
-    by (simp only: print_impl_target[OF target] append_assoc)
-  have keyword: "''impl'' @ '' '' = ''impl ''" by simp
+  have target_text: "case_option [] (\<lambda>ps. path_text tab ps @ '' for '') (impl_target_path p) @
+    type_text tab (compound_type_ast t) @ after = impl_target_text p t @ after" for after
+    using arg_cong[OF print_impl_target[OF target], of "\<lambda>s. s @ after"] by (simp only: append_assoc)
   show ?thesis unfolding printed_impl_ast_def printed_impl_text_def impl_methods_text_def
-    by (simp only: item_text.simps angles_def function_prefix_text_def vis_text.simps
-        list.map where_text_def if_True refl append_Nil append_Nil2 rendered_methods append_assoc
-        target_text[simplified append_assoc append_Cons append_Nil] append_Cons)
+    by (simp only: item_text.simps function_prefix_text_def vis_text.simps append_Nil rendered_methods
+        print_bare_generic_header[OF generics] print_where_clause[OF predicates] target_text append_assoc)
 qed
 
 lemma printed_impl_starts:
-  "\<exists>c cs. printed_impl_text attrs p t fs = c # cs \<and> \<not> lx_space c \<and> c \<noteq> CHR 0xEF"
+  "\<exists>c cs. printed_impl_text attrs gs p t ws fs = c # cs \<and> \<not> lx_space c \<and> c \<noteq> CHR 0xEF"
 proof (cases attrs)
   case Nil
   then show ?thesis by (simp add: printed_impl_text_def function_prefix_text_def lx_space_def)
@@ -523,41 +546,61 @@ qed
 lemma scan_printed_impl:
   assumes attrs: "list_all attribute_valid attrs" and target: "impl_target_valid tab p t"
     and methods: "list_all (impl_method_form_valid tab) fs"
-  shows "lx_scan (printed_impl_steps attrs p t fs + n) (printed_impl_text attrs p t fs @ rest) a st =
-      lx_scan n rest (rev (printed_impl_tokens attrs p t fs) @ a) st"
+    and generics: "list_all (bare_generic_valid tab) gs" and predicates: "list_all (where_predicate_valid tab) ws"
+  shows "lx_scan (printed_impl_steps attrs gs p t ws fs + n) (printed_impl_text attrs gs p t ws fs @ rest) a st =
+      lx_scan n rest (rev (printed_impl_tokens attrs gs p t ws fs) @ a) st"
 proof -
   let ?target = "impl_target_text p t"
   let ?braces = "braces (impl_methods_text fs)"
   let ?body = "?braces @ rest"
   let ?n = "impl_body_steps fs + n"
-  let ?tail = "?target @ CHR '' '' # ?body"
-  let ?m = "impl_target_steps p t + Suc ?n"
-  let ?a = "rev (function_prefix_tokens attrs Priv) @ a"
-  let ?acc = "token_name ''impl'' # ?a"
-  let ?done = "rev (impl_target_tokens p t) @ ?acc"
+  let ?clause = "where_clause_text ws @ CHR '' '' # ?body"
+  let ?w = "where_clause_steps ws + Suc ?n"
+  let ?t = "impl_target_steps p t + ?w"
+  let ?start = "bare_generic_header_text gs @ CHR '' '' # ?target @ ?clause"
+  let ?g = "bare_generic_header_steps gs + Suc ?t"
+  let ?acc = "token_name ''impl'' # rev (function_prefix_tokens attrs Priv) @ a"
+  let ?after_generics = "rev (bare_generic_header_tokens gs) @ ?acc"
+  let ?after_type = "rev (impl_target_tokens p t) @ ?after_generics"
+  let ?done = "rev (where_clause_tokens ws) @ ?after_type"
   have i: "\<not> lx_space (CHR ''i'')" by (simp add: lx_space_def)
   have impl: "printed_identifier ''impl''"
     by (simp add: printed_identifier_def simple_identifier_def lx_name_start_def lx_name_char_def)
+  have gap: "type_prefix_separator (CHR '' '')" "CHR '' '' \<noteq> CHR ''>''"
+    by (simp_all add: type_prefix_separator_def)
   obtain c cs where start: "?target = c # cs" "\<not> lx_space c" using impl_target_start[OF target] by blast
-  obtain b bs where body: "?braces = b # bs" "\<not> lx_space b"
+  obtain b bs where braces: "?braces = b # bs" "\<not> lx_space b"
     by (cases "impl_methods_text fs = []"; auto simp: braces_def lx_space_def)
-  have prefix: "lx_scan (function_prefix_steps attrs Priv + Suc (Suc ?m))
-       (function_prefix_text attrs Priv @ ''impl '' @ ?tail) a st =
-       lx_scan (Suc (Suc ?m)) (''impl '' @ ?tail) ?a st"
-    using scan_function_prefix[OF attrs i, of Priv "Suc (Suc ?m)" "''mpl '' @ ?tail" a st]
+  obtain h hs where head: "?start = h # hs"
+    and h: "type_prefix_separator h"
+    by (cases gs; auto simp: bare_generic_header_text_def angles_def enclosure_def type_prefix_separator_def)
+  have prefix: "lx_scan (function_prefix_steps attrs Priv + Suc ?g)
+       (function_prefix_text attrs Priv @ ''impl'' @ ?start) a st =
+       lx_scan (Suc ?g) (''impl'' @ ?start) (rev (function_prefix_tokens attrs Priv) @ a) st"
+    using scan_function_prefix[OF attrs i, of Priv "Suc ?g" "''mpl'' @ ?start" a st]
     by (simp only: append_Cons append_Nil)
-  have kw: "lx_scan (Suc (Suc ?m)) (''impl '' @ ?tail) ?a st =
-       lx_scan ?m ?tail ?acc st"
-    using impl_spaced_word[OF impl start(2), of ?m "cs @ CHR '' '' # ?body" ?a st] unfolding start(1)
-    by (simp only: append_Cons append_Nil)
-  have ty: "lx_scan ?m ?tail ?acc st = lx_scan ?n ?body ?done st"
-    using scan_impl_target[OF target, of "Suc ?n" ?body ?acc st] unfolding body(1)
-    by (simp only: append_Cons scan_space[OF body(2)])
+  have kw: "lx_scan (Suc ?g) (''impl'' @ ?start) (rev (function_prefix_tokens attrs Priv) @ a) st =
+       lx_scan ?g ?start ?acc st"
+    unfolding head token_name_def by (rule scan_identifier_at_type_separator[OF impl h])
+  have gen: "lx_scan ?g ?start ?acc st =
+      lx_scan (Suc ?t) (CHR '' '' # ?target @ ?clause) ?after_generics st"
+    by (rule scan_bare_generic_header[OF generics gap])
+  have space_one: "lx_scan (Suc ?t) (CHR '' '' # ?target @ ?clause) ?after_generics st =
+      lx_scan ?t (?target @ ?clause) ?after_generics st"
+    unfolding start(1) by (simp only: append_Cons scan_space[OF start(2)])
+  obtain suffix where clause_head: "?clause = CHR '' '' # suffix"
+    by (cases ws; auto simp: where_clause_text_def)
+  have ty: "lx_scan ?t (?target @ ?clause) ?after_generics st = lx_scan ?w ?clause ?after_type st"
+    unfolding clause_head by (rule scan_impl_target[OF target])
+  have clauses: "lx_scan ?w ?clause ?after_type st = lx_scan (Suc ?n) (CHR '' '' # ?body) ?done st"
+    by (rule scan_where_clause[OF predicates gap])
+  have space_two: "lx_scan (Suc ?n) (CHR '' '' # ?body) ?done st = lx_scan ?n ?body ?done st"
+    unfolding braces(1) by (simp only: append_Cons scan_space[OF braces(2)])
   have suite: "lx_scan ?n ?body ?done st = lx_scan n rest (Group Curly (impl_methods_tokens fs) # ?done) st"
     by (rule scan_impl_body[OF methods])
-  have cost: "printed_impl_steps attrs p t fs + n = function_prefix_steps attrs Priv + Suc (Suc ?m)"
+  have cost: "printed_impl_steps attrs gs p t ws fs + n = function_prefix_steps attrs Priv + Suc ?g"
     unfolding printed_impl_steps_def by arith
-  show ?thesis using trans[OF prefix trans[OF kw trans[OF ty suite]]]
+  show ?thesis using trans[OF prefix trans[OF kw trans[OF gen trans[OF space_one trans[OF ty trans[OF clauses trans[OF space_two suite]]]]]]]
     unfolding cost printed_impl_text_def printed_impl_tokens_def
     by (simp only: append_assoc rev_append rev.simps append_Cons append_Nil)
 qed
@@ -565,7 +608,8 @@ qed
 lemma printed_impl_fuel:
   assumes attrs: "list_all attribute_valid attrs" and target: "impl_target_valid tab p t"
     and methods: "list_all (impl_method_form_valid tab) fs"
-  shows "printed_impl_steps attrs p t fs \<le> length (printed_impl_text attrs p t fs)"
+    and generics: "list_all (bare_generic_valid tab) gs" and predicates: "list_all (where_predicate_valid tab) ws"
+  shows "printed_impl_steps attrs gs p t ws fs \<le> length (printed_impl_text attrs gs p t ws fs)"
 proof -
   have t: "compound_type_valid tab t" using target by (simp add: impl_target_valid_def)
   have ty: "impl_target_steps p t \<le> length (impl_target_text p t)"
@@ -579,12 +623,13 @@ proof -
       unfolding Some impl_target_steps_def impl_target_text_def by (simp; arith)
   qed
   show ?thesis using ty function_prefix_fuel[OF attrs, of Priv] impl_body_steps_bound[OF methods]
+    bare_generic_header_width[OF generics] where_clause_width[OF predicates]
     unfolding printed_impl_steps_def printed_impl_text_def by (simp only: length_append list.size; arith)
 qed
 
 definition source_impl_method where
   "source_impl_method body_ok f = (case f of FnDecl attrs v (FnSig i gs ps r ws) body \<Rightarrow>
-     gs = [] \<and> ws = [] \<and> list_all source_parameter_supported ps \<and> all_opt source_compound_type r \<and> body_ok body)"
+     body_ok body)"
 
 lemma read_source_impl_methods:
   assumes read: "read_many n (read_method k tab) tokens = Some fs"
@@ -611,18 +656,18 @@ next
       using Suc.prems(1) unfolding Cons by (auto simp: Option.bind_eq_Some_conv map_option_eq_Some split: prod.splits)
     have support: "source_impl_method body_ok f" and methods: "list_all (source_impl_method body_ok) rest"
       using Suc.prems(3) unfolding fs by simp_all
-    obtain attrs v i ps r b where f: "f = FnDecl attrs v (FnSig i [] ps r []) b"
-      and fvalid: "list_all source_parameter_supported ps" "all_opt source_compound_type r" "body_ok b"
+    obtain attrs v i gs ps r ws b where f: "f = FnDecl attrs v (FnSig i gs ps r ws) b"
+      and fvalid: "body_ok b"
       using support unfolding source_impl_method_def by (cases f; auto split: fn_sig.splits)
     have item: "read_item (Suc k) tab tokens = Some (IFn f,tail)" by (rule read_method_as_item[OF parse(1)])
     obtain form where form: "item_form_valid tab form" "item_form_ast form = IFn f"
       "printed_token_names_known tab (item_form_tokens form)" "list_all (source_token_valid tab) tail"
       unfolding f
-    proof (rule read_source_function_form[OF item[unfolded f] Suc.prems(2) fvalid(1,2)])
+    proof (rule read_source_function_form[OF item[unfolded f] Suc.prems(2)])
       fix ts
       assume "read_rust_block (expression_fuel ts) tab ts = Some b" "list_all (source_token_valid tab) ts"
       then show "\<exists>form. printed_block_valid tab form \<and> printed_block_ast form = b \<and>
-        printed_token_names_known tab (printed_block_tokens form)" by (rule body[OF fvalid(3)])
+        printed_token_names_known tab (printed_block_tokens form)" by (rule body[OF fvalid])
     qed
     have good: "impl_method_form_valid tab form" using form unfolding impl_method_form_valid_def by blast
     have ast: "impl_method_ast form = f" using impl_method_function[OF good] form(2) by simp
@@ -635,13 +680,13 @@ next
 qed
 
 private lemma read_source_impl_parts:
-  assumes "read_item n tab tokens = Some (IImpl expected [] tr t [] fs,rest)"
+  assumes "read_item n tab tokens = Some (IImpl expected parameters tr t preds fs,rest)"
   obtains fuel head header generics after clause args where
     "n = Suc fuel" "read_attrs n tokens = Some (expected,head)"
     "read_vis head = Some (Priv,Atom NameTok ''impl'' # header)"
-    "read_generics fuel tab header = Some ([],generics)"
+    "read_generics fuel tab header = Some (parameters,generics)"
     "read_impl_head fuel tab generics = Some ((tr,t),after)"
-    "read_where fuel tab after = Some ([],clause)"
+    "read_where fuel tab after = Some (preds,clause)"
     "take_block clause = Some (args,rest)" "read_many fuel (read_method fuel tab) args = Some fs"
 proof -
   obtain fuel where n: "n = Suc fuel" using assms by (cases n; auto)
@@ -677,9 +722,9 @@ proof -
   qed
   obtain generics after clause args where pieces:
     "attrs = expected" "vis = Priv"
-    "read_generics fuel tab header = Some ([],generics)"
+    "read_generics fuel tab header = Some (parameters,generics)"
     "read_impl_head fuel tab generics = Some ((tr,t),after)"
-    "read_where fuel tab after = Some ([],clause)" "take_block clause = Some (args,rest)"
+    "read_where fuel tab after = Some (preds,clause)" "take_block clause = Some (args,rest)"
     "read_many fuel (read_method fuel tab) args = Some fs"
     using raw unfolding tag
     by (auto simp: Option.bind_eq_Some_conv Let_def split: if_splits prod.splits)
@@ -689,24 +734,25 @@ proof -
 qed
 
 lemma read_source_impl_form:
-  assumes read: "read_item n tab tokens = Some (IImpl attrs [] tr t [] fs,rest)"
-    and source: "list_all (source_token_valid tab) tokens" and type: "source_compound_type t"
+  assumes read: "read_item n tab tokens = Some (IImpl attrs parameters tr t preds fs,rest)"
+    and source: "list_all (source_token_valid tab) tokens"
     and method: "list_all (source_impl_method body_ok) fs"
     and body: "\<And>b ts. body_ok b \<Longrightarrow> read_rust_block (expression_fuel ts) tab ts = Some b \<Longrightarrow>
        list_all (source_token_valid tab) ts \<Longrightarrow>
         \<exists>f. printed_block_valid tab f \<and> printed_block_ast f = b \<and> printed_token_names_known tab (printed_block_tokens f)"
-  obtains p ty forms where "list_all attribute_valid attrs" "impl_target_valid tab p ty"
+  obtains gs p ty ws forms where "list_all attribute_valid attrs" "list_all (bare_generic_valid tab) gs"
+    "impl_target_valid tab p ty" "list_all (where_predicate_valid tab) ws"
     "list_all (impl_method_form_valid tab) forms"
-    "printed_impl_ast attrs p ty forms = IImpl attrs [] tr t [] fs"
-    "printed_token_names_known tab (printed_impl_tokens attrs p ty forms)"
+    "printed_impl_ast attrs gs p ty ws forms = IImpl attrs parameters tr t preds fs"
+    "printed_token_names_known tab (printed_impl_tokens attrs gs p ty ws forms)"
     "list_all (source_token_valid tab) rest"
 proof -
   obtain fuel head header generics after clause args where read:
     "n = Suc fuel" "read_attrs n tokens = Some (attrs,head)"
     "read_vis head = Some (Priv,Atom NameTok ''impl'' # header)"
-    "read_generics fuel tab header = Some ([],generics)"
+    "read_generics fuel tab header = Some (parameters,generics)"
     "read_impl_head fuel tab generics = Some ((tr,t),after)"
-    "read_where fuel tab after = Some ([],clause)"
+    "read_where fuel tab after = Some (preds,clause)"
     "take_block clause = Some (args,rest)" "read_many fuel (read_method fuel tab) args = Some fs"
     by (rule read_source_impl_parts[OF read])
   have attrs: "list_all attribute_valid attrs" by (rule read_source_attrs_valid[OF source read(2)])
@@ -716,27 +762,31 @@ proof -
   have layout: "head = Atom NameTok ''impl'' # header" using read_visibility_tokens[OF read(3)] by simp
   have word: "source_token_valid tab (Atom NameTok ''impl'')" and header: "list_all (source_token_valid tab) header"
     using source unfolding prefix layout by (simp_all add: list_all_append)
-  have generics: "list_all (source_token_valid tab) generics"
-    by (rule read_generics_remainder_has_source_tokens[OF header read(4)])
+  obtain gs where gs: "list_all (bare_generic_valid tab) gs" "map bare_generic_ast gs = parameters"
+    and generics: "list_all (source_token_valid tab) generics"
+    using read_source_generic_parameter_header[OF read(4) header] by blast
   obtain p ty where target: "impl_target_valid tab p ty" "impl_target_path p = tr" "compound_type_ast ty = t"
     "printed_token_names_known tab (impl_target_tokens p ty)" "list_all (source_token_valid tab) after"
-    by (rule read_source_impl_target[OF read(5) generics type])
+    by (rule read_source_impl_target[OF read(5) generics])
+  obtain ws where ws: "list_all (where_predicate_valid tab) ws" "map where_predicate_ast ws = preds"
+    "printed_token_names_known tab (where_clause_tokens ws)" and clauses: "list_all (source_token_valid tab) clause"
+    using read_source_where_clause[OF read(6) target(5)] by blast
   have clause: "clause = Group Curly args # rest" using read(7)
     by (cases clause; auto simp: take_block_def split: lexeme.splits delim.splits)
   have args: "source_token_valid tab (Group Curly args)" and tail: "list_all (source_token_valid tab) rest"
-    using target(5) unfolding read_empty_where_is_identity[OF read(6), symmetric] clause by simp_all
+    using clauses unfolding clause by simp_all
   have method_forms: "\<exists>forms. list_all (impl_method_form_valid tab) forms \<and>
       map impl_method_ast forms = fs \<and> printed_token_names_known tab (impl_methods_tokens forms)"
     by (rule read_source_impl_methods[OF read(8) source_valid_curly[OF args] method]; rule body)
   then obtain forms where forms: "list_all (impl_method_form_valid tab) forms" "map impl_method_ast forms = fs"
     "printed_token_names_known tab (impl_methods_tokens forms)" by blast
-  have ast: "printed_impl_ast attrs p ty forms = IImpl attrs [] tr t [] fs"
-    unfolding printed_impl_ast_def target(2,3) forms(2) ..
-  have names: "printed_token_names_known tab (printed_impl_tokens attrs p ty forms)"
-    using attr_known word target(4) forms(3)
+  have ast: "printed_impl_ast attrs gs p ty ws forms = IImpl attrs parameters tr t preds fs"
+    unfolding printed_impl_ast_def gs(2) target(2,3) ws(2) forms(2) ..
+  have names: "printed_token_names_known tab (printed_impl_tokens attrs gs p ty ws forms)"
+    using attr_known word bare_generic_header_names[OF gs(1)] target(4) ws(3) forms(3)
     by (simp add: printed_impl_tokens_def function_prefix_tokens_def token_name_def
        printed_token_names_known_def source_token_valid_def list_all_append)
-  show thesis by (rule that[OF attrs target(1) forms(1) ast names tail])
+  show thesis by (rule that[OF attrs gs(1) target(1) ws(1) forms(1) ast names tail])
 qed
 
 end
