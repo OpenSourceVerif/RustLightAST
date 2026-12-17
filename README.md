@@ -1,6 +1,10 @@
 # RustLightAST
 
-On rustlight-theories, the root Cargo package is the Stage 1 export.
+On rustlight-theories, the root Cargo package is the Stage 2 optimized
+frontend (R1). Normal builds use [src/ast.rs](src/ast.rs) and the matching
+[parser](src/parser.rs), [printer](src/printer.rs) and [utilities](src/util.rs).
+The independent [Stage 1 seed](stage1/src) (R0) can rebuild the optimizer
+from scratch. Both packages use byte-identical AST definitions.
 See [EXPORT.md](EXPORT.md) for reproduction, layout and comparison commands.
 For Isabelle2Rust/main or RustLightOA/main, use RustLightAST/main instead.
 

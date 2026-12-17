@@ -1,33 +1,67 @@
-# Stage 1 frontend
+# RustLight frontend release
 
-The root package on rustlight-theories is the grouped Isabelle export. The previous
-rustlightast / RustModule package remains on main (897fec3). Use that checkout with
-Isabelle2Rust/main and RustLightOA/main. Use this checkout with Isabelle2Rust/refactor/stage2.
+Use RustLightAST/rustlight-theories beside Isabelle2Rust/refactor/stage2
+and RustLightOA/main. The old hand-written RustModule API lives on
+RustLightAST/main for the baseline optimizer and standalone RustLightOA.
 
-Reproduce from RustLightAST with a sibling Isabelle2Rust and Rust 1.94.0.
-The input theories are from 5426dea. The Rust backend in 8a0722a, 26ee06b and
-0e00c20 has the same translate tree (8095e0c358bd759fc5e8784feafff8369ac8f496).
+| Path | Purpose |
+|---|---|
+| [src](src) | R1, the optimized frontend used by the root Cargo package and the default Stage 2 build |
+| [stage1/src](stage1/src) | R0, the direct grouped Isabelle export used to build the first optimizer |
+| [stage1/ORIGIN.tsv](stage1/ORIGIN.tsv) | Byte ranges in the split Stage 1 output before grouping and qualification |
+| [SHA256SUMS](SHA256SUMS) and [stage1/SHA256SUMS](stage1/SHA256SUMS) | Separate manifests for the two packages, including their Cargo locks |
 
-```sh
-python3 tools/export_frontend.py
-python3 tools/check_driver.py
+The root [ast.rs](src/ast.rs) and [seed AST](stage1/src/ast.rs) are identical.
+Change the theories and regenerate both packages together. The bootstrap preserves
+the AST file, module exports, the three raw runtime modules and public function
+signatures. The optimized parser, printer and utilities are generated Rust.
+
+## Verify
+
+Run from RustLightAST with Isabelle2025, Rust 1.94.0 and cached Cargo dependencies.
+Use a separate Cargo target for each crate. The two packages have the same name
+and version. The following directory names under the temporary directory must be new.
+
+~~~sh
+unset CARGO_TARGET_DIR
+work=$(mktemp -d)
+shasum -a 256 -c SHA256SUMS
+(cd stage1 && shasum -a 256 -c SHA256SUMS)
+cmp src/ast.rs stage1/src/ast.rs
 cargo +1.94.0 test --locked
-isabelle build -b -d ../Isabelle2Rust -d theories RustLight_Subtraction_Check
-```
+python3 tools/check_driver.py
+make -C ../Isabelle2Rust/optimize bootstrap WORK="$work/replay"
+~~~
 
-Isabelle2025 exports RustLight_Frontend_Split once. The syntax-aware layout tool
-groups items into ast (definitions), util (operations and impls), parser,
-printer and runtime. The three raw modules keep their original bytes under
-src/runtime. ORIGIN.tsv records source byte intervals before qualification of
-Set::member. SHA256SUMS covers published files. Use --output NEW_DIRECTORY to
-stage an upgrade. Verify before replacing the generated package. The split
-driver still tests the original theory layout. To compare both packages, run
+For a full rebuild starting from the theories, use this target instead of bootstrap.
 
-```sh
-python3 tools/compare_frontends.py theories/frontend/generated/split/export1 . /tmp/check-layout ../RustLightOA/tests/fixtures/*
-```
+~~~sh
+make -C ../Isabelle2Rust/optimize bootstrap-from-theories WORK="$work/full"
+~~~
 
-This instrumentation adds Debug only to temporary copies and enumerates list
-elements independently of internal storage. The module roundtrip proof covers
-the Isabelle frontend. Packaging, translations and optimizer rewrites have
-separate executable checks. Never overwrite src with a Stage 2 result.
+The full check exports RustLight_Frontend_Split, groups the symbols with
+tools/frontend-layout, checks the fresh output against stage1/, then builds
+O0 with that fresh seed. O0 generates R1. O1 links R1 and must reproduce R1
+when given the original R0. O1 also processes the optimizer sources to build
+a separate O2. O2 must replay R1 too. verified.json is written only after
+the paired tests pass. The default build compiles the maintained optimizer
+sources against R1, the O1 pairing. Performance measurements are independent.
+
+## Update a release
+
+~~~sh
+python3 ../Isabelle2Rust/scripts/bootstrap-stage2.py "$work/new" --from-theories --candidate
+~~~
+
+A candidate build only reads the theories, tools, shared tests, the seed lockfile
+and the paired repositories. It can run without either checked-in src tree.
+Inspect verified.json, the comparison logs and diffs first. Publish the generated
+Cargo.toml, Cargo.lock, SHA256SUMS and src/ from export/ to stage1/ along with
+ORIGIN.tsv. Publish the same four entries from O1/RustLightAST/ to the root.
+Keep the shared tests under tests/. Then repeat the full verification without
+--candidate and commit both exports together. The script never overwrites a checkout.
+
+For a Stage 1 check alone use python3 tools/export_frontend.py. Its --output
+option creates a seed in a new directory. For the Isabelle module roundtrip
+proof run isabelle build -b -d ../Isabelle2Rust -d theories RustLight_Subtraction_Check.
+Packaging, Rust translation and optimizer rewrites have separate executable checks.

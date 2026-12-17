@@ -1,5 +1,12 @@
 # RustLight change history
 
+## 2026-12-17 — Publish the self-hosted frontend
+
+- Keep the raw Isabelle export, its input map and its checksums in stage1/.
+- Ship the result of Stage 2 with --preserve-api in the root Cargo package.
+  The AST definition and raw runtime modules keep their original bytes.
+- See [EXPORT.md](EXPORT.md) for replay and release checks.
+
 ## 2026-12-17 — Consolidate Isabelle checks under experiments
 
 - Replace `prototype/check.sh` and `prototype/check_frontend.py` with

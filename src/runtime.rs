@@ -12,60 +12,21 @@ pub fn divide_nat (m: BigInt, n: BigInt) -> BigInt {
 pub fn modulo_nat (m: BigInt, n: BigInt) -> BigInt {
     modulo_integer(m.clone(), n.clone())
 }
-}
-
-pub mod String {
-use crate::Bytes::List;
+}pub mod String { use crate::Bytes::List;
 use crate::HOL::Equal;
-
-impl Equal for u8 {
-    fn equal (native_arg: u8, native_arh: u8) -> bool {
-        native_arg.clone() == native_arh.clone()
-    }
-}
-}
-
-pub mod Set {
-use ::std::convert::identity;
+impl Equal for u8 { fn equal(native_arg: u8, native_arh: u8) -> bool { native_arg == native_arh } } }
+pub mod Set { use ::std::convert::identity;
 use crate::Bytes::List;
 use crate::HOL::Equal;
 use crate::List::remove_all;
-
 #[derive(Clone)]
-pub enum Set<A> {
-    Set (List<A>),
-    Coset (List<A>)
-}
+pub enum Set<A> { Set(List<A>), Coset(List<A>) }
+pub fn insert<A>(x: A, xa1: Set<A>) -> Set<A> where A: Clone + Equal + 'static { crate::runtime::Set::insert_borrowed::<A>(&x, &xa1) }
+pub(crate) fn insert_borrowed<A>(x: &A, xa1: &Set<A>) -> Set<A> where A: Clone + Equal + 'static { match ((x, xa1)) { (x, Set::Coset(xs)) => Set::Coset(remove_all((*x).clone(), (*xs).clone())), (x, Set::Set(xs)) => Set::Set(crate::List::insert((*x).clone(), (*xs).clone())) } }
+pub fn member<A>(x: A, xa1: Set<A>) -> bool where A: Clone + Equal + 'static { crate::runtime::Set::member_borrowed::<A>(&x, &xa1) }
+pub(crate) fn member_borrowed<A>(x: &A, xa1: &Set<A>) -> bool where A: Clone + Equal + 'static { match ((x, xa1)) { (x, Set::Coset(xs)) => !crate::List::member((*xs).clone(), (*x).clone()), (x, Set::Set(xs)) => crate::List::member((*xs).clone(), (*x).clone()) } }
+pub fn bot_set<A>() -> Set<A> where A: Clone + 'static { Set::Set(identity::<List<A>>(List::nil())) } }
 
-pub fn insert <A> (x: A, xa1: Set<A>) -> Set<A>
-where
-    A : Clone + Equal + 'static
-{
-    match (x, xa1) {
-        (x, Set::Coset (xs)) => Set::Coset (remove_all(x.clone(), xs.clone())),
-        (x, Set::Set (xs)) => Set::Set (crate::List::insert(x.clone(), xs.clone())),
-        _ => panic!("non-exhaustive match")
-    }
-}
-
-pub fn member <A> (x: A, xa1: Set<A>) -> bool
-where
-    A : Clone + Equal + 'static
-{
-    match (x, xa1) {
-        (x, Set::Coset (xs)) => ! crate::List::member(xs.clone(), x.clone()),
-        (x, Set::Set (xs)) => crate::List::member(xs.clone(), x.clone()),
-        _ => panic!("non-exhaustive match")
-    }
-}
-
-pub fn bot_set <A> () -> Set<A>
-where
-    A : Clone + 'static
-{
-    Set::Set (identity::<List<A>>(List::nil()))
-}
-}
 
 pub mod List {
 use num_bigint::*;
@@ -647,224 +608,42 @@ pub fn divide_integer (k: BigInt, l: BigInt) -> BigInt {
 pub fn modulo_integer (k: BigInt, l: BigInt) -> BigInt {
     snd(divmod_integer(k.clone(), l.clone()))
 }
-}
-
-pub mod Orderings {
-pub trait Ord {
-    fn less_eq (x0: Self, x1: Self) -> bool where Self: Sized;
-    fn less (x0: Self, x1: Self) -> bool where Self: Sized;
-}
-
-pub fn max <A> (a: A, b: A) -> A
-where
-    A : Clone + Ord + 'static
-{
-    if <A as Ord>::less_eq(a.clone(), b.clone()) {
-        b.clone()
-    } else {
-        a.clone()
-    }
-}
-}
-
-pub mod Map {
-use crate::Bytes::List;
+}pub mod Orderings { pub trait Ord { fn less_eq(x0: Self, x1: Self) -> bool where Self: Sized; fn less(x0: Self, x1: Self) -> bool where Self: Sized; }
+pub fn max<A>(a: A, b: A) -> A where A: Clone + Ord + 'static { if (<A as Ord>::less_eq(a.clone(), b.clone())) { b.clone() } else { a.clone() } } }
+pub mod Map { use crate::Bytes::List;
 use crate::HOL::Equal;
 use crate::HOL::eq;
 use crate::RustLight::Option;
-
-pub fn map_of <B, A> (xa: List<(A, B)>, xca: A) -> Option<B>
-where
-    A : Clone + Equal + 'static,
-    B : Clone + 'static
-{
-    match crate::Bytes::uncons(xa.clone()) {
-        Option::<((A, B), List<(A, B)>)>::None => Option::<B>::None,
-        Option::Some (((x3a, x2ba), ys)) => if eq(x3a.clone(), xca.clone()) {
-            Option::Some (x2ba.clone())
-        } else {
-            map_of(ys.clone(), xca.clone())
-        },
-        _ => panic!("non-exhaustive match")
-    }
-}
-}
-
-pub mod Option {
-use crate::RustLight::Option;
-
+pub fn map_of<B, A>(xa: List<(A, B)>, xca: A) -> Option<B> where A: Clone + Equal + 'static, B: Clone + 'static { match (crate::Bytes::uncons(xa.clone())) { Option::<((A, B), List<(A, B)>)>::None => Option::<B>::None, Option::Some(((x3a, x2ba), ys)) => if (eq(x3a.clone(), xca.clone())) { Option::Some(x2ba.clone()) } else { map_of(ys.clone(), xca.clone()) }, _ => panic!("non-exhaustive match") } } }
+pub mod Option { use crate::RustLight::Option;
 use std::rc::Rc;
-
-pub fn bind <B, A> (x0: Option<A>, f: Rc<dyn Fn(A) -> Option<B>>) -> Option<B>
-where
-    A : Clone + 'static,
-    B : Clone + 'static
-{
-    match (x0, f) {
-        (Option::<A>::None, _) => Option::<B>::None,
-        (Option::Some (x), f) => (*f)(x.clone()),
-        _ => panic!("non-exhaustive match")
-    }
-}
-
-pub fn is_none <A> (x0: Option<A>) -> bool
-where
-    A : Clone + 'static
-{
-    match x0 {
-        Option::Some (_) => false,
-        Option::<A>::None => true,
-        _ => panic!("non-exhaustive match")
-    }
-}
-
-pub fn map_option <B, A> (f: Rc<dyn Fn(A) -> B>, x1: Option<A>) -> Option<B>
-where
-    A : Clone + 'static,
-    B : Clone + 'static
-{
-    match (f, x1) {
-        (_, Option::<A>::None) => Option::<B>::None,
-        (f, Option::Some (x2)) => Option::Some ((*f)(x2.clone())),
-        _ => panic!("non-exhaustive match")
-    }
-}
-}
-
-pub mod RustLight {
-#[derive(Clone)]
-pub enum Option<A> {
-    None,
-    Some (A)
-}
-}
-
-pub mod Product_Type {
-use crate::Bytes::List;
+pub fn bind<B, A>(x0: Option<A>, f: Rc<dyn Fn(A) -> Option<B>>) -> Option<B> where A: Clone + 'static, B: Clone + 'static { crate::runtime::Option::bind_borrowed::<B, A>(&x0, f) }
+pub(crate) fn bind_borrowed<B, A>(x0: &Option<A>, f: Rc<dyn Fn(A) -> Option<B>>) -> Option<B> where A: Clone + 'static, B: Clone + 'static { match ((x0, f)) { (Option::<A>::None, _) => Option::<B>::None, (Option::Some(x), f) => (*f)((*x).clone()), _ => panic!("non-exhaustive match") } }
+pub fn is_none<A>(x0: Option<A>) -> bool where A: Clone + 'static { crate::runtime::Option::is_none_borrowed::<A>(&x0) }
+pub(crate) fn is_none_borrowed<A>(x0: &Option<A>) -> bool where A: Clone + 'static { match (x0) { Option::Some(_) => false, Option::<A>::None => true, _ => panic!("non-exhaustive match") } }
+pub fn map_option<B, A>(f: Rc<dyn Fn(A) -> B>, x1: Option<A>) -> Option<B> where A: Clone + 'static, B: Clone + 'static { crate::runtime::Option::map_option_borrowed::<B, A>(f, &x1) }
+pub(crate) fn map_option_borrowed<B, A>(f: Rc<dyn Fn(A) -> B>, x1: &Option<A>) -> Option<B> where A: Clone + 'static, B: Clone + 'static { match ((f, x1)) { (_, Option::<A>::None) => Option::<B>::None, (f, Option::Some(x2)) => Option::Some((*f)((*x2).clone())), _ => panic!("non-exhaustive match") } } }
+pub mod RustLight { #[derive(Clone)]
+pub enum Option<A> { None, Some(A) } }
+pub mod Product_Type { use crate::Bytes::List;
 use crate::HOL::Equal;
 use crate::HOL::eq;
-
 use std::rc::Rc;
-
-impl <A : Clone + Equal + 'static,  B : Clone + Equal + 'static> Equal for
-    (A, B) {
-    fn equal (x0: (A, B), x1: (A, B)) -> bool {
-        match (x0, x1) {
-            ((x1, x2), (y1, y2)) => eq(x1.clone(), y1.clone()) &&
-                                      eq(x2.clone(), y2.clone()),
-            _ => panic!("non-exhaustive match")
-        }
-    }
-}
-
+impl<A: Clone + Equal + 'static, B: Clone + Equal + 'static> Equal for (A, B) { fn equal(x0: (A, B), x1: (A, B)) -> bool { { let ((x1, x2), (y1, y2)) = (x0, x1); eq(x1.clone(), y1.clone()) && eq(x2.clone(), y2.clone()) } } }
 #[derive(Clone)]
-pub enum Unit {
-    Unity
-}
-
-pub fn apfst <C, B, A> (f: Rc<dyn Fn(A) -> B>, x1: (A, C)) -> (B, C)
-where
-    A : Clone + 'static,
-    B : Clone + 'static,
-    C : Clone + 'static
-{
-    match (f, x1) {
-        (f, (x, y)) => ((*f)(x.clone()), y.clone()),
-        _ => panic!("non-exhaustive match")
-    }
-}
-
-pub fn apsnd <B, C, A> (f: Rc<dyn Fn(A) -> B>, x1: (C, A)) -> (C, B)
-where
-    A : Clone + 'static,
-    B : Clone + 'static,
-    C : Clone + 'static
-{
-    match (f, x1) {
-        (f, (x, y)) => (x.clone(), (*f)(y.clone())),
-        _ => panic!("non-exhaustive match")
-    }
-}
-
-pub fn map_prod <D, B, C, A>
-    (f: Rc<dyn Fn(A) -> B>, g: Rc<dyn Fn(C) -> D>, x2: (A, C)) -> (B, D)
-where
-    A : Clone + 'static,
-    B : Clone + 'static,
-    C : Clone + 'static,
-    D : Clone + 'static
-{
-    match (f, g, x2) {
-        (f, g, (a, b)) => ((*f)(a.clone()), (*g)(b.clone())),
-        _ => panic!("non-exhaustive match")
-    }
-}
-
-pub fn fst <A, B> (x0: (A, B)) -> A
-where
-    A : Clone + 'static,
-    B : Clone + 'static
-{
-    match x0 {
-        (x1, _) => x1.clone(),
-        _ => panic!("non-exhaustive match")
-    }
-}
-
-pub fn snd <B, A> (x0: (A, B)) -> B
-where
-    A : Clone + 'static,
-    B : Clone + 'static
-{
-    match x0 {
-        (_, x2) => x2.clone(),
-        _ => panic!("non-exhaustive match")
-    }
-}
-}
-
-pub mod HOL {
-pub trait Equal {
-    fn equal (x0: Self, x1: Self) -> bool where Self: Sized;
-}
-
-pub fn eq <A> (a: A, b: A) -> bool
-where
-    A : Clone + Equal + 'static
-{
-    <A as Equal>::equal(a.clone(), b.clone())
-}
-}
-
-pub mod Fun {
-use std::rc::Rc;
-
-pub fn id <A> (x: A) -> A
-where
-    A : Clone + 'static
-{
-    (*Rc::new(move |xa: A| {
-        xa.clone()
-    }))(x.clone())
-}
-
-pub fn comp <B, C, A>
-    (f: Rc<dyn Fn(A) -> B>, g: Rc<dyn Fn(C) -> A>) -> Rc<dyn Fn(C) -> B>
-where
-    A : Clone + 'static,
-    B : Clone + 'static,
-    C : Clone + 'static
-{
-    let g_cap = g.clone();
-    let f_cap = f.clone();
-    Rc::new(move |x: C| -> B {
-        (*f_cap)((*g_cap)(x.clone()))
-    })
-}
-}
-
+pub enum Unit { Unity }
+pub fn apfst<C, B, A>(f: Rc<dyn Fn(A) -> B>, x1: (A, C)) -> (B, C) where A: Clone + 'static, B: Clone + 'static, C: Clone + 'static { { let (f, (x, y)) = (f, x1); ((*f)(x.clone()), y.clone()) } }
+pub fn apsnd<B, C, A>(f: Rc<dyn Fn(A) -> B>, x1: (C, A)) -> (C, B) where A: Clone + 'static, B: Clone + 'static, C: Clone + 'static { { let (f, (x, y)) = (f, x1); (x.clone(), (*f)(y.clone())) } }
+pub fn map_prod<D, B, C, A>(f: Rc<dyn Fn(A) -> B>, g: Rc<dyn Fn(C) -> D>, x2: (A, C)) -> (B, D) where A: Clone + 'static, B: Clone + 'static, C: Clone + 'static, D: Clone + 'static { { let (f, g, (a, b)) = (f, g, x2); ((*f)(a.clone()), (*g)(b.clone())) } }
+pub fn fst<A, B>(x0: (A, B)) -> A where A: Clone + 'static, B: Clone + 'static { crate::runtime::Product_Type::fst_borrowed::<A, B>(&x0) }
+pub(crate) fn fst_borrowed<A, B>(x0: &(A, B)) -> A where A: Clone + 'static, B: Clone + 'static { { let (x1, _) = x0; (*x1).clone() } }
+pub fn snd<B, A>(x0: (A, B)) -> B where A: Clone + 'static, B: Clone + 'static { crate::runtime::Product_Type::snd_borrowed::<B, A>(&x0) }
+pub(crate) fn snd_borrowed<B, A>(x0: &(A, B)) -> B where A: Clone + 'static, B: Clone + 'static { { let (_, x2) = x0; (*x2).clone() } } }
+pub mod HOL { pub trait Equal { fn equal(x0: Self, x1: Self) -> bool where Self: Sized; }
+pub fn eq<A>(a: A, b: A) -> bool where A: Clone + Equal + 'static { <A as Equal>::equal(a.clone(), b.clone()) } }
+pub mod Fun { use std::rc::Rc;
+pub fn id<A>(x: A) -> A where A: Clone + 'static { (*Rc::new(move |xa: A| { xa.clone() }))(x.clone()) }
+pub fn comp<B, C, A>(f: Rc<dyn Fn(A) -> B>, g: Rc<dyn Fn(C) -> A>) -> Rc<dyn Fn(C) -> B> where A: Clone + 'static, B: Clone + 'static, C: Clone + 'static { Rc::new(move |x: C| -> B { (*f)((*g)(x.clone())) }) } }
 pub mod RustLight_Index;
-
 pub mod Rust_Char;
-
 pub mod Bytes;
