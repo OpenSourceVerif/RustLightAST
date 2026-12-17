@@ -93,6 +93,10 @@ fun bind_pat :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> scop
     | PCtor path ps \<Rightarrow> do { target \<leftarrow> ctor path;
         (_,shape) \<leftarrow> lift_f (Option.bind (resolved_path target) (map_of (ctor_table ge)));
         require_f (ctor_pat_shape shape ps); qs \<leftarrow> opt_f (list_f sub) ps; pure_f (PCtor target qs) }
+    | PAssocUnit path ts n \<Rightarrow> do {
+        target \<leftarrow> ctor (source_path (written_path path @ [n]));
+        (_,shape) \<leftarrow> lift_f (Option.bind (resolved_path target) (map_of (ctor_table ge)));
+        require_f (shape = FUnit); pure_f (PCtor target None) }
     | PStruct path fs rest \<Rightarrow> do { target \<leftarrow> ctor path;
         (_,shape) \<leftarrow> lift_f (Option.bind (resolved_path target) (map_of (ctor_table ge)));
         require_f (case shape of FNamed members \<Rightarrow> distinct (map fst fs) \<and>
@@ -128,7 +132,7 @@ fun resolve_type :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> 
    | _ \<Rightarrow> (if wf_mono_ty t then pure_f t else lift_f None))"
 
 definition resolved_ty :: "genv \<Rightarrow> path_id \<Rightarrow> ty \<Rightarrow> ty fresh" where
-  "resolved_ty ge m t = resolve_type (Suc (size t)) ge m t"
+  "resolved_ty ge m t = (if late_types ge then pure_f t else resolve_type (Suc (size t)) ge m t)"
 
 fun resolve_decl_with :: "(genv \<Rightarrow> path_id \<Rightarrow> scope \<Rightarrow> blk \<Rightarrow> blk fresh) \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> fn_decl \<Rightarrow> fn_decl fresh" where
   "resolve_decl_with visit ge m (FnDecl a v (FnSig n gs params ret ws) b) = do {
@@ -137,6 +141,17 @@ fun resolve_decl_with :: "(genv \<Rightarrow> path_id \<Rightarrow> scope \<Righ
      out \<leftarrow> opt_f (resolved_ty ge m) ret;
      body \<leftarrow> visit (enter_block ge m b) m (concat (map (bindings \<circ> fst) args)) b;
      pure_f (FnDecl a v (FnSig n gs args out ws) body) }"
+
+text \<open>Resolve each let-chain operand in its prefix scope. The else branch
+  is resolved in the original scope and is never captured by a new binder.\<close>
+fun resolve_conditions ::
+  "(scope \<Rightarrow> expr \<Rightarrow> expr fresh) \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> scope \<Rightarrow> (pat option \<times> expr) list \<Rightarrow>
+    ((pat option \<times> expr) list \<times> scope) fresh" where
+  "resolve_conditions visit ge m env [] = pure_f ([],env)"
+| "resolve_conditions visit ge m env ((p,c)#cs) = do {
+     x \<leftarrow> visit env c; q \<leftarrow> opt_f (resolve_pattern ge m) p;
+     (ys,env') \<leftarrow> resolve_conditions visit ge m (case_option [] bindings q @ env) cs;
+     pure_f ((q,x)#ys,env') }"
 
 fun resolve_expr :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> scope \<Rightarrow> expr \<Rightarrow> expr fresh"
 and resolve_block :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> scope \<Rightarrow> blk \<Rightarrow> blk fresh" where
@@ -147,6 +162,18 @@ and resolve_block :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow>
        ELit l \<Rightarrow> pure_f (ELit l)
      | EVar x \<Rightarrow> do { y \<leftarrow> resolve_ident ge m env x; pure_f (EVar y) }
      | EPath p ts \<Rightarrow> do { q \<leftarrow> resolve_ref ge (value_paths ge) m p; pure_f (EPath q ts) }
+     | EAssocPath p ts n \<Rightarrow> do { q \<leftarrow> resolve_ref ge (value_paths ge) m (source_path (written_path p @ [n])); pure_f (EPath q ts) }
+     | EArray es \<Rightarrow> do { xs \<leftarrow> list_f sub es; pure_f (EArray xs) }
+     | EIndex a i \<Rightarrow> do { x \<leftarrow> sub a; y \<leftarrow> sub i; pure_f (EIndex x y) }
+     | ELoop b \<Rightarrow> do { b' \<leftarrow> resolve_block k (enter_block ge m b) m env b; pure_f (ELoop b') }
+     | EWhile c b \<Rightarrow> do { x \<leftarrow> sub c; b' \<leftarrow> resolve_block k (enter_block ge m b) m env b; pure_f (EWhile x b') }
+     | ETraitCall tr t n ts es \<Rightarrow> do { path \<leftarrow> lift_f (lookup_path ge (trait_table ge) m tr);
+         xs \<leftarrow> list_f sub es; pure_f (ETraitCall path t n ts xs) }
+     | EClosure mv args ret e \<Rightarrow> do {
+         params \<leftarrow> list_f (\<lambda>(p,t). do { q \<leftarrow> resolve_pattern ge m p; pure_f (q,t) }) args;
+         let bs = concat (map (bindings \<circ> fst) params);
+         require_f (distinct (map fst bs));
+         x \<leftarrow> resolve_expr k ge m (bs @ env) e; pure_f (EClosure mv params ret x) }
      | ECtor p ts es \<Rightarrow> do { q \<leftarrow> ctor p; xs \<leftarrow> list_f sub es; pure_f (ECtor q ts xs) }
      | EStruct p ts fs \<Rightarrow> do { q \<leftarrow> ctor p; xs \<leftarrow> list_f (\<lambda>(n,e). do { x \<leftarrow> sub e; pure_f (n,x) }) fs;
          pure_f (EStruct q ts xs) }
@@ -168,6 +195,10 @@ and resolve_block :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow>
      | EPanic msg \<Rightarrow> (if standard_panic_macro ge m then pure_f (EPanic msg) else lift_f None)
      | EBlock b \<Rightarrow> do { b' \<leftarrow> resolve_block k (enter_block ge m b) m env b; pure_f (EBlock b') }
      | EIf e b alt \<Rightarrow> do { x \<leftarrow> sub e; b' \<leftarrow> resolve_block k (enter_block ge m b) m env b; a \<leftarrow> opt_f sub alt; pure_f (EIf x b' a) }
+     | EIfLetChain cs b alt \<Rightarrow> do {
+         (qs,env') \<leftarrow> resolve_conditions (resolve_expr k ge m) ge m env cs;
+         b' \<leftarrow> resolve_block k (enter_block ge m b) m env' b;
+         a \<leftarrow> opt_f sub alt; pure_f (EIfLetChain qs b' a) }
      | EIfLet p e b alt \<Rightarrow> do {
          x \<leftarrow> sub e; q \<leftarrow> resolve_pattern ge m p;
          b' \<leftarrow> resolve_block k (enter_block ge m b) m (bindings q @ env) b;
@@ -176,8 +207,7 @@ and resolve_block :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow>
           q \<leftarrow> resolve_pattern ge m p; let visit = resolve_expr k ge m (bindings q @ env);
           g \<leftarrow> opt_f visit guard; y \<leftarrow> visit body; pure_f (Arm q g y) }) arms; pure_f (EMatch x ys) }
      | EAssign l r \<Rightarrow> do { a \<leftarrow> sub l; b \<leftarrow> sub r; pure_f (EAssign a b) }
-     | EAssignOp op l r \<Rightarrow> do { a \<leftarrow> sub l; b \<leftarrow> sub r; pure_f (EAssignOp op a b) }
-     | _ \<Rightarrow> lift_f None);
+     | EAssignOp op l r \<Rightarrow> do { a \<leftarrow> sub l; b \<leftarrow> sub r; pure_f (EAssignOp op a b) });
     pure_f (Expr node' None) })"
 | "resolve_block 0 ge m env b = lift_f None"
 | "resolve_block (Suc k) ge m env (Body [] tail) = do {
@@ -188,10 +218,10 @@ and resolve_block :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow>
         pure_f (SLet q t x, bindings q @ env) }
       | SExpr e semi \<Rightarrow> do { x \<leftarrow> sub e; pure_f (SExpr x semi,env) }
       | SReturn e \<Rightarrow> do { x \<leftarrow> opt_f sub e; pure_f (SReturn x,env) }
+      | SBreak \<Rightarrow> pure_f (SBreak,env) | SContinue \<Rightarrow> pure_f (SContinue,env)
       | SLocalFn f \<Rightarrow> do {
           require_f (list_all (\<lambda>g. function_name f \<noteq> function_name g) [g. SLocalFn g \<leftarrow> ss]);
-          g \<leftarrow> resolve_decl_with (resolve_block k) ge m f; pure_f (SLocalFn g,env) }
-      | _ \<Rightarrow> lift_f None);
+          g \<leftarrow> resolve_decl_with (resolve_block k) ge m f; pure_f (SLocalFn g,env) });
      b \<leftarrow> resolve_block k ge m scope' (Body ss tail);
      pure_f (case b of Body rest e \<Rightarrow> Body (stmt # rest) e) })"
 

@@ -59,6 +59,67 @@ definition resolve_written_primitive :: "genv \<Rightarrow> path_id \<Rightarrow
         | [] \<Rightarrow> if primitive_fallback_known ge m ids then Some t else None
         | _ \<Rightarrow> None))"
 
+section \<open>Type arguments of a Rust invocation\<close>
+
+definition formal_ids :: "gparam list \<Rightarrow> tyvar_id list" where
+  "formal_ids gs = [n. GPType n _ \<leftarrow> gs]"
+
+fun adt_formals :: "item \<Rightarrow> gparam list" where
+  "adt_formals (IEnum _ _ _ gs _ _) = gs"
+| "adt_formals (IStruct _ _ _ gs _ _) = gs"
+| "adt_formals _ = []"
+
+definition type_args :: "gparam list \<Rightarrow> ty list \<Rightarrow> ty_context option" where
+  "type_args gs ts = (let ns = formal_ids gs in
+     if distinct ns \<and> length ns = length ts then Some (zip ns ts) else None)"
+
+fun instantiated_type :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> ty_context \<Rightarrow> ty option \<Rightarrow> ty \<Rightarrow> ty option" where
+  "instantiated_type fuel ge m theta self written = (case fuel of 0 \<Rightarrow> None | Suc k \<Rightarrow> do {
+     t \<leftarrow> resolve_written_primitive ge m written;
+     let sub = instantiated_type k ge m theta self;
+     case t of
+       TySelf \<Rightarrow> self
+     | TyVar i \<Rightarrow> map_of theta i
+     | TyAdt p ts \<Rightarrow> (let local_arg = (case (written_path p,ts,resolved_path p) of
+            ([n],[],None) \<Rightarrow> map_of theta n | _ \<Rightarrow> None)
+        in case local_arg of Some u \<Rightarrow> Some u | None \<Rightarrow> do {
+           q \<leftarrow> (case resolved_path p of Some q \<Rightarrow> Some q | None \<Rightarrow>
+             lookup_path ge (type_namespace ge) m (written_path p));
+           us \<leftarrow> ty_map_options sub ts;
+           case map_of (alias_table ge) q of Some u \<Rightarrow> do {
+               gs \<leftarrow> map_of (alias_params ge) q; env \<leftarrow> type_args gs us;
+               instantiated_type k ge (butlast q) env None u }
+           | None \<Rightarrow> do { i \<leftarrow> map_of (adt_table ge) q; type_args (adt_formals i) us;
+               Some (TyAdt (PathRef q (Some q)) us) } })
+     | TyTuple ts \<Rightarrow> map_option TyTuple (ty_map_options sub ts)
+     | TyDynFn ts u \<Rightarrow> do { vs \<leftarrow> ty_map_options sub ts; v \<leftarrow> sub u; Some (TyDynFn vs v) }
+     | TyRef _ mode u \<Rightarrow> map_option (TyRef None mode) (sub u)
+     | TyBox u \<Rightarrow> map_option TyBox (sub u)
+     | TyRc u \<Rightarrow> map_option TyRc (sub u)
+     | TyContainer p kind u \<Rightarrow> (if standard_container ge m p kind then
+           map_option (container_type kind) (sub u) else None)
+     | TyPhantom u \<Rightarrow> map_option TyPhantom (sub u)
+     | TyArray u n \<Rightarrow> map_option (\<lambda>a. TyArray a n) (sub u)
+     | TySlice u \<Rightarrow> map_option TySlice (sub u)
+     | TyInfer \<Rightarrow> None | TyBigInt \<Rightarrow> None
+     | _ \<Rightarrow> Some t })"
+
+definition type_at :: "genv \<Rightarrow> path_id \<Rightarrow> ty_context \<Rightarrow> ty option \<Rightarrow> ty \<Rightarrow> ty option" where
+  "type_at ge m theta self t = instantiated_type
+    (Suc (size t + sum_list (map (\<lambda>(p,u). Suc (size u)) (alias_table ge)))) ge m theta self t"
+
+fun ground_type :: "ty \<Rightarrow> bool" where
+  "ground_type (TyVar _) = False" | "ground_type TyInfer = False"
+| "ground_type TySelf = False" | "ground_type TyBigInt = False"
+| "ground_type (TyContainer _ _ _) = False"
+| "ground_type (TyAdt p ts) = (resolved_path p \<noteq> None \<and> list_all ground_type ts)"
+| "ground_type (TyTuple ts) = list_all ground_type ts"
+| "ground_type (TyDynFn ts t) = (list_all ground_type ts \<and> ground_type t)"
+| "ground_type (TyRef _ _ t) = ground_type t"
+| "ground_type (TyBox t) = ground_type t" | "ground_type (TyRc t) = ground_type t"
+| "ground_type (TyArray t _) = ground_type t" | "ground_type (TySlice t) = ground_type t"
+| "ground_type (TyPhantom t) = ground_type t" | "ground_type _ = True"
+
 fun semantic_ty :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> ty \<Rightarrow> ty option" where
   "semantic_ty 0 ge m t = None"
 | "semantic_ty (Suc k) ge m written = do {
@@ -94,8 +155,18 @@ fun signature_type :: "genv \<Rightarrow> path_id \<Rightarrow> fn_decl \<Righta
 
 definition ctor_sig :: "genv \<Rightarrow> path_id \<Rightarrow> (fields \<times> ty list \<times> ty) option" where
   "ctor_sig ge p = do { (adt,fs) \<leftarrow> map_of (ctor_table ge) p;
-    ts \<leftarrow> ty_map_options (decl_type ge (butlast adt)) (field_types fs);
+    ts \<leftarrow> ty_map_options (\<lambda>raw. case decl_type ge (butlast adt) raw of
+       Some t \<Rightarrow> Some t | None \<Rightarrow> type_at ge (butlast adt) [] None raw) (field_types fs);
     Some (fs,ts,TyAdt (PathRef adt (Some adt)) []) }"
+
+definition applied_ctor :: "genv \<Rightarrow> path_id \<Rightarrow> ty list \<Rightarrow> (fields \<times> ty list \<times> ty) option" where
+  "applied_ctor ge p us = do { (adt,fs) \<leftarrow> map_of (ctor_table ge) p;
+     i \<leftarrow> map_of (adt_table ge) adt; theta \<leftarrow> type_args (adt_formals i) us;
+     ts \<leftarrow> ty_map_options (type_at ge (butlast adt) theta None) (field_types fs);
+     Some (fs,ts,TyAdt (PathRef adt (Some adt)) us) }"
+
+definition ctor_for :: "genv \<Rightarrow> path_id \<Rightarrow> ty \<Rightarrow> (fields \<times> ty list \<times> ty) option" where
+  "ctor_for ge p t = (case t of TyAdt _ [] \<Rightarrow> ctor_sig ge p | TyAdt _ us \<Rightarrow> applied_ctor ge p us | _ \<Rightarrow> None)"
 
 definition global_type :: "genv \<Rightarrow> path_id \<Rightarrow> ty option" where
   "global_type ge p = (case function_context ge p of Some (defining_env,m,f) \<Rightarrow> signature_type defining_env m f
@@ -131,8 +202,8 @@ fun lit_type :: "ty option \<Rightarrow> lit \<Rightarrow> ty option" where
 
 fun project_ty :: "genv \<Rightarrow> ty \<Rightarrow> member \<Rightarrow> ty option" where
   "project_ty ge (TyTuple ts) (TupleIdx i) = at_index ts i"
-| "project_ty ge (TyAdt p []) field = do {
-     q \<leftarrow> resolved_path p; (fs,ts,t) \<leftarrow> ctor_sig ge q;
+| "project_ty ge (TyAdt p args) field = do {
+     q \<leftarrow> resolved_path p; (fs,ts,t) \<leftarrow> applied_ctor ge q args;
      case (fs,field) of (FTuple _,TupleIdx i) \<Rightarrow> at_index ts i
        | (FNamed gs,NamedField n) \<Rightarrow> map_of (zip (map (fst \<circ> snd) gs) ts) n | _ \<Rightarrow> None }"
 | "project_ty ge (TyRef _ _ t) field = project_ty ge t field"
@@ -145,20 +216,40 @@ fun ctor_pattern_args :: "fields \<Rightarrow> pat list option \<Rightarrow> pat
 | "ctor_pattern_args (FTuple _) (Some ps) = Some ps"
 | "ctor_pattern_args _ _ = None"
 
-fun check_pat :: "nat \<Rightarrow> genv \<Rightarrow> pat \<Rightarrow> ty \<Rightarrow> local_types option" where
-  "check_pat 0 ge p t = None"
-| "check_pat (Suc k) ge p t = (let sub = check_pat k ge;
+lemma ctor_for_mono [simp]: "ctor_for ge q (TyAdt p []) = ctor_sig ge q"
+  by (simp add: ctor_for_def)
+
+text \<open>A structural pattern applied to a reference first adjusts the
+  scrutinee and the default binding mode. A plain binder does neither.\<close>
+fun structural_pat where
+  "structural_pat (PTuple _) = True" | "structural_pat (PCtor _ _) = True"
+| "structural_pat (PStruct _ _ _) = True" | "structural_pat (PLit _) = True"
+| "structural_pat (PRange _ _ _) = True" | "structural_pat _ = False"
+
+fun adjust_binding where
+  "adjust_binding (Some Shared) m = Some Shared"
+| "adjust_binding _ m = Some m"
+
+fun binding_ty where
+  "binding_ty None t = t"
+| "binding_ty (Some m) t = TyRef None m t"
+
+fun check_pat :: "nat \<Rightarrow> genv \<Rightarrow> mut option \<Rightarrow> pat \<Rightarrow> ty \<Rightarrow> local_types option" where
+  "check_pat 0 ge mode0 p t = None"
+| "check_pat (Suc k) ge mode0 p t = (let sub = check_pat k ge mode0;
       many = (\<lambda>ps ts. if length ps = length ts then
         map_option concat (ty_map_options (\<lambda>(q,u). sub q u) (zip ps ts)) else None)
-    in case p of PWild \<Rightarrow> Some []
-     | PVar mode (Local s uid) \<Rightarrow> Some [(Local s uid,(binding_access_of mode,t))]
-     | PAt mode (Local s uid) q \<Rightarrow> map_option ((#) (Local s uid,(binding_access_of mode,t))) (sub q t)
+    in if structural_pat p \<and> (case t of TyRef _ _ _ \<Rightarrow> True | _ \<Rightarrow> False) then
+        (case t of TyRef _ m u \<Rightarrow> check_pat k ge (adjust_binding mode0 m) p u | _ \<Rightarrow> None)
+       else case p of PWild \<Rightarrow> Some []
+     | PVar mode (Local s uid) \<Rightarrow> Some [(Local s uid,(binding_access_of mode,binding_ty mode0 t))]
+     | PAt mode (Local s uid) q \<Rightarrow> map_option ((#) (Local s uid,(binding_access_of mode,binding_ty mode0 t))) (sub q t)
      | PLit l \<Rightarrow> (if lit_type (Some t) l = Some t then Some [] else None)
      | PRef mode q \<Rightarrow> (case t of TyRef _ mut u \<Rightarrow> if mode = mut then sub q u else None | _ \<Rightarrow> None)
      | PTuple ps \<Rightarrow> (case t of TyTuple ts \<Rightarrow> many ps ts | _ \<Rightarrow> None)
-     | PCtor path ps \<Rightarrow> do { q \<leftarrow> resolved_path path; (fs,ts,out) \<leftarrow> ctor_sig ge q;
+     | PCtor path ps \<Rightarrow> do { q \<leftarrow> resolved_path path; (fs,ts,out) \<leftarrow> ctor_for ge q t;
          args \<leftarrow> ctor_pattern_args fs ps; if out = t then many args ts else None }
-     | PStruct path ps rest \<Rightarrow> do { q \<leftarrow> resolved_path path; (fs,ts,out) \<leftarrow> ctor_sig ge q;
+     | PStruct path ps rest \<Rightarrow> do { q \<leftarrow> resolved_path path; (fs,ts,out) \<leftarrow> ctor_for ge q t;
          case fs of FNamed gs \<Rightarrow> (if t = out \<and> distinct (map fst ps) \<and> (rest \<or> length gs = length ps)
            then map_option concat (ty_map_options (\<lambda>(n,pat). do {
              typ \<leftarrow> map_of (zip (map (fst \<circ> snd) gs) ts) n; sub pat typ }) ps) else None) | _ \<Rightarrow> None }
@@ -169,7 +260,7 @@ fun check_pat :: "nat \<Rightarrow> genv \<Rightarrow> pat \<Rightarrow> ty \<Ri
      | _ \<Rightarrow> None)"
 
 definition pattern_types :: "genv \<Rightarrow> pat \<Rightarrow> ty \<Rightarrow> local_types option" where
-  "pattern_types ge p t = check_pat (Suc (size p)) ge p t"
+  "pattern_types ge p t = check_pat (Suc (size p + size t)) ge None p t"
 
 fun comparison :: "bop \<Rightarrow> bool" where
   "comparison OpEq = True" | "comparison OpNe = True" | "comparison OpLt = True"
@@ -198,15 +289,18 @@ fun cloneable :: "genv \<Rightarrow> ty \<Rightarrow> bool" where
 | "cloneable ge (TyRef _ Shared _) = True" | "cloneable ge (TyRc _) = True"
 | "cloneable ge (TyBox t) = cloneable ge t"
 | "cloneable ge (TyTuple ts) = list_all (cloneable ge) ts"
-| "cloneable ge (TyAdt p []) = (case Option.bind (resolved_path p) (map_of (adt_table ge)) of
-      None \<Rightarrow> False | Some i \<Rightarrow> derives DClone i)"
+| "cloneable ge (TyAdt p args) = (case Option.bind (resolved_path p) (map_of (adt_table ge)) of
+      None \<Rightarrow> False | Some i \<Rightarrow> derives DClone i \<and> list_all (cloneable ge) args)"
+| "cloneable ge (TyArray u _) = cloneable ge u"
+| "cloneable ge (TyPhantom _) = True"
+| "cloneable ge (TyDynFn _ _) = True"
 | "cloneable ge _ = False"
 
 fun has_inherent_clone :: "genv \<Rightarrow> ty \<Rightarrow> bool" where
   "has_inherent_clone ge (TyRef _ _ t) = has_inherent_clone ge t"
 | "has_inherent_clone ge (TyBox t) = has_inherent_clone ge t"
 | "has_inherent_clone ge (TyRc t) = has_inherent_clone ge t"
-| "has_inherent_clone ge (TyAdt p []) =
+| "has_inherent_clone ge (TyAdt p args) =
      (Option.bind (resolved_path p) (\<lambda>q. map_of (fn_table ge) (q @ [SYM_CLONE])) \<noteq> None)"
 | "has_inherent_clone ge _ = False"
 
@@ -243,6 +337,8 @@ fun place_access :: "local_types \<Rightarrow> expr \<Rightarrow> bool \<times> 
   "place_access env (Expr node ann) = (case node of
      EVar x \<Rightarrow> (case map_option fst (map_of env x) of
        Some AccessMut \<Rightarrow> (True,True) | Some AccessShared \<Rightarrow> (True,False) | _ \<Rightarrow> (False,False))
+   | EIndex e _ \<Rightarrow> (case typeof_expr e of
+       Some t \<Rightarrow> field_write_access t (place_access env e) | None \<Rightarrow> (False,False))
    | EField e _ \<Rightarrow> (case typeof_expr e of
        Some t \<Rightarrow> field_write_access t (place_access env e) | None \<Rightarrow> (False,False))
    | EUnOp OpDeref e \<Rightarrow> (case typeof_expr e of
@@ -256,6 +352,7 @@ definition compound_writable :: "local_types \<Rightarrow> expr \<Rightarrow> bo
 fun assign_writable :: "local_types \<Rightarrow> expr \<Rightarrow> bool" where
   "assign_writable env (Expr node ann) = (case node of
      EVar x \<Rightarrow> map_option fst (map_of env x) \<in> {Some AccessMut, Some AccessUninit}
+   | EIndex _ _ \<Rightarrow> compound_writable env (Expr node ann)
    | EField _ _ \<Rightarrow> compound_writable env (Expr node ann)
    | EUnOp OpDeref _ \<Rightarrow> compound_writable env (Expr node ann)
    | _ \<Rightarrow> False)"
@@ -314,6 +411,8 @@ fun resolve_ty_fuel :: "nat \<Rightarrow> (nat \<times> ty) list \<Rightarrow> t
      | TyRef _ mode u \<Rightarrow> TyRef None mode (visit u)
      | TyBox u \<Rightarrow> TyBox (visit u) | TyRc u \<Rightarrow> TyRc (visit u)
      | TyTuple ts \<Rightarrow> TyTuple (map visit ts)
+     | TyArray u n \<Rightarrow> TyArray (visit u) n | TySlice u \<Rightarrow> TySlice (visit u)
+     | TyPhantom u \<Rightarrow> TyPhantom (visit u)
      | TyAdt p ts \<Rightarrow> TyAdt p (map visit ts)
      | TyDynFn ts u \<Rightarrow> TyDynFn (map visit ts) (visit u)
      | _ \<Rightarrow> t))"
@@ -332,6 +431,9 @@ fun occurs_ivar :: "tyvar_id \<Rightarrow> ty \<Rightarrow> bool" where
 | "occurs_ivar v (TyTuple ts) = list_ex (occurs_ivar v) ts"
 | "occurs_ivar v (TyAdt _ ts) = list_ex (occurs_ivar v) ts"
 | "occurs_ivar v (TyDynFn ts t) = (list_ex (occurs_ivar v) ts \<or> occurs_ivar v t)"
+| "occurs_ivar v (TyArray u _) = occurs_ivar v u"
+| "occurs_ivar v (TySlice u) = occurs_ivar v u"
+| "occurs_ivar v (TyPhantom u) = occurs_ivar v u"
 | "occurs_ivar _ _ = False"
 
 definition kind_of :: "istate \<Rightarrow> tyvar_id \<Rightarrow> ivar_kind option" where
@@ -354,6 +456,8 @@ fun unify_ty_fuel :: "nat \<Rightarrow> ty \<Rightarrow> ty \<Rightarrow> istate
      | (TyVar v,_) \<Rightarrow> bind_ivar v y s | (_,TyVar w) \<Rightarrow> bind_ivar w x s
      | (TyRef _ mode u,TyRef _ mode' v) \<Rightarrow> (if mode = mode' then sub u v s else None)
      | (TyBox u,TyBox v) \<Rightarrow> sub u v s | (TyRc u,TyRc v) \<Rightarrow> sub u v s
+     | (TyArray u i,TyArray v j) \<Rightarrow> (if i = j then sub u v s else None)
+     | (TySlice u,TySlice v) \<Rightarrow> sub u v s | (TyPhantom u,TyPhantom v) \<Rightarrow> sub u v s
      | (TyTuple us,TyTuple vs) \<Rightarrow> many us vs
      | (TyAdt p us,TyAdt q vs) \<Rightarrow> (if resolved_path p \<noteq> None \<and> resolved_path p = resolved_path q then many us vs else None)
      | (TyDynFn us u,TyDynFn vs v) \<Rightarrow> Option.bind (many us vs) (sub u v)
@@ -481,20 +585,23 @@ fun infer_lit :: "lit \<Rightarrow> ty infer" where
   "infer_lit (LInt n suffix) = infer_int False n suffix"
 | "infer_lit l = lift_i (lit_type None l)"
 
-fun infer_pat :: "nat \<Rightarrow> genv \<Rightarrow> pat \<Rightarrow> ty \<Rightarrow> local_types infer" where
-  "infer_pat fuel ge p t = (case fuel of 0 \<Rightarrow> lift_i None | Suc k \<Rightarrow>
-    (let sub = infer_pat k ge;
+fun infer_pat :: "nat \<Rightarrow> genv \<Rightarrow> mut option \<Rightarrow> pat \<Rightarrow> ty \<Rightarrow> local_types infer" where
+  "infer_pat fuel ge mode0 p t = (case fuel of 0 \<Rightarrow> lift_i None | Suc k \<Rightarrow>
+    (let sub = infer_pat k ge mode0;
          many = (\<lambda>ps ts. do { guard_i (length ps = length ts);
            bs \<leftarrow> list_i (\<lambda>(q,u). sub q u) (zip ps ts); pure_i (concat bs) })
-     in case p of PWild \<Rightarrow> pure_i []
-     | PVar mode (Local s uid) \<Rightarrow> pure_i [(Local s uid,(binding_access_of mode,t))]
-     | PAt mode (Local s uid) q \<Rightarrow> do { bs \<leftarrow> sub q t; pure_i ((Local s uid,(binding_access_of mode,t)) # bs) }
+     in do { actual \<leftarrow> current_ty t;
+       if structural_pat p \<and> (case actual of TyRef _ _ _ \<Rightarrow> True | _ \<Rightarrow> False) then
+         (case actual of TyRef _ m u \<Rightarrow> infer_pat k ge (adjust_binding mode0 m) p u | _ \<Rightarrow> lift_i None)
+       else case p of PWild \<Rightarrow> pure_i []
+     | PVar mode (Local s uid) \<Rightarrow> pure_i [(Local s uid,(binding_access_of mode,binding_ty mode0 t))]
+     | PAt mode (Local s uid) q \<Rightarrow> do { bs \<leftarrow> sub q t; pure_i ((Local s uid,(binding_access_of mode,binding_ty mode0 t)) # bs) }
      | PLit l \<Rightarrow> do { u \<leftarrow> infer_lit l; unify_ty u t; pure_i [] }
      | PRef mode q \<Rightarrow> do { u \<leftarrow> fresh_ivar IKGeneral; unify_ty t (TyRef None mode u); sub q u }
      | PTuple ps \<Rightarrow> do { ts \<leftarrow> list_i (\<lambda>_. fresh_ivar IKGeneral) ps; unify_ty t (TyTuple ts); many ps ts }
-     | PCtor path ps \<Rightarrow> do { q \<leftarrow> lift_i (resolved_path path); (fs,ts,out) \<leftarrow> lift_i (ctor_sig ge q);
+     | PCtor path ps \<Rightarrow> do { q \<leftarrow> lift_i (resolved_path path); a \<leftarrow> current_ty t; (fs,ts,out) \<leftarrow> lift_i (ctor_for ge q a);
          args \<leftarrow> lift_i (ctor_pattern_args fs ps); unify_ty out t; many args ts }
-     | PStruct path ps rest \<Rightarrow> do { q \<leftarrow> lift_i (resolved_path path); (fs,ts,out) \<leftarrow> lift_i (ctor_sig ge q);
+     | PStruct path ps rest \<Rightarrow> do { q \<leftarrow> lift_i (resolved_path path); a \<leftarrow> current_ty t; (fs,ts,out) \<leftarrow> lift_i (ctor_for ge q a);
          unify_ty t out;
          case fs of FNamed gs \<Rightarrow> do {
            guard_i (distinct (map fst ps) \<and> (rest \<or> length gs = length ps));
@@ -509,10 +616,10 @@ fun infer_pat :: "nat \<Rightarrow> genv \<Rightarrow> pat \<Rightarrow> ty \<Ri
      | PRange lo kind hi \<Rightarrow> do { u \<leftarrow> fresh_ivar IKInt; unify_ty t u;
          list_i (\<lambda>l. do { v \<leftarrow> infer_lit l; unify_ty u v }) (option_list lo @ option_list hi);
          pure_i [] }
-     | _ \<Rightarrow> lift_i None))"
+     | _ \<Rightarrow> lift_i None }))"
 
 definition infer_pattern :: "genv \<Rightarrow> pat \<Rightarrow> ty \<Rightarrow> local_types infer" where
-  "infer_pattern ge p = infer_pat (Suc (size p)) ge p"
+  "infer_pattern ge p t = do { u \<leftarrow> current_ty t; infer_pat (Suc (size p + size u)) ge None p u }"
 
 fun expect_types :: "('a \<Rightarrow> ty option \<Rightarrow> 'b infer) \<Rightarrow> 'a list \<Rightarrow> ty list \<Rightarrow> 'b list infer" where
   "expect_types visit xs ts = do { guard_i (length xs = length ts);
@@ -630,12 +737,12 @@ fun infer_node :: "inference \<Rightarrow> genv \<Rightarrow> path_id \<Rightarr
          defer_i (ObBinOp op t u t); defer_write True env x; finish (EAssignOp op x y) TyUnit }
     | _ \<Rightarrow> lift_i None)"
 
-fun infer_body :: "inference \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> local_types \<Rightarrow> ty \<Rightarrow> blk \<Rightarrow> ty option \<Rightarrow> (blk \<times> ty) infer" where
-  "infer_body prev ge m env ret (Body [] tail) want = (case tail of None \<Rightarrow> pure_i (Body [] None, TyUnit)
+fun infer_body_with :: "(genv \<Rightarrow> path_id \<Rightarrow> ty \<Rightarrow> ty option) \<Rightarrow> inference \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> local_types \<Rightarrow> ty \<Rightarrow> blk \<Rightarrow> ty option \<Rightarrow> (blk \<times> ty) infer" where
+  "infer_body_with norm prev ge m env ret (Body [] tail) want = (case tail of None \<Rightarrow> pure_i (Body [] None, TyUnit)
     | Some e \<Rightarrow> do { x \<leftarrow> infer_node_at prev ge m env ret e want; t \<leftarrow> lift_i (typeof_expr x); pure_i (Body [] (Some x),t) })"
-| "infer_body prev ge m env ret (Body (s # ss) tail) want = (let visit = infer_node_at prev ge m env ret in do {
+| "infer_body_with norm prev ge m env ret (Body (s # ss) tail) want = (let visit = infer_node_at prev ge m env ret in do {
     (s',env',abrupt) \<leftarrow> (case s of SLet p ann init \<Rightarrow> do {
-       expected \<leftarrow> opt_i (lift_i \<circ> decl_type ge m) ann;
+       expected \<leftarrow> opt_i (lift_i \<circ> norm ge m) ann;
        x \<leftarrow> opt_i (\<lambda>e. visit e expected) init;
        t \<leftarrow> lift_i (case expected of Some t \<Rightarrow> Some t | None \<Rightarrow> Option.bind x typeof_expr);
        bs \<leftarrow> infer_pattern ge p t; pure_i (SLet p ann x,uninitialized_bindings x bs @ env,False) }
@@ -643,9 +750,12 @@ fun infer_body :: "inference \<Rightarrow> genv \<Rightarrow> path_id \<Rightarr
      | SReturn e \<Rightarrow> do { guard_i (e \<noteq> None \<or> ret = TyUnit);
          x \<leftarrow> opt_i (\<lambda>e. visit e (Some ret)) e; pure_i (SReturn x,env,True) }
      | SLocalFn f \<Rightarrow> do { g \<leftarrow> lift_i (infer_decl_with prev ge m f); pure_i (SLocalFn g,env,False) }
-     | _ \<Rightarrow> lift_i None);
+     | SBreak \<Rightarrow> pure_i (SBreak,env,True)
+     | SContinue \<Rightarrow> pure_i (SContinue,env,True));
     (b,u) \<leftarrow> infer_body_at prev ge m env' ret (Body ss tail) want;
     pure_i (case b of Body stmts e \<Rightarrow> (Body (s' # stmts) e, if abrupt then TyNever else u)) })"
+
+abbreviation infer_body where "infer_body \<equiv> infer_body_with decl_type"
 
 definition inference_step :: "inference \<Rightarrow> inference" where
   "inference_step prev = \<lparr>infer_node_at = infer_node prev, infer_body_at = infer_body prev\<rparr>"

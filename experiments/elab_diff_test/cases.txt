@@ -152,7 +152,7 @@ fn f(s: S) -> S { s }
 === conservative_mut_to_shared | ACCEPT | REJECT
 fn g(x: &u32) {}
 fn f(x: &mut u32) { g(x); }
-=== conservative_match_ergonomics | ACCEPT | REJECT
+=== borrowed_match_ergonomics | ACCEPT | ACCEPT
 enum Opt { Val(u8) }
 fn f(r: &Opt) -> u8 { match r { Opt::Val(v) => *v } }
 === conservative_bare_let | ACCEPT | REJECT

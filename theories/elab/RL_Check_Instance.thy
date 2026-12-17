@@ -1,0 +1,199 @@
+theory RL_Check_Instance
+  imports RL_Instances
+begin
+
+section \<open>Checking one instantiation without filtering the crate\<close>
+
+fun callable_ty :: "ty \<Rightarrow> (ty list \<times> ty) option" where
+  "callable_ty (TyDynFn ts t) = Some (ts,t)"
+| "callable_ty (TyRef _ _ t) = callable_ty t"
+| "callable_ty (TyRc t) = callable_ty t"
+| "callable_ty (TyBox t) = callable_ty t"
+| "callable_ty _ = None"
+
+fun index_ty :: "ty \<Rightarrow> ty option" where
+  "index_ty (TyArray t _) = Some t" | "index_ty (TySlice t) = Some t"
+| "index_ty (TyRef _ _ t) = index_ty t" | "index_ty (TyBox t) = index_ty t"
+| "index_ty (TyRc t) = index_ty t" | "index_ty _ = None"
+
+definition ctor_i :: "genv \<Rightarrow> path_id \<Rightarrow> ty list \<Rightarrow> (fields \<times> ty list \<times> ty \<times> ty list) infer" where
+  "ctor_i ge p ts = do {
+     (owner,fs) \<leftarrow> lift_i (map_of (ctor_table ge) p);
+     item \<leftarrow> lift_i (map_of (adt_table ge) owner);
+     env \<leftarrow> instantiate_i (adt_formals item) ts;
+     let us = map snd env;
+     (_,args,t) \<leftarrow> lift_i (applied_ctor ge p us);
+     pure_i (fs,args,t,us) }"
+
+definition path_i :: "genv \<Rightarrow> path_ref \<Rightarrow> ty list \<Rightarrow> ty option \<Rightarrow> expr infer" where
+  "path_i ge path ts want = do {
+     p \<leftarrow> lift_i (resolved_path path);
+     let finish = (\<lambda>us. annotate_i want (EPath path us));
+     case function_context ge p of
+       Some (scope,m,FnDecl _ _ (FnSig n gs args ret ws) _) \<Rightarrow> do {
+         theta \<leftarrow> instantiate_i gs ts;
+         t \<leftarrow> lift_i (signature_at scope m theta None (FnSig n gs args ret ws));
+         finish (map snd theta) t }
+     | None \<Rightarrow> (case map_of (const_table ge) p of
+          Some (t,_) \<Rightarrow> do { guard_i (ts = []); u \<leftarrow> lift_i (type_at ge (butlast p) [] None t); finish [] u }
+        | None \<Rightarrow> do {
+          (fs,args,t,us) \<leftarrow> ctor_i ge p ts;
+          case fs of FUnit \<Rightarrow> finish us t | FTuple _ \<Rightarrow> finish us (TyDynFn args t)
+            | _ \<Rightarrow> lift_i None }) }"
+
+definition closure_i ::
+  "inference \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> local_types \<Rightarrow> (ty \<Rightarrow> ty option) \<Rightarrow> bool \<Rightarrow>
+    (pat \<times> ty option) list \<Rightarrow> ty option \<Rightarrow> expr \<Rightarrow> ty option \<Rightarrow> expr infer" where
+  "closure_i prev ge m env norm mv args rt e want = do {
+     let arg_ty = (\<lambda>ann. case ann of None \<Rightarrow> fresh_ivar IKGeneral | Some t \<Rightarrow> lift_i (norm t));
+     ts \<leftarrow> list_i (arg_ty \<circ> snd) args; result \<leftarrow> arg_ty rt;
+     let t = TyDynFn ts result;
+     expect_ty t want;
+     bindings \<leftarrow> list_i (\<lambda>(p,u). infer_pattern ge p u) (zip (map fst args) ts);
+     x \<leftarrow> infer_node_at prev ge m (concat bindings @ env) result e (Some result);
+     pure_i (Expr (EClosure mv (zip (map fst args) (map Some ts)) (Some result) x) (Some t)) }"
+
+fun direct_break :: "blk \<Rightarrow> bool" where
+  "direct_break (Body ss tail) = (SBreak \<in> set ss)"
+
+fun has_exit :: "expr \<Rightarrow> bool list \<Rightarrow> bool" where
+  "has_exit (Expr node _) children = (let nested = list_ex id children in case node of
+      ELoop _ \<Rightarrow> False | EWhile _ _ \<Rightarrow> False | EClosure _ _ _ _ \<Rightarrow> False
+    | EBlock b \<Rightarrow> direct_break b \<or> nested
+    | EIf _ b _ \<Rightarrow> direct_break b \<or> nested
+    | EIfLet _ _ b _ \<Rightarrow> direct_break b \<or> nested
+    | EIfLetChain _ b _ \<Rightarrow> direct_break b \<or> nested
+    | _ \<Rightarrow> nested)"
+
+fun infer_conditions :: "inference \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> local_types \<Rightarrow> ty \<Rightarrow>
+   (pat option \<times> expr) list \<Rightarrow> ((pat option \<times> expr) list \<times> local_types) infer" where
+  "infer_conditions prev ge m env ret [] = pure_i ([],env)"
+| "infer_conditions prev ge m env ret ((p,e)#cs) = do {
+     x \<leftarrow> infer_node_at prev ge m env ret e (if p = None then Some TyBool else None);
+     t \<leftarrow> lift_i (typeof_expr x);
+     bs \<leftarrow> (case p of None \<Rightarrow> pure_i [] | Some q \<Rightarrow> infer_pattern ge q t);
+     (ys,env') \<leftarrow> infer_conditions prev ge m (bs @ env) ret cs;
+     pure_i ((p,x)#ys,env') }"
+
+definition instance_node ::
+  "ty_context \<Rightarrow> ty option \<Rightarrow> inference \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> local_types \<Rightarrow> ty \<Rightarrow> expr \<Rightarrow> ty option \<Rightarrow> expr infer" where
+  "instance_node theta self prev ge m env ret exp want = (case exp of Expr node ann \<Rightarrow>
+   (let norm = type_at ge m theta self; types = (\<lambda>ts. lift_i (ty_map_options norm ts));
+        visit = infer_node_at prev ge m env ret; typ = lift_i \<circ> typeof_expr;
+        finish = annotate_i want; body = (\<lambda>b. infer_body_at prev (enter_block ge m b) m env ret b (Some TyUnit))
+    in case node of
+      EVar (Global s p) \<Rightarrow> path_i ge (PathRef [s] (Some p)) [] want
+    | EPath p ts \<Rightarrow> do { us \<leftarrow> types ts; path_i ge p us want }
+    | ECall f [] args \<Rightarrow> do {
+         g \<leftarrow> visit f None; a \<leftarrow> typ g; u \<leftarrow> current_ty a; (ts,t) \<leftarrow> lift_i (callable_ty u);
+         expect_ty t want; xs \<leftarrow> expect_types visit args ts; finish (ECall g [] xs) t }
+    | ETraitCall tr raw n params args \<Rightarrow> do {
+         receiver \<leftarrow> lift_i (norm raw);
+         sig \<leftarrow> lift_i (trait_signature ge tr n);
+         actual \<leftarrow> types params;
+         ds \<leftarrow> instantiate_i (case sig of FnSig _ gs _ _ _ \<Rightarrow> gs) actual;
+         u \<leftarrow> lift_i (signature_at ge (butlast tr) ds (Some receiver) sig);
+         (ts,t) \<leftarrow> lift_i (callable_ty u); expect_ty t want;
+         xs \<leftarrow> expect_types visit args ts; finish (ETraitCall tr receiver n (map snd ds) xs) t }
+    | ECtor p ts args \<Rightarrow> do { q \<leftarrow> lift_i (resolved_path p); ys \<leftarrow> types ts;
+         (fs,us,t,vs) \<leftarrow> ctor_i ge q ys; guard_i (ctor_pat_shape fs (Some (replicate (length args) PWild)));
+         xs \<leftarrow> expect_types visit args us; finish (ECtor p vs xs) t }
+    | EStruct p ts fs \<Rightarrow> do { q \<leftarrow> lift_i (resolved_path p); ys \<leftarrow> types ts;
+         (fields,us,t,vs) \<leftarrow> ctor_i ge q ys; case fields of FNamed gs \<Rightarrow> do {
+           guard_i (distinct (map fst fs) \<and> length fs = length gs);
+           xs \<leftarrow> list_i (\<lambda>(n,e). do { u \<leftarrow> lift_i (map_of (zip (map (fst \<circ> snd) gs) us) n);
+                  x \<leftarrow> visit e (Some u); pure_i (n,x) }) fs; finish (EStruct p vs xs) t }
+          | _ \<Rightarrow> lift_i None }
+    | EClosure mv args rt e \<Rightarrow> closure_i prev ge m env norm mv args rt e want
+    | ECast e raw \<Rightarrow> do { t \<leftarrow> lift_i (norm raw);
+         if integer_ty t then do {
+           x \<leftarrow> visit e (if cast_literal_hint (Suc (size e)) e then Some t else None);
+           a \<leftarrow> typ x; defer_i (ObCast a t); finish (ECast x t) t }
+         else do { guard_i (callable_ty t \<noteq> None);
+           x \<leftarrow> visit e (Some t); finish (ECast x t) t } }
+    | EIdentity p ts e \<Rightarrow> do { us \<leftarrow> types ts; guard_i (length us \<le> 1);
+         x \<leftarrow> visit e (case us of [t] \<Rightarrow> Some t | _ \<Rightarrow> want); t \<leftarrow> typ x; finish (EIdentity p us x) t }
+    | EBorrow mode e \<Rightarrow> (case want of Some (TyRef _ target (TySlice t)) \<Rightarrow> do {
+         guard_i (mode = target); x \<leftarrow> visit e None; a \<leftarrow> typ x; u \<leftarrow> current_ty a;
+         elem \<leftarrow> lift_i (index_ty u); unify_ty elem t;
+         finish (EBorrow mode x) (TyRef None mode (TySlice t)) }
+       | _ \<Rightarrow> infer_node prev ge m env ret exp want)
+    | EArray es \<Rightarrow> do { u \<leftarrow> fresh_ivar IKGeneral; let arr = TyArray u (length es);
+         expect_ty arr want; xs \<leftarrow> list_i (\<lambda>e. visit e (Some u)) es; finish (EArray xs) arr }
+    | EIndex e i \<Rightarrow> do { x \<leftarrow> visit e None; a \<leftarrow> typ x; u \<leftarrow> current_ty a; t \<leftarrow> lift_i (index_ty u);
+         ix \<leftarrow> visit i (Some (TyInt Usize)); finish (EIndex x ix) t }
+    | ELit (LStr bs) \<Rightarrow> finish node (TyRef None Shared TyStr)
+    | ELit (LByteStr bs) \<Rightarrow> finish node (TyRef None Shared (TyArray (TyInt U8) (length bs)))
+    | EIfLetChain cs b alt \<Rightarrow> do {
+         (ys,env') \<leftarrow> infer_conditions prev ge m env ret cs;
+         (b',u) \<leftarrow> infer_body_at prev (enter_block ge m b) m env' ret b (if alt = None then Some TyUnit else want);
+         y \<leftarrow> opt_i (\<lambda>e. visit e want) alt;
+         v \<leftarrow> (case y of None \<Rightarrow> pure_i TyUnit | Some e \<Rightarrow> typ e);
+         t \<leftarrow> join_branches [u,v]; finish (EIfLetChain ys b' y) t }
+    | ELoop b \<Rightarrow> do { (b',u) \<leftarrow> body b; coerce_ty u TyUnit;
+         finish (ELoop b') (if direct_break b \<or> list_ex id (fold_blk has_exit b) then TyUnit else TyNever) }
+    | EWhile c b \<Rightarrow> do { x \<leftarrow> visit c (Some TyBool); (b',u) \<leftarrow> body b;
+         coerce_ty u TyUnit; finish (EWhile x b') TyUnit }
+    | _ \<Rightarrow> infer_node prev ge m env ret exp want))"
+
+primrec instance_inference :: "ty_context \<Rightarrow> ty option \<Rightarrow> nat \<Rightarrow> inference" where
+  "instance_inference theta self 0 = inference_fuel 0"
+| "instance_inference theta self (Suc k) =
+     (let prev = instance_inference theta self k in
+        \<lparr>infer_node_at = instance_node theta self prev,
+         infer_body_at = infer_body_with (\<lambda>ge m. type_at ge m theta self) prev\<rparr>)"
+
+fun fill_instance :: "istate \<Rightarrow> expr \<Rightarrow> expr" where
+  "fill_instance s (Expr node ann) = (let f = resolve_ivar s in Expr
+    (case node of EPath p ts \<Rightarrow> EPath p (map f ts)
+      | ETraitCall tr t n ts args \<Rightarrow> ETraitCall tr (f t) n (map f ts) args
+      | ECtor p ts es \<Rightarrow> ECtor p (map f ts) es | EStruct p ts fs \<Rightarrow> EStruct p (map f ts) fs
+      | EClosure mv args ret e \<Rightarrow> EClosure mv (map (map_prod id (map_option f)) args) (map_option f ret) e
+      | _ \<Rightarrow> node) (map_option f ann))"
+
+fun checked_node :: "genv \<Rightarrow> expr \<Rightarrow> bool list \<Rightarrow> bool" where
+  "checked_node ge (Expr node ann) children = (list_all id children \<and>
+    (case ann of None \<Rightarrow> False | Some t \<Rightarrow> ground_type t \<and> (case node of
+      EPath path us \<Rightarrow> (list_all ground_type us \<and>
+         (case Option.bind (resolved_path path) (function_context ge) of
+            Some (scope,m,FnDecl _ _ (FnSig n gs args rt ws) _) \<Rightarrow>
+              (case type_args gs us of None \<Rightarrow> False | Some theta \<Rightarrow>
+                  allowed_signature scope m theta None (FnSig n gs args rt ws))
+          | None \<Rightarrow> True))
+    | ETraitCall tr a n us xs \<Rightarrow> method_instance ge tr a n us \<noteq> None
+    | _ \<Rightarrow> True)))"
+
+type_synonym checked_body = "(pat \<times> ty) list \<times> ty \<times> blk"
+
+fun check_instance :: "genv \<Rightarrow> path_id \<Rightarrow> ty_context \<Rightarrow> ty option \<Rightarrow> fn_decl \<Rightarrow> checked_body option" where
+  "check_instance original m theta self (FnDecl attrs vis sig b) = do {
+     let ge = original\<lparr>late_types := True\<rparr>;
+     if allowed_signature ge m theta self sig then do {
+       shape \<leftarrow> signature_at ge m theta self sig;
+       (ts,ret) \<leftarrow> callable_ty shape;
+       let fuel = Suc (2 * size b + 2);
+       (decl,_) \<leftarrow> run_fresh (resolve_decl_with (resolve_block fuel) ge m (FnDecl attrs vis sig b)) 0;
+       case decl of FnDecl _ _ (FnSig n gs args rt ws) body \<Rightarrow> do {
+          let params = zip (map fst args) ts; let scope = enter_block ge m body;
+          env \<leftarrow> ty_map_options (\<lambda>(p,t). pattern_types ge p t) params;
+          ((block,u),s) \<leftarrow> run_infer (do {
+             (block,t) \<leftarrow> infer_body_at (instance_inference theta self fuel) scope m (concat env) ret body (Some ret);
+             coerce_ty t ret; pure_i (block,t) }) empty_istate;
+          final \<leftarrow> finish_inference scope s;
+          let typed = map_blk (fill_instance final) block;
+          if ground_type shape \<and> list_all id (fold_blk (checked_node scope) typed)
+          then Some (params,ret,typed) else None } } else None }"
+
+definition prepare_instance ::
+  "genv \<Rightarrow> path_id \<Rightarrow> ty list \<Rightarrow> (genv \<times> path_id \<times> ty_context \<times> checked_body) option" where
+  "prepare_instance ge p ts = do { (scope,m,f) \<leftarrow> function_context ge p;
+     case f of FnDecl _ _ (FnSig _ gs _ _ _) _ \<Rightarrow> do {
+       theta \<leftarrow> type_args gs ts;
+       body \<leftarrow> (if is_block_path ge p then (case f of FnDecl _ _ sig b \<Rightarrow> do {
+         shape \<leftarrow> signature_at scope m theta None sig; (us,ret) \<leftarrow> callable_ty shape;
+         let args = (case sig of FnSig _ _ args _ _ \<Rightarrow> args);
+         Some (zip (map fst args) us,ret,b) })
+         else check_instance scope m theta None f);
+       Some (scope,m,theta,body) } }"
+
+end

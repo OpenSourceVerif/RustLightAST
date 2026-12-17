@@ -15,7 +15,10 @@ record genv =
   alias_table :: "ty path_table"
   use_table :: "path_id path_table"
   glob_imports :: "(path_id \<times> path_id) list"
-  impl_table :: "((trait_id \<times> path_id) \<times> item) list"
+  impl_table :: "(path_id \<times> item) list"
+  trait_table :: "item path_table"
+  alias_params :: "gparam list path_table"
+  late_types :: bool
   module_paths :: "path_id list"
   loaded_modules :: "path_id list"
 
@@ -47,7 +50,7 @@ fun register_item :: "(path_id \<times> item) \<Rightarrow> genv \<Rightarrow> g
   "register_item (m, IFn f) ge = ge\<lparr>fn_table := (m @ [function_name f],f) # fn_table ge\<rparr>"
 | "register_item (m, IConst v n t e) ge =
      ge\<lparr>const_table := (m @ [n],t,e) # const_table ge\<rparr>"
-| "register_item (m, IAlias v n gs ws t) ge = ge\<lparr>alias_table := (m @ [n],t) # alias_table ge\<rparr>"
+| "register_item (m, IAlias v n gs ws t) ge = ge\<lparr>alias_table := (m @ [n],t) # alias_table ge, alias_params := (m @ [n],gs) # alias_params ge\<rparr>"
 | "register_item (m, IStruct a v n g w fs) ge = (let p = m @ [n] in
      ge\<lparr>adt_table := (p, IStruct a v n g w fs) # adt_table ge,
         ctor_table := (p,p,fs) # ctor_table ge\<rparr>)"
@@ -177,6 +180,10 @@ fun register_impl :: "(path_id \<times> item) \<Rightarrow> genv \<Rightarrow> g
   "register_impl (m, IImpl _ [] None (TyAdt p []) [] fs) ge = (case adt_owner (Suc (length (alias_table ge))) ge m (written_path p) of
      None \<Rightarrow> ge | Some owner \<Rightarrow> (let entries = map (\<lambda>f. (owner @ [function_name f],f)) fs in
        ge\<lparr>fn_table := entries @ fn_table ge, fn_modules := map (\<lambda>(q,f). (q,m)) entries @ fn_modules ge\<rparr>))"
+| "register_impl (m, ITrait a v tr gs bs ws fs) ge =
+    ge\<lparr>trait_table := (m @ tr,ITrait a v tr gs bs ws fs) # trait_table ge\<rparr>"
+| "register_impl (m, IImpl a gs (Some tr) t ws fs) ge =
+    ge\<lparr>impl_table := (m,IImpl a gs (Some tr) t ws fs) # impl_table ge\<rparr>"
 | "register_impl _ ge = ge"
 
 fun build_genv :: "crate \<Rightarrow> genv" where
@@ -185,7 +192,7 @@ fun build_genv :: "crate \<Rightarrow> genv" where
          m # concat (map (\<lambda>i. inline_module_paths i m) xs)) ms)
      in foldr register_impl items (foldr register_item items
      \<lparr>symbols = tab, adt_table = [], ctor_table = [], fn_table = [], fn_modules = [], block_functions = [], const_table = [],
-      alias_table = [], use_table = [], glob_imports = [], impl_table = [],
+      alias_table = [], use_table = [], glob_imports = [], impl_table = [], trait_table = [], alias_params = [], late_types = False,
       module_paths = map (\<lambda>md. case md of Module p _ \<Rightarrow> p) ms, loaded_modules = loaded\<rparr>))"
 
 fun fn_module :: "genv \<Rightarrow> path_id \<Rightarrow> path_id" where
