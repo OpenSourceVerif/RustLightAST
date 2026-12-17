@@ -15,8 +15,9 @@ lemma zero_fuel:
   by (simp add: eval_expr_def emit_def)
 
 lemma cloned_rc_shares:
-  "run_action (clone_val 1 (VRc 7)) s = (ResVal (VRc 7),s)"
-  by (simp add: pure_v_def emit_def)
+  assumes "at_nat (heap_cells s) h = Some (Alive v)"
+  shows "run_action (clone_val 1 (VRc h)) s = (ResVal (VRc h),s\<lparr>rc_extra := h # rc_extra s\<rparr>)"
+  by (simp add: retain_rc_def assms del: at_nat.simps)
 
 definition partially_move_pair :: "place action" where
   "partially_move_pair = do {
@@ -50,7 +51,26 @@ lemma cloned_box_allocates:
 lemma cloned_nested_rc_shares_heap:
   "run_action (do { i \<leftarrow> alloc_heap (VInt U32 3); j \<leftarrow> alloc_heap (VTuple [VBox i]);
      clone_val 3 (VRc j) }) empty_memory =
-     (ResVal (VRc 1), empty_memory\<lparr>heap_cells := [Alive (VInt U32 3), Alive (VTuple [VBox 0])]\<rparr>)"
+     (ResVal (VRc 1), empty_memory\<lparr>heap_cells := [Alive (VInt U32 3), Alive (VTuple [VBox 0])], rc_extra := [1]\<rparr>)"
   by eval
+
+section \<open>Storage permissions and projections\<close>
+
+lemma moved_slot_permissions:
+  "let s = empty_memory\<lparr>stack_slots := [Moved, Dead]\<rparr> in
+     allocated s (StackSlot 0) \<and> live s (StackSlot 0) \<and>
+     \<not> readable s (Place (StackSlot 0) []) \<and> writable s (Place (StackSlot 0) []) \<and>
+     \<not> writable s (Place (StackSlot 0) [TupleIdx 0]) \<and>
+     allocated s (StackSlot 1) \<and> \<not> live s (StackSlot 1) \<and>
+     \<not> writable s (Place (StackSlot 1) []) \<and> \<not> allocated s (StackSlot 2) \<and>
+     replace_root s (StackSlot 2) VUnit = None" by eval
+
+lemma heap_access_permissions:
+  "let a = HeapCell 0; p = Place a []; s = empty_memory\<lparr>heap_cells := [Alive (VTuple [VHole,VUnit])]\<rparr>
+   in allocated s a \<and> live s a \<and> writable s p \<and> \<not> readable s p \<and>
+      \<not> readable s (subplace p (TupleIdx 0)) \<and> writable s (subplace p (TupleIdx 0)) \<and>
+      readable s (subplace p (TupleIdx 1)) \<and> \<not> writable s (subplace p (TupleIdx 2)) \<and>
+      run_action (write_place (subplace p (TupleIdx 2)) VUnit) s = (ResStuck,s) \<and>
+      run_action (write_place (Place (HeapCell 1) []) VUnit) s = (ResStuck,s)" by eval
 
 end

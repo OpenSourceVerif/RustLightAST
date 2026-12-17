@@ -4,7 +4,7 @@ begin
 
 unbundle bit_operations_syntax
 
-datatype 'a outcome = ResVal 'a | ResReturn rval | ResPanic | ResTimeout | ResStuck
+datatype 'a outcome = ResVal 'a | ResReturn rval | ResBreak | ResContinue | ResPanic | ResTimeout | ResStuck
 type_synonym eval_res = "rval outcome"
 
 fun int_width :: "int_ty \<Rightarrow> nat" where
