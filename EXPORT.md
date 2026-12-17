@@ -16,9 +16,15 @@ Change the theories and regenerate both packages together. The bootstrap preserv
 the AST file, module exports, the three raw runtime modules and public function
 signatures. The optimized parser, printer and utilities are generated Rust.
 
+Stage 2 runs rustfmt from the pinned Rust 1.94.0 toolchain on each contiguous
+group of printed items. Unparsed fragments and raw modules bypass formatting.
+The bootstrap restores the seed AST verbatim. Run the bootstrap to update R1
+and its hashes together. Formatting the entire crate separately would also
+rewrite protected files.
+
 ## Verify
 
-Run from RustLightAST with Isabelle2025, Rust 1.94.0 and cached Cargo dependencies.
+Run from RustLightAST with Isabelle2025, Rust 1.94.0 with rustfmt and cached Cargo dependencies.
 Use a separate Cargo target for each crate. The two packages have the same name
 and version. The following directory names under the temporary directory must be new.
 

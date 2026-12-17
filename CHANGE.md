@@ -1,5 +1,11 @@
 # RustLight change history
 
+## 2026-12-17 — Format generated Stage 2 sources
+
+- Regenerate the R1 parser, printer, utilities and runtime with the paired
+  Stage 2 emitter. Preserve the AST, raw runtime files, Stage 1 and theories.
+- Keep the root checksum manifest aligned with the formatted Rust files.
+
 ## 2026-12-17 — Publish the self-hosted frontend
 
 - Keep the raw Isabelle export, its input map and its checksums in stage1/.
