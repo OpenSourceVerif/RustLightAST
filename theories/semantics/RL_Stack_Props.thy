@@ -151,10 +151,10 @@ lemma successful_call:
   shows "\<exists>u. t = retire_from (length (stack_slots s)) u"
 proof (cases k)
   case 0
-  with assms show ?thesis by (simp add: eval_call_def emit_def)
+  with assms show ?thesis by (simp add: eval_call_def timeout_evaluator_def emit_def)
 next
   case (Suc m)
-  have "run_action (finish_call (eval_call_step m (eval_fuel m) ge p vs)) s = (ResVal v,t)"
+  have "run_action (finish_call (eval_call_step m (eval_fuel m) ge p [] vs)) s = (ResVal v,t)"
     using assms by (simp add: Suc eval_call_def eval_step_def)
   then obtain u where "t = cleanup_from (length (stack_slots s)) u" using finish_callE by blast
   then show ?thesis unfolding cleanup_from_def by blast

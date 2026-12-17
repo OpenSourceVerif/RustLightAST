@@ -26,8 +26,8 @@ lemma direct_run:
          run_action (eval_call (Suc k) ge p []) s"
 proof -
   obtain g m f where E: "function_context ge p = Some (g,m,f)" using link by auto
-  show ?thesis by (simp add: eval_expr_def eval_call_def eval_step_def direct_def eval_expr_step_def
-     bind_v_def pure_v_def emit_def E Let_def)
+  show ?thesis by (simp add: eval_expr_def timeout_evaluator_def eval_call_def eval_step_def direct_def eval_expr_step_def
+     bind_v_def pure_v_def emit_def E Let_def eval_path_def)
 qed
 
 lemma direct_safe:
@@ -35,13 +35,13 @@ lemma direct_safe:
       and run: "run_action (eval_expr n ge fr (direct ty p)) s = (r,t)"
   shows "safe_outcome (Q a s) r t"
 proof (cases n)
-  case 0 with run show ?thesis by (simp add: eval_expr_def emit_def)
+  case 0 with run show ?thesis by (simp add: eval_expr_def timeout_evaluator_def emit_def)
 next
   case (Suc m)
   show ?thesis
   proof (cases m)
-    case 0 with Suc run show ?thesis by (simp add: eval_expr_def eval_step_def direct_def
-      eval_expr_step_def bind_v_def emit_def pure_v_def Let_def)
+    case 0 with Suc run show ?thesis by (simp add: eval_expr_def timeout_evaluator_def eval_step_def direct_def
+      eval_expr_step_def bind_v_def emit_def pure_v_def Let_def link)
   next
     case (Suc k)
     have "n = Suc (Suc k)" using \<open>n = Suc m\<close> Suc by simp
@@ -68,7 +68,7 @@ definition oexpr where
   "oexpr = Expr (ECtor (vr 2) [] [Expr (EBoxNew None zexpr) (Some (TyBox nat_ty))]) (Some nat_ty)"
 definition mfn where "mfn n e = FnDecl [] Pub (FnSig n [] [] (Some nat_ty) []) (Body [] (Some e))"
 definition envN where
-  "envN = build_genv (Crate (SymTab (map source_bytes [''Nat'', ''ZeroNata'', ''Suc'', ''zero'', ''one'']))
+  "envN = linked_genv (Crate (SymTab (map source_bytes [''Nat'', ''ZeroNata'', ''Suc'', ''zero'', ''one'']))
        [Module [] [IEnum [Derive [DClone]] Pub 0 [] [] [(1,FUnit),(2,FTuple [(Priv,TyBox nat_ty)])],
           IFn (mfn 3 zexpr), IFn (mfn 4 oexpr)]])"
 fun nat_methods where "nat_methods ZeroFn = [3]" | "nat_methods OneFn = [4]"
@@ -81,14 +81,14 @@ lemma ids:
   by code_simp+
 
 lemma nat_link: "function_context envN (nat_methods i) \<noteq> None"
-  by (cases i; simp add: function_context_def envN_def mfn_def Let_def ids)
+  by (cases i; simp add: function_context_def envN_def linked_genv_def mfn_def Let_def ids)
 lemma run_zero: "run_action (eval_call 3 envN [3] []) s = (ResVal zval,s)"
-  by (simp add: eval_call_def numeral_eq_Suc eval_step_def finish_call_def cleanup_from_def retire_from_def eval_call_step_def eval_block_step_def scoped_def
-    eval_expr_step_def zexpr_def envN_def mfn_def function_context_def ids
+  by (simp add: eval_call_def numeral_eq_Suc eval_step_def finish_call_def cleanup_from_def retire_from_def eval_call_step_def prepare_call_def run_body_def bind_args_def eval_block_step_def scoped_def
+    eval_expr_step_def zexpr_def envN_def linked_genv_def linked_context_def eval_path_def mfn_def function_context_def ids
     bind_v_def catch_return_def pure_v_def emit_def Let_def)
 lemma run_one: "run_action (eval_call 5 envN [4] []) s = (ResVal (oval s),extended s)"
-  by (simp add: eval_call_def numeral_eq_Suc eval_step_def finish_call_def cleanup_from_def retire_from_def eval_call_step_def eval_block_step_def scoped_def
-    eval_expr_step_def zexpr_def oexpr_def envN_def mfn_def function_context_def ids
+  by (simp add: eval_call_def numeral_eq_Suc eval_step_def finish_call_def cleanup_from_def retire_from_def eval_call_step_def prepare_call_def run_body_def bind_args_def eval_block_step_def scoped_def
+    eval_expr_step_def zexpr_def oexpr_def envN_def linked_genv_def linked_context_def eval_path_def mfn_def function_context_def ids
     bind_v_def catch_return_def alloc_heap_def pure_v_def emit_def Let_def)
 
 lemma method_by_run:
@@ -143,27 +143,22 @@ lemma direct_scope:
   shows "run_action (local_scope (eval_expr n ge fr (direct ty p))) s =
     run_action (eval_expr n ge fr (direct ty p)) s"
 proof (cases n)
-  case 0 then show ?thesis by (simp add: scoped_def eval_expr_def emit_def)
+  case 0 then show ?thesis by (simp add: scoped_def eval_expr_def timeout_evaluator_def emit_def)
 next
   case (Suc m)
   show ?thesis
   proof (cases m)
-    case 0 with Suc show ?thesis by (simp add: scoped_def eval_expr_def eval_step_def direct_def
-      eval_expr_step_def bind_v_def emit_def pure_v_def Let_def)
+    case 0 with Suc show ?thesis by (simp add: scoped_def eval_expr_def timeout_evaluator_def eval_step_def direct_def
+      eval_expr_step_def bind_v_def emit_def pure_v_def Let_def link)
   next
     case (Suc k)
     have n: "n = Suc (Suc k)" using \<open>n = Suc m\<close> Suc by simp
-    obtain g md a vis f gs args ret ws b where lookup:
-      "function_context ge p = Some (g,md,FnDecl a vis (FnSig f gs args ret ws) b)"
-      using link by (auto split: option.splits, metis fn_decl.exhaust fn_sig.exhaust)
-    have nr: "run_action (eval_call (Suc k) ge p []) s \<noteq> (ResReturn v,t)" for v t
-      by (cases args) (auto simp: eval_call_def eval_step_def finish_call_def eval_call_step_def
-        lookup catch_return_def bind_v_def pure_v_def emit_def split: prod.splits outcome.splits)
-    have escapes: "run_action (eval_call (Suc k) ge p []) s \<noteq> (ResBreak,t)"
+    have no_escape: "\<And>v. run_action (eval_call (Suc k) ge p []) s \<noteq> (ResReturn v,t)"
+                  "run_action (eval_call (Suc k) ge p []) s \<noteq> (ResBreak,t)"
                   "run_action (eval_call (Suc k) ge p []) s \<noteq> (ResContinue,t)" for t
-      by (cases args; auto simp: eval_call_def eval_step_def finish_call_def eval_call_step_def
-        lookup catch_return_def bind_v_def pure_v_def emit_def split: prod.splits outcome.splits)+
-    show ?thesis by (auto simp: n scoped_def Let_def direct_run[OF link] cleanup_returned nr escapes
+      by (auto simp: eval_call_def eval_step_def finish_call_def eval_call_step_def run_body_def
+        link catch_return_def emit_def split: option.splits prod.splits outcome.splits)
+    show ?thesis by (auto simp: n scoped_def Let_def direct_run[OF link] cleanup_returned no_escape
       split: prod.splits outcome.splits)
   qed
 qed
@@ -178,7 +173,7 @@ proof -
   have eq: "run_action (eval_arms (Suc (Suc (Suc k))) ge fr p TyBool (bool_arms ty D rest)) s =
     run_action (local_scope (eval_expr (if b then Suc (Suc k) else Suc k) ge fr
        (direct ty (D (if b then OneFn else ZeroFn))))) s"
-    by (cases b; simp add: eval_arms_def eval_expr_def eval_step_def eval_arms_step_def scoped_def
+    by (cases b; simp add: eval_arms_def eval_expr_def timeout_evaluator_def eval_step_def eval_arms_step_def scoped_def
       bool_arms_def read bind_v_def pure_v_def emit_def commit_bindings_def literal_val_def Let_def)
   show ?thesis by (simp only: eq direct_scope[OF link])
 qed
@@ -220,13 +215,13 @@ qed
 section \<open>What a permitted panic means for an unimplemented method\<close>
 
 definition stub_env where
-  "stub_env = build_genv (Crate (SymTab (map source_bytes [''Nat'', ''ZeroNata'', ''Suc'', ''zero'', ''one'']))
+  "stub_env = linked_genv (Crate (SymTab (map source_bytes [''Nat'', ''ZeroNata'', ''Suc'', ''zero'', ''one'']))
        [Module [] [IEnum [Derive [DClone]] Pub 0 [] [] [(1,FUnit),(2,FTuple [(Priv,TyBox nat_ty)])],
           IFn (mfn 4 (Expr (EPanic None) (Some TyNever)))]])"
 
 lemma panic_run: "run_action (eval_call 3 stub_env [4] []) s = (ResPanic,s)"
-  by (simp add: eval_call_def numeral_eq_Suc eval_step_def finish_call_def cleanup_from_def retire_from_def eval_call_step_def eval_block_step_def scoped_def
-    eval_expr_step_def stub_env_def mfn_def function_context_def
+  by (simp add: eval_call_def numeral_eq_Suc eval_step_def finish_call_def cleanup_from_def retire_from_def eval_call_step_def prepare_call_def run_body_def bind_args_def eval_block_step_def scoped_def
+    eval_expr_step_def stub_env_def linked_genv_def linked_context_def eval_path_def mfn_def function_context_def
     bind_v_def catch_return_def pure_v_def emit_def Let_def)
 
 theorem panic_meets_any_post: "method_partial stub_env [4] Q a"

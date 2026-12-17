@@ -19,7 +19,7 @@ definition entry_program where
     let ge = build_genv c;
     r \<leftarrow> resolve_crate ge c;
     t \<leftarrow> elaborate_crate ge r;
-    Some (build_genv t) })"
+    Some (linked_genv t) })"
 
 definition entry_env where "entry_env = the entry_program"
 definition entry_id where
@@ -29,11 +29,11 @@ lemma entry_facts:
   "entry_program = Some entry_env \<and>
    decl_type entry_env [] uty = Some uty \<and>
    decl_type entry_env [] mty = Some mty \<and>
-   function_context entry_env [entry_id ''inc''] =
+   linked_context entry_env [entry_id ''inc''] =
      Some (entry_env,[],inc_decl (entry_id ''inc'') (entry_id ''x'') (AstIndex 2)) \<and>
-   function_context entry_env [entry_id ''bump''] =
+   linked_context entry_env [entry_id ''bump''] =
      Some (entry_env,[],bump_decl (entry_id ''bump'') (entry_id ''x'') (AstIndex 0)) \<and>
-   function_context entry_env [entry_id ''count''] =
+   linked_context entry_env [entry_id ''count''] =
      Some (entry_env,[],countdown_decl (entry_id ''count'') (entry_id ''x'') (AstIndex 1))"
   by eval
 

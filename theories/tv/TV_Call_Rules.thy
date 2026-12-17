@@ -44,9 +44,9 @@ proof -
   obtain env m decl where d: "function_context ge p = Some (env,m,decl)" using lookup by auto
   have funval: "tv_expr_at ge fr (Expr (EVar (Global n p)) (Some ft)) s
     (\<lambda>v t. v = VFunction p \<and> t = s)"
-    by (rule expr_stepI) (simp add: eval_expr_step_def Let_def d)
+    by (rule expr_stepI) (simp add: eval_expr_step_def eval_path_def Let_def d)
   show ?thesis
-    apply (rule expr_stepI, simp add: eval_expr_step_def Let_def tv_selectors)
+    apply (rule expr_stepI, simp add: eval_expr_step_def Let_def tv_selectors lookup)
     apply (rule reaches_bind, rule reaches_weaken[OF funval], elim conjE)
     apply (simp, rule reaches_bind)
     using args unfolding eval_call_def by assumption

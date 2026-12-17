@@ -12,7 +12,7 @@ lemma write_reinitializes:
 
 lemma zero_fuel:
   "run_action (eval_expr 0 ge fr e) s = (ResTimeout,s)"
-  by (simp add: eval_expr_def emit_def)
+  by (simp add: eval_expr_def timeout_evaluator_def emit_def)
 
 lemma cloned_rc_shares:
   assumes "at_nat (heap_cells s) h = Some (Alive v)"

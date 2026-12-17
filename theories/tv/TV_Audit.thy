@@ -1,6 +1,6 @@
 theory TV_Audit
   imports TV_Contract_Test TV_F1_Test TV_Generic_Test TV_Marker_Test
-    TV_Mutant_Test TV_Trait_Test TV_Tree_Test TV_Scope_Test TV_Execute_Props
+    TV_Mutant_Test TV_Trait_Test TV_Tree_Test TV_Scope_Test TV_Unified_Test
 begin
 
 section \<open>Proof dependency regression\<close>
@@ -11,6 +11,7 @@ text \<open>Source fixtures are allowed to use code evaluation. Symbolic rules
 ML \<open>
 local
   val symbolic = @{thms
+    execute_no_types instance_no_types execute_prepared instance_bodyI tv_prepared_one tv_var_transfer transfer_copy transfer_move
     execute_mono execute_determinate execute_grows execute_keeps_dead execute_keeps_heap_dead
     instance_reaches_iff instance_new_slots_dead
     live_allocated writable_root_live readable_live writable_live replace_root_iff
@@ -40,7 +41,8 @@ local
     of_bool_total nat_implements swapped_rejected panic_rejected collapsed_cannot_refine
     reject_erased_certificate reject_vacuous_certificate
     rejects_overflow rejects_empty_input rejects_wrong_calling_convention}
-  val concrete = @{thms bump_actual keep_actual nested_actual leak_actual
+  val concrete = @{thms named_call_no_temporary named_generic_instance
+    bump_actual keep_actual nested_actual leak_actual
     field_borrow_boundary rc_move_boundary demo_return nested_block_boundary extended_borrow_boundary
     mixed_temp_boundary extended_borrow_result overwrite_owns partial_transfer rc_in_flight discarded_box nested_early_return deep_release
     inc_concrete bump_concrete count_concrete field_call

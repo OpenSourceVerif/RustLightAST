@@ -19,6 +19,7 @@ record genv =
   trait_table :: "item path_table"
   alias_params :: "gparam list path_table"
   late_types :: bool
+  bodies_elaborated :: bool
   module_paths :: "path_id list"
   loaded_modules :: "path_id list"
 
@@ -192,8 +193,14 @@ fun build_genv :: "crate \<Rightarrow> genv" where
          m # concat (map (\<lambda>i. inline_module_paths i m) xs)) ms)
      in foldr register_impl items (foldr register_item items
      \<lparr>symbols = tab, adt_table = [], ctor_table = [], fn_table = [], fn_modules = [], block_functions = [], const_table = [],
-      alias_table = [], use_table = [], glob_imports = [], impl_table = [], trait_table = [], alias_params = [], late_types = False,
+      alias_table = [], use_table = [], glob_imports = [], impl_table = [], trait_table = [], alias_params = [], late_types = False, bodies_elaborated = False,
       module_paths = map (\<lambda>md. case md of Module p _ \<Rightarrow> p) ms, loaded_modules = loaded\<rparr>))"
+
+text \<open>Use this constructor only for the output of whole-crate elaboration
+  or for explicitly supplied, already linked monomorphic declarations.
+  The parser always uses build_genv. Raw declarations require instance checking.\<close>
+definition linked_genv :: "crate \<Rightarrow> genv" where
+  "linked_genv c = (build_genv c)\<lparr>bodies_elaborated := True\<rparr>"
 
 fun fn_module :: "genv \<Rightarrow> path_id \<Rightarrow> path_id" where
   "fn_module ge p = case_option (butlast p) id (map_of (fn_modules ge) p)"

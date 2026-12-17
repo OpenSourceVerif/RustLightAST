@@ -16,7 +16,7 @@ definition countdown_decl where
 abbreviation u32_domain where "u32_domain a \<equiv> 0 \<le> a \<and> a \<le> high_int U32"
 
 lemma countdown_stack:
-  assumes ctx: "function_context ge [name] = Some (ge,[],countdown_decl name x i)"
+  assumes ctx: "linked_context ge [name] = Some (ge,[],countdown_decl name x i)"
     and ty: "decl_type ge [] uty = Some uty"
     and bound: "int n \<le> high_int U32"
   shows "tv_call_at ge [name] [uint (int n)] s (\<lambda>v t. v = uint 1 \<and> (\<exists>m.
@@ -40,7 +40,7 @@ next
   have rec: "tv_call_at ge [name] [uint (int n)] ?m
      (\<lambda>v t. v = uint 1 \<and> (\<exists>m. t = ?m\<lparr>stack_slots := stack_slots ?m @ replicate m Dead\<rparr>))"
     by (rule Suc.IH[OF smaller])
-  have lookup: "function_context ge [name] \<noteq> None" by (simp add: ctx)
+  have lookup: "function_context ge [name] \<noteq> None" using ctx by (auto simp: linked_context_def split: if_splits)
   show ?case
     apply (rule tv_fn_one[OF ctx[unfolded countdown_decl_def unary_decl_def] ty], simp)
     unfolding eval_block_def
@@ -64,7 +64,7 @@ next
 qed
 
 lemma countdown_call:
-  assumes ctx: "function_context ge [name] = Some (ge,[],countdown_decl name x i)"
+  assumes ctx: "linked_context ge [name] = Some (ge,[],countdown_decl name x i)"
     and ty: "decl_type ge [] uty = Some uty"
     and bound: "int n \<le> high_int U32"
   shows "tv_call_at ge [name] [uint (int n)] s (\<lambda>v t. v = uint 1 \<and> caller_frame {} s t)"
@@ -72,7 +72,7 @@ lemma countdown_call:
   by (auto simp: caller_frame_def mem_extends_def stack_agrees_on_def nth_append)
 
 theorem countdown_correct:
-  assumes ctx: "function_context ge [name] = Some (ge,[],countdown_decl name x i)"
+  assumes ctx: "linked_context ge [name] = Some (ge,[],countdown_decl name x i)"
     and ty: "decl_type ge [] uty = Some uty"
   shows "validates_entry ge [name] (value_calls u32_domain) (\<lambda>_. 1) (value_spec u32_domain)"
 proof (rule validates_entryI[OF value_coverage(1)], rule fn_refinementI)
@@ -88,17 +88,17 @@ text \<open>Changing just the numeric domain to include MAX admits a concrete
   panic. One completed panic contradicts total correctness at any fuel.\<close>
 
 lemma overflow_witness:
-  assumes ctx: "function_context ge p = Some (ge,[],inc_decl name x i)"
+  assumes ctx: "linked_context ge p = Some (ge,[],inc_decl name x i)"
     and ty: "decl_type ge [] uty = Some uty"
   shows "fst (run_action (eval_call (Suc (Suc (Suc (Suc 0)))) ge p
     [uint (high_int U32)]) s) = ResPanic"
-  by (simp add: eval_call_def eval_step_def finish_call_def cleanup_from_def eval_call_step_def ctx inc_decl_def
+  by (simp add: eval_call_def eval_step_def finish_call_def cleanup_from_def eval_call_step_def prepare_call_def run_body_def bind_args_def ctx inc_decl_def
        unary_decl_def ty Let_def eval_block_step_def scoped_def eval_expr_step_def literal_u32
        bind_value_def commit_bindings_def catch_return_def read_or_move_def
        alloc_slot_def call_store_simps checked_int_def)
 
 lemma rejects_overflow:
-  assumes ctx: "function_context ge p = Some (ge,[],inc_decl name x i)"
+  assumes ctx: "linked_context ge p = Some (ge,[],inc_decl name x i)"
     and ty: "decl_type ge [] uty = Some uty"
   shows "\<not> validates_entry ge p (value_calls u32_domain) successor (value_spec u32_domain)"
 proof

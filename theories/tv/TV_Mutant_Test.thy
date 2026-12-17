@@ -14,7 +14,7 @@ definition changed_program where
     let ge = build_genv c;
     r \<leftarrow> resolve_crate ge c;
     t \<leftarrow> elaborate_crate ge r;
-    Some (build_genv t) })"
+    Some (linked_genv t) })"
 
 definition env_m where "env_m = the changed_program"
 definition entry_m where

@@ -104,21 +104,21 @@ proof -
       place4 obs bind_v_def pure_v_def emit_def Let_def del: eval_fuel.simps)
 qed
 
-lemma call7: "eval_call 7 = (\<lambda>env p vs. finish_call (eval_call_step 6 (eval_fuel 6) env p vs))"
+lemma call7: "eval_call 7 env p vs = finish_call (eval_call_step 6 (eval_fuel 6) env p [] vs)"
 proof -
   have n: "(7::nat) = Suc 6" by simp
   show ?thesis by (simp only: n eval_call_def eval_fuel.simps eval_step_def evaluator.select_convs)
 qed
 
 theorem is_empty_call:
-  assumes defn: "function_context env path = Some (ge,md,empty_fn f name uid rest)"
+  assumes defn: "linked_context env path = Some (ge,md,empty_fn f name uid rest)"
       and ty: "decl_type ge md owner = Some owner"
       and cp: "\<not> copy_ty ge owner"
       and iv: "intact v" and rel: "list_shape adt nil_id cons_id R xs s F v"
   shows "run_action (eval_call 7 env path [v]) s =
     (ResVal (VBool (xs = [])),(drop_value v s)\<lparr>stack_slots := stack_slots s @ [Dead,Dead]\<rparr>)"
 proof -
-  let ?fr = "enter_scope (empty_frame\<lparr>lexical_module := md\<rparr>) [(uid,param_pos s)]"
+  let ?fr = "\<lparr>variables = [(uid,param_pos s)], lexical_module = md, tenv = []\<rparr>"
   have local: "map_of (variables ?fr) uid = Some (param_pos s)" by simp
   note body = tail_expr[OF rel local, of name rest]
   have e: "enter_block ge md (empty_body name uid rest) = ge"
@@ -129,8 +129,8 @@ proof -
     using parameter_move[OF cp iv, of name uid s] by (simp add: bind_v_def alloc_slot_def)
   have two: "replicate 2 Dead = [Dead,Dead]" by (simp add: numeral_eq_Suc)
   show ?thesis
-    by (simp add: call7 two finish_call_def cleanup_from_def retire_from_def eval_call_step_def defn empty_fn_def ty bind_v_def pure_v_def emit_def
-          catch_return_def e Let_def param alloc_slot_def body[simplified]
+    by (simp add: call7 two finish_call_def cleanup_from_def retire_from_def eval_call_step_def prepare_call_def run_body_def bind_args_def defn empty_fn_def ty bind_v_def pure_v_def emit_def
+          catch_return_def e Let_def param alloc_slot_def body
           del: eval_fuel.simps)
 qed
 
@@ -150,7 +150,7 @@ context
 begin
 
 theorem is_empty_tv:
-  assumes defn: "function_context env path = Some (ge,md,empty_fn f name uid rest)"
+  assumes defn: "linked_context env path = Some (ge,md,empty_fn f name uid rest)"
       and ty: "decl_type ge md owner = Some owner"
       and cp: "\<not> copy_ty ge owner"
       and elem: "wf_rel R"
@@ -177,29 +177,29 @@ interpretation demo: list_layout "[0]" 1 2
 abbreviation demo_t where "demo_t \<equiv> TyAdt (PathRef [0] (Some [0])) []"
 abbreviation demo_fields where "demo_fields et \<equiv> [(Priv,et), (Priv,TyBox demo_t)]"
 definition demo_ge :: "ty \<Rightarrow> genv" where
-  "demo_ge et = build_genv (Crate (SymTab (map source_bytes
+  "demo_ge et = linked_genv (Crate (SymTab (map source_bytes
       [''MyList'', ''MyNil'', ''MyCons'', ''list_is_empty'', ''x0''])) [Module [] [
        IEnum [Derive [DClone]] Pub 0 [] [] [(1,FUnit),(2,FTuple (demo_fields et))],
        IFn (demo.empty_fn 3 4 0 [])]])"
 lemma demo_function:
-  "function_context (demo_ge et) [3] = Some (demo_ge et,[],demo.empty_fn 3 4 0 [])"
-  by (simp add: demo_ge_def function_context_def demo.empty_fn_def Let_def)
+  "linked_context (demo_ge et) [3] = Some (demo_ge et,[],demo.empty_fn 3 4 0 [])"
+  by (simp add: demo_ge_def linked_genv_def linked_context_def function_context_def demo.empty_fn_def Let_def)
 lemma demo_nil: "ctor_sig (demo_ge et) [0,1] = Some (FUnit,[],demo_t)"
-  by (simp add: demo_ge_def ctor_sig_def Let_def)
+  by (simp add: demo_ge_def linked_genv_def ctor_sig_def Let_def)
 
 lemma demo_move: "\<not> copy_ty (demo_ge et) demo_t"
-  by (simp add: demo_ge_def Let_def)
+  by (simp add: demo_ge_def linked_genv_def Let_def)
 lemma demo_decl: "decl_type (demo_ge et) [] demo_t = Some demo_t"
-  by (simp add: decl_type_def resolve_written_primitive_def demo_ge_def Let_def)
+  by (simp add: decl_type_def resolve_written_primitive_def demo_ge_def linked_genv_def Let_def)
 lemma demo_cons:
   assumes prim: "decl_type (demo_ge et) [] et = Some et"
   shows "ctor_sig (demo_ge et) [0,2] = Some (FTuple (demo_fields et),[et,TyBox demo_t],demo_t)"
 proof -
   have nd: "(2::ast_index) \<noteq> 1" by code_simp
   have tab: "map_of (ctor_table (demo_ge et)) [0,2] = Some ([0],FTuple (demo_fields et))"
-    by (simp add: demo_ge_def Let_def nd)
+    by (simp add: demo_ge_def linked_genv_def Let_def nd)
   have bt: "decl_type (demo_ge et) [] (TyBox demo_t) = Some (TyBox demo_t)"
-    by (simp add: decl_type_def resolve_written_primitive_def demo_ge_def Let_def)
+    by (simp add: decl_type_def resolve_written_primitive_def demo_ge_def linked_genv_def Let_def)
   show ?thesis by (simp add: ctor_sig_def tab prim bt)
 qed
 lemma no_shadow:
@@ -209,11 +209,11 @@ lemma no_shadow:
       source_bytes ''list_is_empty'',source_bytes ''x0'']) ''r#bool'' = None"
   by code_simp+
 lemma demo_bool: "decl_type (demo_ge TyBool) [] TyBool = Some TyBool"
-  by (simp add: decl_type_def resolve_written_primitive_def demo_ge_def Let_def
+  by (simp add: decl_type_def resolve_written_primitive_def demo_ge_def linked_genv_def Let_def
     primitive_fallback_known_def no_shadow List.map_filter_def)
 
 lemma demo_box: "decl_type (demo_ge (TyBox TyBool)) [] (TyBox TyBool) = Some (TyBox TyBool)"
-  by (simp add: decl_type_def resolve_written_primitive_def demo_ge_def Let_def
+  by (simp add: decl_type_def resolve_written_primitive_def demo_ge_def linked_genv_def Let_def
     primitive_fallback_known_def no_shadow List.map_filter_def)
 
 lemmas poly_demo = demo.is_empty_tv[unfolded append.simps, OF demo_nil demo_cons demo_function demo_decl demo_move]

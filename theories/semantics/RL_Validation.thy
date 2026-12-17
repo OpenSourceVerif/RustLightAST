@@ -1,5 +1,5 @@
 theory RL_Validation
-  imports RL_Execute RL_Diff_Export
+  imports RL_Diff_Export
 begin
 
 text \<open>The observation is made after the ordinary RustLight call boundary.

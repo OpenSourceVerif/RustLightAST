@@ -32,7 +32,7 @@ definition diff_results :: "integer list \<Rightarrow> integer list list \<Right
      let ge = build_genv c;
      resolved \<leftarrow> resolve_crate ge c;
      typed \<leftarrow> elaborate_crate ge resolved;
-     let runtime = build_genv typed;
+     let runtime = linked_genv typed;
      ty_map_options (\<lambda>name. do { n \<leftarrow> lookup_symbol (symbols runtime) (import_octets name);
        Some (observe (fst (run_action (eval_call 2048 runtime [n] []) empty_memory))) }) names }"
 

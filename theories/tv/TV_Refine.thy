@@ -350,7 +350,7 @@ lemma reaches_finish_call:
   unfolding reaches_def runs_def by (blast intro: finish_call_success)
 
 lemma call_stepI:
-  "reaches (\<lambda>k. eval_call_step k (eval_fuel k) ge p xs) s
+  "reaches (\<lambda>k. eval_call_step k (eval_fuel k) ge p [] xs) s
      (\<lambda>v t. Q v (cleanup_from (length (stack_slots s)) t)) \<Longrightarrow> tv_call_at ge p xs s Q"
   unfolding eval_call_def
   apply (rule reaches_shift)
@@ -367,14 +367,34 @@ lemma tv_lit:
   "literal_val t l = ResVal x \<Longrightarrow> Q x s \<Longrightarrow> tv_expr_at ge fr (Expr (ELit l) (Some t)) s Q"
   by (rule expr_stepI) (simp add: Let_def eval_expr_step_def)
 
+text \<open>For an erased callable, copyability depends on the captured value.
+  The general rule covers that case without concluding a move from the
+  absence of a static Copy guarantee.\<close>
+lemma tv_var_transfer:
+  "map_of (variables fr) uid = Some p \<Longrightarrow> reaches (\<lambda>_. transfer ge t p) s Q \<Longrightarrow>
+   tv_expr_at ge fr (Expr (EVar (Local n uid)) (Some t)) s Q"
+  by (rule expr_stepI) (simp add: Let_def eval_expr_step_def)
+
+lemma transfer_copy:
+  "copy_ty ge t \<Longrightarrow> transfer ge t p = read_place p"
+  by (cases t) (simp_all add: read_or_move_def)
+
+fun moves_by_type where
+  "moves_by_type ge (TyDynFn _ _) = False"
+| "moves_by_type ge t = (\<not> copy_ty ge t)"
+
+lemma transfer_move:
+  "moves_by_type ge t \<Longrightarrow> transfer ge t p = move_place p"
+  by (cases t) (simp_all add: read_or_move_def)
+
 lemma tv_var_copy:
   "map_of (variables fr) uid = Some p \<Longrightarrow> copy_ty ge t \<Longrightarrow> run_action (read_place p) s = (ResVal x,s) \<Longrightarrow>
    Q x s \<Longrightarrow> tv_expr_at ge fr (Expr (EVar (Local n uid)) (Some t)) s Q"
-  by (rule expr_stepI) (simp add: Let_def eval_expr_step_def read_or_move_def reaches_def)
+  by (rule tv_var_transfer, assumption) (simp add: transfer_copy reaches_def)
 lemma tv_var_move:
-  "map_of (variables fr) uid = Some p \<Longrightarrow> \<not>copy_ty ge t \<Longrightarrow> run_action (move_place p) s = (ResVal x,u) \<Longrightarrow>
+  "map_of (variables fr) uid = Some p \<Longrightarrow> moves_by_type ge t \<Longrightarrow> run_action (move_place p) s = (ResVal x,u) \<Longrightarrow>
    Q x u \<Longrightarrow> tv_expr_at ge fr (Expr (EVar (Local n uid)) (Some t)) s Q"
-  by (rule expr_stepI) (auto simp: eval_expr_step_def read_or_move_def reaches_def)
+  by (rule tv_var_transfer, assumption) (auto simp: transfer_move reaches_def)
 
 lemma tv_place_var:
   "map_of (variables fr) uid = Some p \<Longrightarrow> Q p s \<Longrightarrow> tv_place_at ge fr (Expr (EVar (Local n uid)) ann) s Q"
@@ -461,7 +481,7 @@ lemma tv_ctor:
    tv_expr_at ge fr (Expr (ECtor p [] es) (Some ty)) s Q"
   by (rule expr_stepI, simp add: Let_def eval_expr_step_def tv_selectors del: make_ctor.simps, rule reaches_bind, assumption)
 lemma tv_call:
-  "fn_refines ge p Pre Post \<Longrightarrow> tv_expr_at ge fr f s (\<lambda>v t. v = VFunction p \<and>
+  "item_callee ge f \<Longrightarrow> fn_refines ge p Pre Post \<Longrightarrow> tv_expr_at ge fr f s (\<lambda>v t. v = VFunction p \<and>
     tv_args_at ge fr es t (\<lambda>xs u. Pre xs u)) \<Longrightarrow>
    (\<And>xs t v u. Pre xs t \<Longrightarrow> Post xs t v u \<Longrightarrow> Q v u) \<Longrightarrow> tv_expr_at ge fr (Expr (ECall f [] es) (Some ty)) s Q"
   apply (rule expr_stepI, simp add: Let_def eval_expr_step_def tv_selectors, rule reaches_bind)
@@ -498,7 +518,7 @@ lemma tv_borrow_var:
   by (rule expr_stepI, simp add: Let_def eval_expr_step_def tv_selectors, rule reaches_bind, rule tv_place_var, simp_all)
 lemma tv_deref:
   "tv_place_at ge fr e s (\<lambda>p t. \<exists>v q. run_action (read_place p) t = (ResVal v,t) \<and> pointer_place v = Some q \<and>
-    reaches (\<lambda>_. read_or_move ge ty q) t Q) \<Longrightarrow>
+    reaches (\<lambda>_. transfer ge ty q) t Q) \<Longrightarrow>
    tv_expr_at ge fr (Expr (EUnOp OpDeref e) (Some ty)) s Q"
   apply (rule expr_stepI, simp add: Let_def eval_expr_step_def tv_selectors, rule reaches_bind, rule reaches_bind)
   apply (erule reaches_weaken, elim exE conjE, erule reaches_const, simp)
@@ -509,7 +529,7 @@ lemma tv_deref_box_copy:
     at_nat (heap_cells t) h = Some (Alive x) \<and> intact x \<and> Q x t) \<Longrightarrow>
    tv_expr_at ge fr (Expr (EUnOp OpDeref e) (Some ty)) s Q"
   apply (rule tv_deref, erule reaches_weaken)
-  by (fastforce simp: read_or_move_def intro: reaches_const read_heap_root)
+  by (fastforce simp: transfer_copy transfer_move intro: reaches_const read_heap_root)
 
 lemma move_heap_root:
   "at_nat (heap_cells s) h = Some (Alive x) \<Longrightarrow> intact x \<Longrightarrow>
@@ -517,11 +537,11 @@ lemma move_heap_root:
     (ResVal x,s\<lparr>heap_cells := (heap_cells s)[h := Moved]\<rparr>)"
   by (simp add: move_place_def bind_v_def read_heap_root pure_v_def emit_def del: at_nat.simps)
 lemma tv_deref_box_move:
-  "\<not>copy_ty ge ty \<Longrightarrow> tv_place_at ge fr e s (\<lambda>p t. \<exists>h x. run_action (read_place p) t = (ResVal (VBox h),t) \<and>
+  "moves_by_type ge ty \<Longrightarrow> tv_place_at ge fr e s (\<lambda>p t. \<exists>h x. run_action (read_place p) t = (ResVal (VBox h),t) \<and>
     at_nat (heap_cells t) h = Some (Alive x) \<and> intact x \<and> Q x (t\<lparr>heap_cells := (heap_cells t)[h := Moved]\<rparr>)) \<Longrightarrow>
    tv_expr_at ge fr (Expr (EUnOp OpDeref e) (Some ty)) s Q"
   apply (rule tv_deref, erule reaches_weaken)
-  by (fastforce simp: read_or_move_def intro: reaches_const move_heap_root)
+  by (fastforce simp: transfer_copy transfer_move intro: reaches_const move_heap_root)
 
 text \<open>Moving the contents invalidates the root. Keep only dependencies
   that are independent of that root, including its projections.\<close>
@@ -552,7 +572,7 @@ lemma tv_deref_ref_copy:
     run_action (read_place q) t = (ResVal x,t) \<and> Q x t) \<Longrightarrow>
    tv_expr_at ge fr (Expr (EUnOp OpDeref e) (Some ty)) s Q"
   apply (rule tv_deref, erule reaches_weaken)
-  by (fastforce simp: read_or_move_def intro: reaches_const)
+  by (fastforce simp: transfer_copy transfer_move intro: reaches_const)
 
 lemma tv_clone_var:
   assumes lookup: "map_of (variables fr) uid = Some p" and read: "run_action (read_place p) s = (ResVal v,s)"
@@ -575,7 +595,7 @@ text \<open>An rvalue initializer is materialized once. A dereference initialize
 
 fun materializes where
   "materializes (EVar (Local n uid)) = False" | "materializes (EField e f) = False"
-| "materializes (EUnOp OpDeref e) = False" | "materializes node = True"
+| "materializes (EUnOp OpDeref e) = False" | "materializes (EIndex _ _) = False" | "materializes node = True"
 
 lemma tv_place_rvalue:
   assumes "materializes node"
@@ -586,13 +606,13 @@ lemma tv_place_rvalue:
 
 lemma tv_stmt_let_var:
   assumes ty: "typeof_expr e = Some t"
-    and init: "tv_place_at ge fr e s (\<lambda>p u. reaches (\<lambda>_. read_or_move ge t p) u
+    and init: "tv_place_at ge fr e s (\<lambda>p u. reaches (\<lambda>_. transfer ge t p) u
       (\<lambda>v w. reaches (\<lambda>_. alloc_slot (Alive v)) w (\<lambda>q z. Q (enter_scope fr [(uid,q)])
         (end_let (extends_borrow e) (length (stack_slots s)) 1 z))))"
   shows "tv_stmt_at ge fr (SLet (PVar mode (Local n uid)) ann (Some e)) s Q"
 proof -
   have bind: "reaches (\<lambda>k. bind_value k ge (PVar mode (Local n uid)) t p) u B"
-    if "reaches (\<lambda>_. read_or_move ge t p) u (\<lambda>v w. reaches (\<lambda>_. alloc_slot (Alive v)) w (\<lambda>q z. B [(uid,q)] z))"
+    if "reaches (\<lambda>_. transfer ge t p) u (\<lambda>v w. reaches (\<lambda>_. alloc_slot (Alive v)) w (\<lambda>q z. B [(uid,q)] z))"
     for p u B
     apply (rule reaches_shift, simp add: bind_value_def commit_bindings_def)
     apply (rule reaches_bind, rule reaches_bind)
@@ -644,37 +664,46 @@ lemma reaches_catch:
   "reaches A s Q \<Longrightarrow> reaches (\<lambda>k. catch_return (A k)) s Q"
   unfolding reaches_def runs_def catch_return_def by (fastforce split: prod.splits outcome.splits)
 
+fun copies_value where
+  "copies_value ge (TyDynFn _ _) x = callable_copy x"
+| "copies_value ge t x = copy_ty ge t"
+
 definition parameter_memory where
   "parameter_memory ge t x s = s\<lparr>stack_slots := stack_slots s @
-    [if copy_ty ge t then Alive x else Moved, Alive x]\<rparr>"
+    [if copies_value ge t x then Alive x else Moved, Alive x]\<rparr>"
 definition parameter_frame where
   "parameter_frame m uid s = enter_scope (empty_frame\<lparr>lexical_module := m\<rparr>)
      [(uid,Place (StackSlot (Suc (length (stack_slots s)))) [])]"
 
 lemma var_parameter:
-  assumes "intact x" "decl_type ge m typ = Some t"
-  shows "runs (\<lambda>k. list_v (\<lambda>((pat,typ),x). do {
-    t \<leftarrow> require_v (decl_type ge m typ); q \<leftarrow> alloc_slot (Alive x); bind_value k ge pat t q })
-    [((PVar mode (Local n uid),typ),x)]) s
-    [[(uid,Place (StackSlot (Suc (length (stack_slots s)))) [])]] (parameter_memory ge t x s)"
+  assumes "intact x"
+  shows "runs (\<lambda>k. bind_args k ge [(PVar mode (Local n uid),t)] [x]) s
+    [(uid,Place (StackSlot (Suc (length (stack_slots s)))) [])] (parameter_memory ge t x s)"
   apply (rule runs_shift)
-  using assms by (simp add: runs_def bind_value_def commit_bindings_def read_or_move_def
+  using assms by (cases t; simp add: runs_def bind_args_def bind_value_def commit_bindings_def read_or_move_def
     move_place_def read_place_def alloc_slot_def bind_v_def pure_v_def emit_def parameter_memory_def
     list_update_append split: if_splits)
 
+lemma tv_prepared_one:
+  assumes ctx: "prepare_call ge path [] = Some (env,m,[],[(PVar mode (Local n uid),t)],b)"
+    and arg: "intact x"
+    and body: "tv_block_at env (parameter_frame m uid s) b (parameter_memory env t x s)
+      (\<lambda>v u. Q v (cleanup_from (length (stack_slots s)) u))"
+  shows "tv_call_at ge path [x] s Q"
+  apply (rule call_stepI, simp only: eval_call_step_def ctx option.case prod.case run_body_def)
+  apply (rule reaches_catch, rule reaches_bind)
+  apply (rule reaches_from_run)
+   apply (rule var_parameter[OF arg])
+  using body unfolding eval_block_def parameter_frame_def
+  by (simp add: empty_frame_def)
+
 lemma tv_fn_one:
-  assumes ctx: "function_context ge path = Some (env,m,FnDecl attrs vis (FnSig name gs [(PVar mode (Local n uid),typ)] ret ws) b)"
+  assumes ctx: "linked_context ge path = Some (env,m,FnDecl attrs vis (FnSig name [] [(PVar mode (Local n uid),typ)] ret []) b)"
     and ty: "decl_type env m typ = Some t" and arg: "intact x"
     and body: "tv_block_at env (parameter_frame m uid s) b (parameter_memory env t x s)
       (\<lambda>v u. Q v (cleanup_from (length (stack_slots s)) u))"
   shows "tv_call_at ge path [x] s Q"
-  apply (rule call_stepI, simp only: eval_call_step_def ctx option.case prod.case fn_decl.case fn_sig.case
-    list.size nat.simps HOL.refl simp_thms if_False zip_Cons_Cons zip_Nil)
-  apply (rule reaches_bind)
-  apply (rule reaches_from_run)
-   apply (rule var_parameter[OF arg ty])
-  using reaches_catch[OF body] unfolding eval_block_def parameter_frame_def
-  by (simp add: empty_frame_def)
+  by (rule tv_prepared_one[OF _ arg body]) (simp add: prepare_call_def ctx ty)
 
 lemma mono_safe_witness:
   fixes A :: "nat \<Rightarrow> 'a action"

@@ -20,7 +20,7 @@ definition lifetime_run where
     let ge = build_genv c;
     r \<leftarrow> resolve_crate ge c;
     t \<leftarrow> elaborate_crate ge r;
-    let typed = build_genv t;
+    let typed = linked_genv t;
     n \<leftarrow> lookup_symbol (symbols typed) (source_bytes name);
     Some (run_action (eval_call 64 typed [n] args) s) })"
 

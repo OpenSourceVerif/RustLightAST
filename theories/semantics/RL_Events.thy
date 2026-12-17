@@ -63,6 +63,6 @@ definition literal_val :: "ty \<Rightarrow> lit \<Rightarrow> eval_res" where
   | LByte b \<Rightarrow> (if t = TyInt U8 then ResVal (VInt U8 (int (unat (byte_word b)))) else ResStuck)
   | LBool b \<Rightarrow> (if t = TyBool then ResVal (VBool b) else ResStuck)
   | LUnit \<Rightarrow> (if t = TyUnit then ResVal VUnit else ResStuck)
-  | LStr bytes \<Rightarrow> ResVal (VStr bytes) | _ \<Rightarrow> ResStuck)"
+  | LStr bytes \<Rightarrow> ResVal (VStr bytes) | LByteStr bs \<Rightarrow> ResVal (VStr bs) | _ \<Rightarrow> ResStuck)"
 
 end

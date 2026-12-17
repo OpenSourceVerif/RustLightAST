@@ -22,9 +22,9 @@ definition stmt_prefix where
     let ge = build_genv c;
     r \<leftarrow> resolve_crate ge c;
     t \<leftarrow> elaborate_crate ge r;
-    let g = build_genv t;
+    let g = linked_genv t;
     n \<leftarrow> lookup_symbol (symbols g) (source_bytes ''demo'');
-    ctx \<leftarrow> function_context g [n];
+    ctx \<leftarrow> linked_context g [n];
     case ctx of (env,m,FnDecl _ _ _ (Body ss tail)) \<Rightarrow>
       Some (run_action (foldl (\<lambda>acc st. do { fr \<leftarrow> acc; eval_stmt 64 env fr st })
          (pure_v empty_frame) (take k ss)) empty_memory) })"

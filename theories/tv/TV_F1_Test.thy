@@ -13,7 +13,7 @@ definition f1_program where
     let ge = build_genv c;
     r \<leftarrow> resolve_crate ge c;
     t \<leftarrow> elaborate_crate ge r;
-    Some (build_genv t) })"
+    Some (linked_genv t) })"
 
 definition f1_env where "f1_env = the f1_program"
 definition f1_path where
@@ -26,9 +26,9 @@ local_setup \<open>fn lthy =>
   let
     val names = ["add_one", "double_box", "make_pair_box"]
     val paths = map (fn n => @{term f1_path} $ HOLogic.mk_string n) names
-    val lookup = @{term "function_context f1_env"}
+    val lookup = @{term "linked_context f1_env"}
     val decls = HOLogic.dest_list (Code_Evaluation.dynamic_value_strict lthy
-      (@{term "map (\<lambda>p. snd (snd (the (function_context f1_env p))))"} $
+      (@{term "map (\<lambda>p. snd (snd (the (linked_context f1_env p))))"} $
         HOLogic.mk_list @{typ path_id} paths))
     fun equation (path, decl) =
       HOLogic.mk_eq (lookup $ path,
@@ -193,7 +193,7 @@ proof (unfold fn_refines_safe_def, intro allI impI)
       (checked_int U32 (a+1),if checked_int U32 (a+1) = ResPanic then ?u
        else retire_from (length (stack_slots s)) ?u)"
     unfolding xs
-    by (simp add: eval_call_def eval_step_def finish_call_def cleanup_from_def retire_from_def eval_call_step_def add_one_lookup
+    by (simp add: eval_call_def eval_step_def finish_call_def cleanup_from_def retire_from_def eval_call_step_def prepare_call_def run_body_def bind_args_def add_one_lookup
       Let_def eval_block_step_def scoped_def eval_expr_step_def conjunct1[OF parameter_types] literal_one
       bind_value_def commit_bindings_def catch_return_def f1_store_simps checked_int_def split: if_splits)
   show "safe_outcome (\<lambda>v t. u32_rel t {} v (a+1)) r t"
@@ -202,7 +202,7 @@ proof (unfold fn_refines_safe_def, intro allI impI)
 qed
 
 lemma add_one_expression_safe:
-  assumes body: "function_context f1_env (f1_path ''add_one'') =
+  assumes body: "linked_context f1_env (f1_path ''add_one'') =
       Some (ge,m,FnDecl attrs vis sig (Body [] (Some e)))"
   shows "tv_safe ge (parameter_frame m (AstIndex 0) s)
     (\<lambda>t. t = parameter_memory ge (TyInt U32) (VInt U32 a) s) e

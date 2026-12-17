@@ -131,7 +131,7 @@ lemma checked_succ:
   by (simp add: successor_def checked_int_def low_int_def signed_ty_def)
 
 theorem by_value_correct:
-  assumes ctx: "function_context ge p = Some (ge,[],inc_decl name x i)"
+  assumes ctx: "linked_context ge p = Some (ge,[],inc_decl name x i)"
     and ty: "decl_type ge [] uty = Some uty"
   shows "validates_entry ge p (value_calls succ_domain) successor (value_spec succ_domain)"
   apply (rule validates_entryI[OF value_coverage(1)], rule fn_refinementI)
@@ -160,7 +160,7 @@ lemma store_parameter_result:
     caller_frame_def mem_extends_def stack_agrees_on_def nth_list_update)
 
 theorem by_mut_ref_correct:
-  assumes ctx: "function_context ge p = Some (ge,[],bump_decl name x uid)"
+  assumes ctx: "linked_context ge p = Some (ge,[],bump_decl name x uid)"
     and ty: "decl_type ge [] mty = Some mty"
   shows "validates_entry ge p (stack_calls succ_domain) successor (stack_spec succ_domain)"
 proof (rule validates_entryI[OF stack_coverage(1)], rule fn_refinementI)

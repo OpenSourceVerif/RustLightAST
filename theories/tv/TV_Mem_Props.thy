@@ -118,7 +118,7 @@ definition evaluator_mono where
     (\<forall>ge fr e. action_mono (eval_place_at a ge fr e) (eval_place_at next ge fr e)) \<and>
     (\<forall>ge fr b. action_mono (eval_block_at a ge fr b) (eval_block_at next ge fr b)) \<and>
     (\<forall>ge fr st. action_mono (eval_stmt_at a ge fr st) (eval_stmt_at next ge fr st)) \<and>
-    (\<forall>ge p vs. action_mono (eval_call_at a ge p vs) (eval_call_at next ge p vs)) \<and>
+    (\<forall>ge p ts vs. action_mono (eval_call_at a ge p ts vs) (eval_call_at next ge p ts vs)) \<and>
     (\<forall>ge fr p t arms. action_mono (eval_arms_at a ge fr p t arms) (eval_arms_at next ge fr p t arms))"
 
 lemma evaluator_mono_expr[tv_struct]: "evaluator_mono a next \<Longrightarrow> action_mono (eval_expr_at a ge fr e) (eval_expr_at next ge fr e)"
@@ -133,18 +133,54 @@ lemma evaluator_mono_block[tv_struct]: "evaluator_mono a next \<Longrightarrow> 
 lemma evaluator_mono_stmt[tv_struct]: "evaluator_mono a next \<Longrightarrow> action_mono (eval_stmt_at a ge fr st) (eval_stmt_at next ge fr st)"
   by (simp add: evaluator_mono_def)
 
-lemma evaluator_mono_call[tv_struct]: "evaluator_mono a next \<Longrightarrow> action_mono (eval_call_at a ge p vs) (eval_call_at next ge p vs)"
+lemma evaluator_mono_call[tv_struct]: "evaluator_mono a next \<Longrightarrow> action_mono (eval_call_at a ge p ts vs) (eval_call_at next ge p ts vs)"
   by (simp add: evaluator_mono_def)
 
 lemma evaluator_mono_arms[tv_struct]: "evaluator_mono a next \<Longrightarrow> action_mono (eval_arms_at a ge fr p t arms) (eval_arms_at next ge fr p t arms)"
   by (simp add: evaluator_mono_def)
 
 
+lemma callable_step:
+  "callable_place (Suc k) p = (do { v \<leftarrow> read_place p;
+     case pointer_place v of None \<Rightarrow> pure_v (p,v) | Some q \<Rightarrow> callable_place k q })"
+  by (subst callable_place.simps) simp
+
+lemma callable_mono[tv_struct]:
+  "k \<le> l \<Longrightarrow> action_mono (callable_place k p) (callable_place l p)"
+  apply (induction k l arbitrary: p rule: fuel_pair_induct)
+   apply (simp add: timeout_mono)
+  unfolding callable_step by action_structure
+
+lemma loop_mono[tv_struct]:
+  "action_mono a b \<Longrightarrow> action_mono c d \<Longrightarrow> action_mono (run_loop_body a c) (run_loop_body b d)"
+  unfolding action_mono_def run_loop_body_def
+  by (fastforce split: prod.splits outcome.splits rval.splits)
+
+lemma conditions_mono[tv_struct]:
+  assumes fuel: "k \<le> l" and ev: "evaluator_mono a b"
+  shows "action_mono (run_conditions k a ge fr cs) (run_conditions l b ge fr cs)"
+proof (induction cs arbitrary: fr)
+  case Nil show ?case by (simp add: action_mono_refl)
+next
+  case (Cons x cs)
+  show ?case using Cons.IH fuel ev
+    by (cases x, simp only: run_conditions.simps, action_structure)
+qed
+
+lemma args_mono[tv_struct]:
+  "k \<le> l \<Longrightarrow> action_mono (bind_args k ge ps xs) (bind_args l ge ps xs)"
+  unfolding bind_args_def case_prod_beta by action_structure
+
+lemma body_mono[tv_struct]:
+  "k \<le> l \<Longrightarrow> evaluator_mono a b \<Longrightarrow>
+   action_mono (run_body k a ge m theta ps block xs) (run_body l b ge m theta ps block xs)"
+  unfolding run_body_def case_prod_beta Let_def by action_structure
+
 lemma eval_fuel_mono:
   "k \<le> l \<Longrightarrow> evaluator_mono (eval_fuel k) (eval_fuel l)"
 proof (induction k l rule: fuel_pair_induct)
   case (zero l)
-  show ?case by (simp add: evaluator_mono_def timeout_mono)
+  show ?case by (simp add: evaluator_mono_def timeout_evaluator_def timeout_mono)
 next
   case (step k l)
   show ?case
@@ -152,6 +188,7 @@ next
     apply (intro conjI allI)
     unfolding eval_step_def evaluator.select_convs
       eval_expr_step_def eval_place_step_def eval_block_step_def eval_stmt_step_def eval_call_step_def eval_arms_step_def
+      eval_path_def checked_index_place_def apply_value_def invoke_method_def
     apply (simp_all only: Let_def case_prod_beta)
     using step by action_structure
 qed
@@ -344,7 +381,7 @@ definition evaluator_preserves where
     (\<forall>ge fr e. preserves M (eval_place_at ev ge fr e)) \<and>
     (\<forall>ge fr b. preserves M (eval_block_at ev ge fr b)) \<and>
     (\<forall>ge fr st. preserves M (eval_stmt_at ev ge fr st)) \<and>
-    (\<forall>ge p vs. preserves M (eval_call_at ev ge p vs)) \<and>
+    (\<forall>ge p ts vs. preserves M (eval_call_at ev ge p ts vs)) \<and>
     (\<forall>ge fr p t arms. preserves M (eval_arms_at ev ge fr p t arms))"
 
 abbreviation evaluator_extends where
@@ -360,7 +397,7 @@ lemma extends_block_at[tv_struct]: "evaluator_preserves M ev \<Longrightarrow> p
   by (simp add: evaluator_preserves_def)
 lemma extends_stmt_at[tv_struct]: "evaluator_preserves M ev \<Longrightarrow> preserves M (eval_stmt_at ev ge fr st)"
   by (simp add: evaluator_preserves_def)
-lemma extends_call_at[tv_struct]: "evaluator_preserves M ev \<Longrightarrow> preserves M (eval_call_at ev ge p vs)"
+lemma extends_call_at[tv_struct]: "evaluator_preserves M ev \<Longrightarrow> preserves M (eval_call_at ev ge p ts vs)"
   by (simp add: evaluator_preserves_def)
 lemma extends_arms_at[tv_struct]: "evaluator_preserves M ev \<Longrightarrow> preserves M (eval_arms_at ev ge fr p t arms)"
   by (simp add: evaluator_preserves_def)
@@ -423,6 +460,9 @@ lemma preserve_pattern[tv_struct]: "preserves M (match_pattern_with k ge mode pa
   by (induction k arbitrary: mode pat t p) (simp only: match_pattern_with.simps Let_def; action_structure)+
 lemma preserve_guards[tv_struct]: "preserves M (guard_env bs)"
   unfolding guard_env_def by action_structure
+lemma preserve_transfer[tv_struct]: "preserves M (transfer ge t p)"
+  by (cases t) (simp only: transfer.simps move_place_def; action_structure)+
+
 lemma preserve_commit[tv_struct]: "preserves M (commit_bindings ge plan)"
   unfolding commit_bindings_def by action_structure
 lemma preserve_binding[tv_struct]: "preserves M (bind_value k ge pat t p)"
@@ -430,10 +470,49 @@ lemma preserve_binding[tv_struct]: "preserves M (bind_value k ge pat t p)"
 lemma preserve_ctor[tv_struct]: "preserves M (make_ctor ge p xs)"
   by (simp only: make_ctor.simps; action_structure)
 
+lemma preserve_capture[tv_struct]: "preserves M (closure_value ge fr mv args rt body)"
+  unfolding closure_value_def Let_def case_prod_beta by action_structure
+
+lemma preserve_call_place[tv_struct]: "preserves M (callable_place k p)"
+  apply (induction k arbitrary: p)
+   apply (simp add: primitives)
+  unfolding callable_step by action_structure
+
+lemma preserve_loop[tv_struct]:
+  assumes "preserves M body" "preserves M again"
+  shows "preserves M (run_loop_body body again)"
+proof (unfold preserves_def, intro allI)
+  fix s
+  obtain r t where eq: "run_action body s = (r,t)" by fastforce
+  have st: "M s t" using assms(1)[unfolded preserves_def, rule_format, of s] by (simp add: eq)
+  have step: "M s (snd (run_action again t))"
+    by (rule trans[OF st]) (use assms(2) in \<open>simp add: preserves_def\<close>)
+  show "M s (snd (run_action (run_loop_body body again) s))"
+    by (cases r) (auto simp: run_loop_body_def eq st step split: rval.splits)
+qed
+
+lemma preserve_conditions[tv_struct]:
+  assumes ev: "evaluator_preserves M a"
+  shows "preserves M (run_conditions k a ge fr cs)"
+proof (induction cs arbitrary: fr)
+  case Nil show ?case by (simp add: primitives)
+next
+  case (Cons x cs)
+  show ?case using Cons.IH ev
+    by (cases x, simp only: run_conditions.simps, action_structure)
+qed
+
+lemma preserve_args[tv_struct]: "preserves M (bind_args k ge ps xs)"
+  unfolding bind_args_def case_prod_beta by action_structure
+
+lemma preserve_body[tv_struct]:
+  "evaluator_preserves M a \<Longrightarrow> preserves M (run_body k a ge m theta ps block xs)"
+  unfolding run_body_def case_prod_beta Let_def by action_structure
+
 lemma eval_fuel_preserves: "evaluator_preserves M (eval_fuel k)"
 proof (induction k)
   case 0
-  show ?case by (simp add: evaluator_preserves_def primitives)
+  show ?case by (simp add: evaluator_preserves_def timeout_evaluator_def primitives)
 next
   case (Suc k)
   show ?case
@@ -441,6 +520,7 @@ next
     apply (intro conjI allI)
     unfolding eval_step_def evaluator.select_convs
       eval_expr_step_def eval_place_step_def eval_block_step_def eval_stmt_step_def eval_call_step_def eval_arms_step_def
+      eval_path_def checked_index_place_def apply_value_def invoke_method_def
     apply (simp_all only: Let_def case_prod_beta)
     using Suc by action_structure
 qed

@@ -85,7 +85,7 @@ proof -
 qed
 
 theorem by_place_correct:
-  assumes ctx: "function_context ge p = Some (ge,[],bump_decl name x uid)"
+  assumes ctx: "linked_context ge p = Some (ge,[],bump_decl name x uid)"
     and ty: "decl_type ge [] mty = Some mty"
   shows "validates_entry ge p (place_calls succ_domain) successor (place_spec succ_domain)"
 proof (rule validates_entryI[OF place_coverage(1)], rule fn_refinementI)
