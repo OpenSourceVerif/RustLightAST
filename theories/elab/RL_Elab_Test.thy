@@ -258,7 +258,7 @@ local
       val _ = if length labels = length results then () else error ("Could not parse " ^ relative);
     in ListPair.appEq (fn (label, ok) => if ok then () else error (relative ^ ": " ^ label)) (labels, results) end;
 in
-  val _ = check false "../../experiments/bench_l0";
+  val _ = check false "fixtures/bench_l0";
   val _ = check true "../../../RustLightOA/tests/fixtures/integrated_tree";
 end
 \<close>

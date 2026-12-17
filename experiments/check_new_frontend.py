@@ -133,7 +133,7 @@ def main():
         unit_packages.append((name, package))
 
     corpus = [
-        ("bench_l0", REPO / "experiments/bench_l0"),
+        ("bench_l0", REPO / "theories/elab/fixtures/bench_l0"),
         *((name, FIXTURES / name) for name in ("integrated_tree", "last_use", "borrow_calls", "mut_chains")),
         *unit_packages,
         *((path.name, path.resolve()) for path in args.package),
