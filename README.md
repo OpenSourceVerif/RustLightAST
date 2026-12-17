@@ -1,5 +1,7 @@
 # RustLightAST
 
+Changing the AST, parser or printer? Follow the [pre-PR workflow for contributors and agents](AST_WORKFLOW.md).
+
 On rustlight-theories, the root Cargo package is the Stage 2 optimized
 frontend (R1). Normal builds use [src/ast.rs](src/ast.rs) and the matching
 [parser](src/parser.rs), [printer](src/printer.rs) and [utilities](src/util.rs).

@@ -1,5 +1,7 @@
 # RustLight frontend release
 
+For changes to the Isabelle theories, use the [AST and parser/printer PR workflow](AST_WORKFLOW.md) to verify your working tree before publishing.
+
 Use RustLightAST/rustlight-theories beside Isabelle2Rust/refactor/stage2
 and RustLightOA/main. The old hand-written RustModule API lives on
 RustLightAST/main for the baseline optimizer and standalone RustLightOA.
