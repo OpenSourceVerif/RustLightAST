@@ -55,7 +55,8 @@ def run(src, dest, paths):
     with (dest / "src/lib.rs").open("a") as lib:
         lib.write(SUPPORT)
     (dest / "src/main.rs").write_text(probe)
-    return subprocess.check_output(["cargo", "+1.94.0", "run", "--quiet", "--manifest-path",
+    return subprocess.check_output(["cargo", "+1.94.0", "run", "--quiet", "--target-dir",
+                                    dest / "target", "--manifest-path",
                                     dest / "Cargo.toml", "--", *paths]).splitlines()
 
 

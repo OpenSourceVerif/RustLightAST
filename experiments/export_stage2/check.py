@@ -32,7 +32,8 @@ def test_package(package, env):
         ],
         env,
     )
-    run([*CARGO, "test", "--locked", "--manifest-path", manifest], env)
+    run([*CARGO, "test", "--locked", "--target-dir", package / "target",
+         "--manifest-path", manifest], env)
 
 
 def main():
