@@ -94,6 +94,6 @@ export no_proxy=localhost,127.0.0.1,::1
   -o quick_and_dirty=false -o threads=4 RustLight_TV
 ```
 
-会话检查 [TV_Audit](TV_Audit.thy) 中列出的 108 条符号事实和 15 条具体输入事实。前者要求无 oracle，后者只允许 `Code_Generator.holds_by_evaluation`。源码解析、具体方法查找和错误程序的具体执行部分使用代码求值。测试数据类型关闭了未使用的 Quickcheck 全枚举和 narrowing 生成器，避免它们自动引入带 `skip_proof` 的辅助等式。
+2026-12-17 在 ZJULab 复核， [TV_Audit](TV_Audit.thy) 检查了 149 条符号事实和 28 条具体输入事实。前者要求无 oracle，后者只允许 `Code_Generator.holds_by_evaluation`。源码解析、具体方法查找和错误程序的具体执行部分使用代码求值。测试数据类型关闭了未使用的 Quickcheck 全枚举和 narrowing 生成器，避免它们自动引入带 `skip_proof` 的辅助等式。
 
 这些结论相对于当前 RustLight 解释器、给定的对应关系和域。本轮没有证明整个解释器与 rustc 等价，也没有验证整个翻译器对所有源程序都正确。
