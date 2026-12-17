@@ -1,30 +1,19 @@
 # RustLightAST
 
-A lightweight Rust subset AST, source parser, and printer in one crate.
-
-```toml
-[dependencies]
-rustlightast = { path = "../RustLightAST" }
-```
+On rustlight-theories, the root Cargo package is the Stage 1 export.
+See [EXPORT.md](EXPORT.md) for reproduction, layout and comparison commands.
+For Isabelle2Rust/main or RustLightOA/main, use RustLightAST/main instead.
 
 ```rust
-use rustlightast::{parse_rust_source, RustCodeGenerator};
+use isabelle_exported::{Bytes::List, ast::Module, parser::parse_module,
+    printer::print_module, util::initial_symtab, RustLight::Option};
 
-fn main() -> Result<(), rustlightast::ParseError> {
-    let module = parse_rust_source("fn identity(x: u32) -> u32 { x }", "example")?;
-    println!("{}", RustCodeGenerator::new().generate_module_code(&module));
-    Ok(())
+let input = List::from_source(b"fn id(x: bool) -> bool { x }");
+if let Option::Some((symbols, tree)) = parse_module(initial_symtab(), input) {
+    let tree: Module = tree;
+    let bytes = print_module(symbols, tree);
 }
 ```
-
-- `rustlight_ast` defines the syntax tree.
-- `rustlight_parser` converts supported Rust source into that tree.
-- `rustlight_print` renders the tree as Rust source.
-
-`parse_rust_type_facts` extracts declarations and signatures for analysis,
-with function bodies omitted. Unsupported parser syntax returns `ParseError`.
-
-Run tests with `cargo test --all-targets --locked`.
 
 ## Export the Isabelle RustLight theories
 
