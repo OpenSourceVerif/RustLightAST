@@ -1,4 +1,4 @@
-session RustLight_Stage2_Experiment = RustLight_Syntax +
+session RustLight_Stage2_Experiment = RustLight_Export_Common +
   options [timeout = 600, quick_and_dirty = false]
   theories RL_Stage2_Export
   export_files (in "target/stage1") [2]

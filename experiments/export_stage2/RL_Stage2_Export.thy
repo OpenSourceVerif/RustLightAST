@@ -1,5 +1,5 @@
 theory RL_Stage2_Export
-  imports "RustLight_Syntax.RL_Syntax_Test" "Rust.Rust_BigInt_WordU128_Setup"
+  imports "RustLight_Syntax.RL_Syntax_Test" "RustLight_Export_Common.RustLight_Export_Setup"
 begin
 
 definition syntax_gate_holds :: bool where

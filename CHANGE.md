@@ -1,5 +1,16 @@
 # RustLight change history
 
+## 2026-12-17 — Consolidate Isabelle checks under experiments
+
+- Replace `prototype/check.sh` and `prototype/check_frontend.py` with
+  `python3 experiments/check_new_frontend.py --stage2`. Omit `--stage2` for
+  the Stage 1 frontend alone.
+- Run `python3 experiments/export_stage2/check.py` for the former
+  `prototype/check.py` syntax check. Its session now uses the frontend's
+  byte and index representations. The two syntax assertions are unchanged.
+- Move the shared `bench_l0` input to `theories/elab/fixtures/` so the
+  semantics session can run independently of the experiment scripts.
+
 ## 2026-12-04 — Preserve enum qualifiers in generated Rust
 
 - Represent the generic qualifier in paths such as `List::<A>::Nil` in patterns and expressions. Parsing and printing retain the position and values of the type arguments. The monomorphic evaluator continues to reject these generic forms.
