@@ -1,0 +1,61 @@
+theory TV_Audit
+  imports TV_Contract_Test TV_F1_Test TV_Generic_Test TV_Marker_Test
+    TV_Mutant_Test TV_Trait_Test TV_Tree_Test TV_Scope_Test TV_Execute_Props
+begin
+
+section \<open>Proof dependency regression\<close>
+
+text \<open>Source fixtures are allowed to use code evaluation. Symbolic rules
+  and their algebraic tests must be independent of that oracle.\<close>
+
+ML \<open>
+local
+  val symbolic = @{thms
+    execute_mono execute_determinate execute_grows execute_keeps_dead execute_keeps_heap_dead
+    instance_reaches_iff instance_new_slots_dead
+    live_allocated writable_root_live readable_live writable_live replace_root_iff
+    readable_iff writable_iff read_denied write_denied move_denied replace_at_defined updated_root other_root
+    replace_root_extends place_calls_unchanged parameter_writable
+    cleanup_from_scope scope_at cleanup_shape moved_cleanup move_then_cleanup
+    drop_shape drop_no_owners drop_stack dead_heap_access release_dead
+    clone_rc_increments drop_rc_shared drop_rc_decrements last_owner_frees
+    tv_assign cleanup_preserves_rep drop_frame cleanup_frame cleanup_heap_dead eval_call_keeps_heap_dead
+    reaches_scope tv_block_cons tv_block_nil tv_stmt_let_var tv_stmt_expr tv_arm_hit
+    dead_access moved_access allocation_preserves_dead retire_shape retire_before retire_after
+    retired_root retired_unreadable finish_call_success finish_call_other finish_callE
+    successful_call new_slots_dead retire_observation call_dependencies represented_after_call
+    no_local_reference eval_fuel_keeps_dead eval_call_keeps_dead runs_call_stack
+    runs_represented_after_call tv_fn_one eval_call_mono eval_call_extends retire_writes_only
+    validated_all_interpretations validated_call validate_by_spec
+    fn_refinement_fuel fn_refinement_partial partial_refinement_observation
+    fn_refinement_observation validated_dispatch missing_instance
+    wf_rel_list unique_rel_list flag_layout.wf_rel_tree flag_layout.unique_rel_tree
+    wf_struct wf_tuple wf_ctor resource_join list_resources_ok
+    flag_layout.owned_siblings flag_layout.owned_tree_frame
+    copy_spec_iff primitive_comparisons clone_box clone_pair clone_box_rc clone_shared
+    total_clone_partial clone_val_refines moved_box_contents write_effect frame_disjoint_write
+    heap_unchanged_is_insufficient shared_clone_not_fresh shared_resource_pair
+    sibling_loans overlapping_loan_rejected place_coverage by_place_correct
+    by_value_correct by_mut_ref_correct countdown_correct bool_tv box_bool_tv
+    of_bool_total nat_implements swapped_rejected panic_rejected collapsed_cannot_refine
+    reject_erased_certificate reject_vacuous_certificate
+    rejects_overflow rejects_empty_input rejects_wrong_calling_convention}
+  val concrete = @{thms bump_actual keep_actual nested_actual leak_actual
+    field_borrow_boundary rc_move_boundary demo_return nested_block_boundary extended_borrow_boundary
+    mixed_temp_boundary extended_borrow_result overwrite_owns partial_transfer rc_in_flight discarded_box nested_early_return deep_release
+    inc_concrete bump_concrete count_concrete field_call
+    make_pair_box_validated rejects_plus_two rejects_no_write rejects_bad_base rejects_panic
+    original_violates_marker fixed_passes_marker}
+  fun check ths =
+    if Thm_Deps.has_skip_proof ths then error "Skipped TV proof"
+    else if exists (fn th => not (null (Thm.hyps_of th))) ths then error "Undischarged TV hypothesis"
+    else map (fn ((name,_),_) => name) (Thm_Deps.all_oracles ths) |> distinct (op =)
+  val _ = if null (check symbolic) then () else error "Unexpected oracle in symbolic TV proofs"
+  val _ = if forall (fn n => n = "Code_Generator.holds_by_evaluation") (check concrete)
+          then () else error "Unexpected oracle in a TV fixture"
+  val _ = writeln ("TV proof checks passed: " ^ string_of_int (length symbolic) ^
+                   " symbolic facts, " ^ string_of_int (length concrete) ^ " fixture facts")
+in end
+\<close>
+
+end

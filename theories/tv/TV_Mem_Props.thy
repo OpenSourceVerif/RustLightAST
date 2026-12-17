@@ -1,5 +1,5 @@
 theory TV_Mem_Props
-  imports RustLight_Semantics.RL_Semantics
+  imports RustLight_Semantics.RL_Cleanup_Props
 begin
 
 section \<open>Fuel and sequential composition\<close>
@@ -35,6 +35,16 @@ lemma first_plan_mono[tv_struct]:
 
 lemma catch_return_mono[tv_struct]: "action_mono a b \<Longrightarrow> action_mono (catch_return a) (catch_return b)"
   unfolding action_mono_def catch_return_def
+  by (fastforce split: prod.splits outcome.splits)
+
+lemma scoped_mono[tv_struct]:
+  "action_mono a b \<Longrightarrow> action_mono (scoped close a) (scoped close b)"
+  unfolding action_mono_def scoped_def Let_def
+  by (fastforce split: prod.splits outcome.splits)
+
+lemma finish_call_mono[tv_struct]:
+  "action_mono a b \<Longrightarrow> action_mono (finish_call a) (finish_call b)"
+  unfolding action_mono_def finish_call_def
   by (fastforce split: prod.splits outcome.splits)
 
 lemma fuel_pair_induct[consumes 1, case_names zero step]:
@@ -92,10 +102,10 @@ lemma auto_field_mono[tv_struct]:
   by (action_structure Suc_le_mono[THEN iffD2])
 
 lemma match_pattern_mono[tv_struct]:
-  "k \<le> l \<Longrightarrow> action_mono (match_pattern k ge pat t p) (match_pattern l ge pat t p)"
-  apply (induction k l arbitrary: pat t p rule: fuel_pair_induct)
-   apply (simp only: match_pattern.simps timeout_mono)
-  apply (simp only: match_pattern.simps Let_def case_prod_beta)
+  "k \<le> l \<Longrightarrow> action_mono (match_pattern_with k ge mode pat t p) (match_pattern_with l ge mode pat t p)"
+  apply (induction k l arbitrary: mode pat t p rule: fuel_pair_induct)
+   apply (simp only: match_pattern_with.simps timeout_mono)
+  apply (simp only: match_pattern_with.simps Let_def case_prod_beta)
   by (action_structure Suc_le_mono[THEN iffD2])
 
 lemma bind_value_mono[tv_struct]:
@@ -168,6 +178,9 @@ section \<open>Memory extension and local frames\<close>
 
 definition mem_extends :: "memory \<Rightarrow> memory \<Rightarrow> bool" where
   "mem_extends s t \<longleftrightarrow> length (stack_slots s) \<le> length (stack_slots t) \<and> length (heap_cells s) \<le> length (heap_cells t)"
+
+text \<open>These bounds concern allocated indices, including retired ones.
+  Readability is required separately by valid_footprint.\<close>
 definition valid_stack :: "memory \<Rightarrow> slot_id set \<Rightarrow> bool" where
   "valid_stack s S \<longleftrightarrow> (\<forall>i\<in>S. i < length (stack_slots s))"
 definition valid_heap :: "memory \<Rightarrow> heap_id set \<Rightarrow> bool" where
@@ -268,7 +281,7 @@ lemma write_place_frame:
   if "case a of StackSlot i \<Rightarrow> i \<notin> S | HeapCell h \<Rightarrow> h \<notin> H"
   using that by (cases a)
     (auto simp: preserves_def mem_extends_def stack_agrees_on_def heap_agrees_on_def
-      nth_list_update split: option.splits)
+      nth_list_update split: option.splits if_splits)
 
 lemma move_place_frame:
   assumes "case a of StackSlot i \<Rightarrow> i \<notin> S | HeapCell h \<Rightarrow> h \<notin> H"
@@ -286,83 +299,238 @@ interpretation clone_frame: memory_preorder clone_frame
   by unfold_locales (auto simp: clone_frame_def)
 lemma alloc_heap_clone_frame: "preserves clone_frame (alloc_heap x)"
   by (auto simp: preserves_def clone_frame_def alloc_heap_def)
+lemma retain_rc_frame: "preserves clone_frame (retain_rc h)"
+  by (auto simp: preserves_def clone_frame_def retain_rc_def split: option.splits slot_state.splits)
 lemma clone_val_frame:
   "preserves clone_frame (clone_val k v)"
   apply (induction k arbitrary: v)
    apply (simp only: clone_val.simps clone_frame.primitives)
   apply (simp only: clone_val.simps)
-  by (action_structure clone_frame.primitives clone_frame.bind clone_frame.list clone_frame.conditional alloc_heap_clone_frame)
+  by (action_structure clone_frame.primitives clone_frame.bind clone_frame.list clone_frame.conditional alloc_heap_clone_frame retain_rc_frame)
 
 lemma clone_frame_agrees:
   "clone_frame s t \<Longrightarrow> valid_heap s H \<Longrightarrow>
    mem_extends s t \<and> stack_agrees_on UNIV s t \<and> heap_agrees_on H s t"
   by (auto simp: clone_frame_def valid_heap_def mem_extends_def stack_agrees_on_def heap_agrees_on_def nth_append)
 
-interpretation growth: memory_preorder mem_extends
-  by unfold_locales (auto intro: mem_extends_trans)
-lemmas [tv_struct] = growth.primitives growth.bind growth.list growth.catch growth.first growth.conditional
+lemma retire_extends[simp]:
+  "mem_extends s (retire_from n t) \<longleftrightarrow> mem_extends s t"
+  by (simp add: mem_extends_def retire_shape)
 
-lemma growth_alloc[tv_struct]: "preserves mem_extends (alloc_heap x)" "preserves mem_extends (alloc_slot v)"
-  by (simp_all add: preserves_def mem_extends_def alloc_heap_def alloc_slot_def)
+text \<open>Stack growth alone does not preclude reviving an old index.
+  Prove both properties using the same induction on the evaluator.\<close>
 
-lemma growth_write[tv_struct]: "preserves mem_extends (write_place p v)"
-proof -
-  obtain a path where p: "p = Place a path" by (cases p) simp
-  show ?thesis unfolding p by (cases a) (auto simp: preserves_def mem_extends_def split: option.split)
+definition keeps_dead where
+  "keeps_dead s t \<longleftrightarrow> (\<forall>i. at_nat (stack_slots s) i = Some Dead \<longrightarrow>
+                                    at_nat (stack_slots t) i = Some Dead)"
+
+lemma retire_keeps_dead: "keeps_dead s (retire_from n s)"
+proof (unfold keeps_dead_def, intro allI impI)
+  fix i assume d: "at_nat (stack_slots s) i = Some Dead"
+  show "at_nat (stack_slots (retire_from n s)) i = Some Dead"
+  proof (cases "i < n")
+    case True
+    then show ?thesis by (simp add: d retire_before del: at_nat.simps)
+  next
+    case False
+    have "i < length (stack_slots s)" using d by (auto split: if_splits)
+    with False show ?thesis by (simp add: retire_after del: at_nat.simps)
+  qed
 qed
-lemma growth_read_or_move[tv_struct]: "preserves mem_extends (read_or_move ge t p)"
-  unfolding read_or_move_def move_place_def by action_structure
-lemma growth_clone[tv_struct]: "preserves mem_extends (clone_val k v)"
-  unfolding preserves_def by (intro allI; use clone_val_frame[of k v, unfolded preserves_def, rule_format] in \<open>metis clone_frame_agrees valid_heap_def empty_iff\<close>)
 
-lemma growth_receiver[tv_struct]: "preserves mem_extends (clone_receiver k u t v)"
+definition evaluator_preserves where
+  "evaluator_preserves M ev \<longleftrightarrow>
+    (\<forall>ge fr e. preserves M (eval_expr_at ev ge fr e)) \<and>
+    (\<forall>ge fr e. preserves M (eval_place_at ev ge fr e)) \<and>
+    (\<forall>ge fr b. preserves M (eval_block_at ev ge fr b)) \<and>
+    (\<forall>ge fr st. preserves M (eval_stmt_at ev ge fr st)) \<and>
+    (\<forall>ge p vs. preserves M (eval_call_at ev ge p vs)) \<and>
+    (\<forall>ge fr p t arms. preserves M (eval_arms_at ev ge fr p t arms))"
+
+abbreviation evaluator_extends where
+  "evaluator_extends \<equiv> evaluator_preserves mem_extends"
+
+lemmas evaluator_extends_def = evaluator_preserves_def[where M=mem_extends]
+
+lemma extends_expr_at[tv_struct]: "evaluator_preserves M ev \<Longrightarrow> preserves M (eval_expr_at ev ge fr e)"
+  by (simp add: evaluator_preserves_def)
+lemma extends_place_at[tv_struct]: "evaluator_preserves M ev \<Longrightarrow> preserves M (eval_place_at ev ge fr e)"
+  by (simp add: evaluator_preserves_def)
+lemma extends_block_at[tv_struct]: "evaluator_preserves M ev \<Longrightarrow> preserves M (eval_block_at ev ge fr b)"
+  by (simp add: evaluator_preserves_def)
+lemma extends_stmt_at[tv_struct]: "evaluator_preserves M ev \<Longrightarrow> preserves M (eval_stmt_at ev ge fr st)"
+  by (simp add: evaluator_preserves_def)
+lemma extends_call_at[tv_struct]: "evaluator_preserves M ev \<Longrightarrow> preserves M (eval_call_at ev ge p vs)"
+  by (simp add: evaluator_preserves_def)
+lemma extends_arms_at[tv_struct]: "evaluator_preserves M ev \<Longrightarrow> preserves M (eval_arms_at ev ge fr p t arms)"
+  by (simp add: evaluator_preserves_def)
+
+locale evaluator_invariant = memory_preorder M for M +
+  assumes alloc_heap_ok: "\<And>x. preserves M (alloc_heap x)"
+    and alloc_slot_ok: "\<And>v. preserves M (alloc_slot v)"
+    and write_ok: "\<And>p v. preserves M (write_place p v)"
+    and clone_ok: "\<And>s t. clone_frame s t \<Longrightarrow> M s t"
+    and cleanup_ok: "\<And>n t. M t (cleanup_from n t)"
+    and let_ok: "\<And>ext n b t. M t (end_let ext n b t)"
+    and drop_ok: "\<And>v t. M t (drop_value v t)"
+begin
+
+lemmas [tv_struct] = primitives bind list catch first conditional alloc_heap_ok alloc_slot_ok write_ok
+
+lemma preserve_finish_call[tv_struct]:
+  assumes "preserves M a"
+  shows "preserves M (finish_call a)"
+proof (unfold preserves_def, intro allI)
+  fix s
+  obtain r t where run: "run_action a s = (r,t)" by fastforce
+  have step: "M s t" using assms[unfolded preserves_def, rule_format, of s] by (simp add: run)
+  show "M s (snd (run_action (finish_call a) s))"
+    by (cases r) (simp_all add: finish_call_def run step trans[OF step cleanup_ok])
+qed
+
+lemma preserve_scoped:
+  assumes "preserves M a" "\<And>n x t. M t (close n x t)"
+  shows "preserves M (scoped close a)"
+proof (unfold preserves_def, intro allI)
+  fix s
+  obtain r t where run: "run_action a s = (r,t)" by fastforce
+  have step: "M s t" using assms(1)[unfolded preserves_def, rule_format, of s] by (simp add: run)
+  show "M s (snd (run_action (scoped close a) s))"
+    by (cases r) (simp_all add: scoped_def Let_def run step trans[OF step cleanup_ok] trans[OF step assms(2)])
+qed
+
+lemma preserve_scope[tv_struct]:
+  "preserves M a \<Longrightarrow> preserves M (local_scope a)"
+  "preserves M b \<Longrightarrow> preserves M (scoped (\<lambda>n bs. end_let ext n (length bs)) b)"
+  by (rule preserve_scoped; simp add: cleanup_ok let_ok)+
+
+lemma preserve_discard[tv_struct]: "preserves M (discard v)"
+  by (simp add: preserves_def discard_def drop_ok)
+
+lemma preserve_assignment[tv_struct]: "preserves M (assign_place p v)"
+  unfolding assign_place_def by action_structure
+
+lemma preserve_clone[tv_struct]: "preserves M (clone_val k v)"
+  using clone_val_frame[of k v] unfolding preserves_def by (blast intro: clone_ok)
+
+lemma preserve_read_or_move[tv_struct]: "preserves M (read_or_move ge t p)"
+  unfolding read_or_move_def move_place_def by action_structure
+lemma preserve_receiver[tv_struct]: "preserves M (clone_receiver k u t v)"
   by (induction k arbitrary: u v) (simp only: clone_receiver.simps; action_structure)+
-lemma growth_field[tv_struct]: "preserves mem_extends (auto_field k p f)"
+lemma preserve_field[tv_struct]: "preserves M (auto_field k p f)"
   by (induction k arbitrary: p) (simp only: auto_field.simps; action_structure)+
-lemma growth_pattern[tv_struct]: "preserves mem_extends (match_pattern k ge pat t p)"
-  by (induction k arbitrary: pat t p) (simp only: match_pattern.simps Let_def; action_structure)+
-lemma growth_commit[tv_struct]: "preserves mem_extends (commit_bindings ge plan)"
+lemma preserve_pattern[tv_struct]: "preserves M (match_pattern_with k ge mode pat t p)"
+  by (induction k arbitrary: mode pat t p) (simp only: match_pattern_with.simps Let_def; action_structure)+
+lemma preserve_guards[tv_struct]: "preserves M (guard_env bs)"
+  unfolding guard_env_def by action_structure
+lemma preserve_commit[tv_struct]: "preserves M (commit_bindings ge plan)"
   unfolding commit_bindings_def by action_structure
-lemma growth_binding[tv_struct]: "preserves mem_extends (bind_value k ge pat t p)"
+lemma preserve_binding[tv_struct]: "preserves M (bind_value k ge pat t p)"
   unfolding bind_value_def by action_structure
-lemma growth_ctor[tv_struct]: "preserves mem_extends (make_ctor ge p xs)"
+lemma preserve_ctor[tv_struct]: "preserves M (make_ctor ge p xs)"
   by (simp only: make_ctor.simps; action_structure)
 
-definition evaluator_extends where
-  "evaluator_extends ev \<longleftrightarrow>
-    (\<forall>ge fr e. preserves mem_extends (eval_expr_at ev ge fr e)) \<and>
-    (\<forall>ge fr e. preserves mem_extends (eval_place_at ev ge fr e)) \<and>
-    (\<forall>ge fr b. preserves mem_extends (eval_block_at ev ge fr b)) \<and>
-    (\<forall>ge fr st. preserves mem_extends (eval_stmt_at ev ge fr st)) \<and>
-    (\<forall>ge p vs. preserves mem_extends (eval_call_at ev ge p vs)) \<and>
-    (\<forall>ge fr p t arms. preserves mem_extends (eval_arms_at ev ge fr p t arms))"
-lemma extends_expr_at[tv_struct]: "evaluator_extends ev \<Longrightarrow> preserves mem_extends (eval_expr_at ev ge fr e)"
-  by (simp add: evaluator_extends_def)
-lemma extends_place_at[tv_struct]: "evaluator_extends ev \<Longrightarrow> preserves mem_extends (eval_place_at ev ge fr e)"
-  by (simp add: evaluator_extends_def)
-lemma extends_block_at[tv_struct]: "evaluator_extends ev \<Longrightarrow> preserves mem_extends (eval_block_at ev ge fr b)"
-  by (simp add: evaluator_extends_def)
-lemma extends_stmt_at[tv_struct]: "evaluator_extends ev \<Longrightarrow> preserves mem_extends (eval_stmt_at ev ge fr st)"
-  by (simp add: evaluator_extends_def)
-lemma extends_call_at[tv_struct]: "evaluator_extends ev \<Longrightarrow> preserves mem_extends (eval_call_at ev ge p vs)"
-  by (simp add: evaluator_extends_def)
-lemma extends_arms_at[tv_struct]: "evaluator_extends ev \<Longrightarrow> preserves mem_extends (eval_arms_at ev ge fr p t arms)"
-  by (simp add: evaluator_extends_def)
-
-lemma eval_fuel_extends: "evaluator_extends (eval_fuel k)"
+lemma eval_fuel_preserves: "evaluator_preserves M (eval_fuel k)"
 proof (induction k)
   case 0
-  show ?case by (simp add: evaluator_extends_def growth.primitives)
+  show ?case by (simp add: evaluator_preserves_def primitives)
 next
   case (Suc k)
   show ?case
-    unfolding evaluator_extends_def eval_fuel.simps(2)
+    unfolding evaluator_preserves_def eval_fuel.simps(2)
     apply (intro conjI allI)
     unfolding eval_step_def evaluator.select_convs
       eval_expr_step_def eval_place_step_def eval_block_step_def eval_stmt_step_def eval_call_step_def eval_arms_step_def
     apply (simp_all only: Let_def case_prod_beta)
     using Suc by action_structure
 qed
+
+end
+
+lemma growth_write: "preserves mem_extends (write_place p v)"
+proof -
+  obtain a path where p: "p = Place a path" by (cases p) simp
+  show ?thesis unfolding p by (cases a) (auto simp: preserves_def mem_extends_def split: option.split if_splits)
+qed
+
+interpretation growth: evaluator_invariant mem_extends
+  apply unfold_locales
+        apply simp
+       apply (rule mem_extends_trans; assumption)
+      apply (simp add: preserves_def alloc_heap_def mem_extends_def)
+     apply (simp add: preserves_def alloc_slot_def mem_extends_def)
+    apply (rule growth_write)
+   apply (auto simp: clone_frame_def mem_extends_def)[1]
+  by (simp_all add: mem_extends_def end_let_def Let_def)
+
+lemma write_keeps_dead: "preserves keeps_dead (write_place p v)"
+proof -
+  obtain a path where p: "p = Place a path" by (cases p) simp
+  show ?thesis unfolding p by (cases a)
+    (auto simp: preserves_def keeps_dead_def nth_list_update split: option.splits if_splits)
+qed
+
+interpretation retirement: evaluator_invariant keeps_dead
+  apply unfold_locales
+        apply (simp add: keeps_dead_def)
+       apply (unfold keeps_dead_def, blast)[1]
+      apply (simp add: preserves_def alloc_heap_def keeps_dead_def)
+     apply (auto simp: preserves_def alloc_slot_def keeps_dead_def nth_append split: if_splits)[1]
+    apply (rule write_keeps_dead)
+   apply (simp add: clone_frame_def keeps_dead_def)
+    apply (auto simp: cleanup_from_def retire_from_def keeps_dead_def nth_append min_def split: if_splits)[1]
+   apply (simp add: keeps_dead_def end_let_def Let_def scope_at del: at_nat.simps)
+  by (simp add: keeps_dead_def)
+
+section \<open>Released heap indices also stay dead\<close>
+
+definition keeps_heap_dead where
+  "keeps_heap_dead s t \<longleftrightarrow> (\<forall>j. at_nat (heap_cells s) j = Some Dead \<longrightarrow>
+    at_nat (heap_cells t) j = Some Dead)"
+
+lemma write_keeps_heap_dead: "preserves keeps_heap_dead (write_place p v)"
+proof -
+  obtain a path where p: "p = Place a path" by (cases p) simp
+  show ?thesis unfolding p by (cases a)
+    (auto simp: preserves_def keeps_heap_dead_def nth_list_update split: option.splits if_splits)
+qed
+
+interpretation heap_retirement: evaluator_invariant keeps_heap_dead
+  apply unfold_locales
+          apply (simp add: keeps_heap_dead_def)
+         apply (unfold keeps_heap_dead_def, blast)[1]
+        apply (auto simp: preserves_def alloc_heap_def keeps_heap_dead_def nth_append split: if_splits)[1]
+       apply (simp add: preserves_def alloc_slot_def keeps_heap_dead_def)
+      apply (rule write_keeps_heap_dead)
+     apply (auto simp: clone_frame_def keeps_heap_dead_def nth_append split: if_splits)[1]
+    apply (auto simp: cleanup_from_scope keeps_heap_dead_def simp del: at_nat.simps intro: cleanup_heap_dead)[1]
+   apply (auto simp: keeps_heap_dead_def end_let_def Let_def simp del: at_nat.simps intro: cleanup_heap_dead)[1]
+  by (auto simp: keeps_heap_dead_def drop_value_def simp del: at_nat.simps release.simps intro: release_dead)
+
+theorem eval_call_keeps_heap_dead:
+  assumes "at_nat (heap_cells s) h = Some Dead" "run_action (eval_call k ge p vs) s = (r,t)"
+  shows "at_nat (heap_cells t) h = Some Dead"
+proof -
+  have "preserves keeps_heap_dead (eval_call k ge p vs)"
+    unfolding eval_call_def by (rule extends_call_at[OF heap_retirement.eval_fuel_preserves])
+  then have "keeps_heap_dead s t" using assms(2) by (metis preserves_def snd_conv)
+  with assms(1) show ?thesis unfolding keeps_heap_dead_def by blast
+qed
+
+lemmas eval_fuel_extends = growth.eval_fuel_preserves
+lemmas eval_fuel_keeps_dead = retirement.eval_fuel_preserves
+
+theorem eval_call_keeps_dead:
+  assumes dead: "at_nat (stack_slots s) i = Some Dead"
+      and call: "run_action (eval_call k ge p vs) s = (r,t)"
+  shows "at_nat (stack_slots t) i = Some Dead"
+proof -
+  have "preserves keeps_dead (eval_call k ge p vs)"
+    unfolding eval_call_def by (rule extends_call_at[OF eval_fuel_keeps_dead])
+  then have "keeps_dead s t" using call by (metis preserves_def snd_conv)
+  with dead show ?thesis unfolding keeps_dead_def by blast
+qed
+
 lemma eval_expr_extends: "run_action (eval_expr k ge fr e) s = (r,t') \<Longrightarrow> mem_extends s t'"
   unfolding eval_expr_def by (metis extends_expr_at eval_fuel_extends preserves_def snd_conv)
 lemma eval_place_extends: "run_action (eval_place k ge fr e) s = (r,t') \<Longrightarrow> mem_extends s t'"
