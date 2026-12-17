@@ -106,10 +106,10 @@ definition eval_call :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightarr
 definition eval_arms :: "nat \<Rightarrow> genv \<Rightarrow> frame \<Rightarrow> place \<Rightarrow> ty \<Rightarrow> arm list \<Rightarrow> rval action" where
   "eval_arms fuel = eval_arms_at (eval_fuel fuel)"
 
-definition execute :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> ty list \<Rightarrow> rval list \<Rightarrow> rval action" where
-  "execute k ge p ts xs = eval_call_at (eval_fuel k) ge p ts xs"
+definition eval_call_with_types :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> ty list \<Rightarrow> rval list \<Rightarrow> rval action" where
+  "eval_call_with_types k ge p ts xs = eval_call_at (eval_fuel k) ge p ts xs"
 
-lemma execute_no_types: "execute k ge p [] xs = eval_call k ge p xs"
-  by (simp only: execute_def eval_call_def)
+lemma eval_call_with_types_no_types: "eval_call_with_types k ge p [] xs = eval_call k ge p xs"
+  by (simp only: eval_call_with_types_def eval_call_def)
 
 end

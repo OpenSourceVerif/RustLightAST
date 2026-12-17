@@ -7,7 +7,7 @@ section \<open>Capabilities for a particular representation\<close>
 definition copy_spec where
   "copy_spec ge ty R \<longleftrightarrow> copy_ty ge ty \<and>
     (\<forall>s F p a. rel_at R s F p a \<longrightarrow> (\<exists>v G.
-      run_action (read_or_move ge ty p) s = (ResVal v,s) \<and> R s G v a \<and> F = insert p G))"
+      execute (read_or_move ge ty p) s = (ResVal v,s) \<and> R s G v a \<and> F = insert p G))"
 
 lemma copy_spec_iff: "copy_spec ge ty R \<longleftrightarrow> copy_ty ge ty"
   unfolding copy_spec_def by (meson copy_at)
@@ -30,7 +30,7 @@ lemma primitive_comparisons:
 
 definition partial_clone where
   "partial_clone R E \<longleftrightarrow> (\<forall>s F v a k r t. R s F v a \<longrightarrow>
-     run_action (clone_val k v) s = (r,t) \<longrightarrow>
+     execute (clone_val k v) s = (r,t) \<longrightarrow>
      safe_outcome (\<lambda>w u. \<exists>G. R u G w a \<and> E s F G) r t)"
 
 lemma total_clone_partial:

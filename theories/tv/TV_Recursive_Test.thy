@@ -90,7 +90,7 @@ text \<open>Changing just the numeric domain to include MAX admits a concrete
 lemma overflow_witness:
   assumes ctx: "linked_context ge p = Some (ge,[],inc_decl name x i)"
     and ty: "decl_type ge [] uty = Some uty"
-  shows "fst (run_action (eval_call (Suc (Suc (Suc (Suc 0)))) ge p
+  shows "fst (execute (eval_call (Suc (Suc (Suc (Suc 0)))) ge p
     [uint (high_int U32)]) s) = ResPanic"
   by (simp add: eval_call_def eval_step_def finish_call_def cleanup_from_def eval_call_step_def prepare_call_def run_body_def bind_args_def ctx inc_decl_def
        unary_decl_def ty Let_def eval_block_step_def scoped_def eval_expr_step_def literal_u32
@@ -109,8 +109,8 @@ proof
     using ok unfolding validates_entry_def by blast
   have pre: "fn_pre (value_spec u32_domain) ?a [uint ?a] empty_memory"
     by (simp add: fn_pre_def value_spec_def high_int_def low_int_def signed_ty_def)
-  obtain t where panic: "run_action (eval_call ?k ge p [uint ?a]) empty_memory = (ResPanic,t)"
-    using overflow_witness[OF ctx ty, of empty_memory] by (cases "run_action (eval_call ?k ge p [uint ?a]) empty_memory") auto
+  obtain t where panic: "execute (eval_call ?k ge p [uint ?a]) empty_memory = (ResPanic,t)"
+    using overflow_witness[OF ctx ty, of empty_memory] by (cases "execute (eval_call ?k ge p [uint ?a]) empty_memory") auto
   from fn_refinement_observation[OF ref pre panic] show False by simp
 qed
 

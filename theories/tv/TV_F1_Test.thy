@@ -149,7 +149,7 @@ proof (unfold fn_refines_def, intro allI impI)
         then show ?thesis by (simp add: parameter_memory_def nth_append)
       qed
       let ?z = "t\<lparr>stack_slots := (stack_slots t)[?i := Moved]\<rparr>"
-      have move: "run_action (move_place (Place (StackSlot ?i) [])) t = (ResVal (VBox h),?z)"
+      have move: "execute (move_place (Place (StackSlot ?i) [])) t = (ResVal (VBox h),?z)"
         by (simp add: move_place_def bind_v_def read_place_def slot pure_v_def emit_def del: at_nat.simps)
       have w': "box_u32 ?z J w a" and x': "box_u32 ?z H (VBox h) a"
         using w orig by (simp_all add: box_u32_iff)
@@ -187,9 +187,9 @@ lemma add_one_safe:
      (\<lambda>xs initial v t. u32_rel t {} v (a+1))"
 proof (unfold fn_refines_safe_def, intro allI impI)
   fix xs s k r t assume xs: "xs = [VInt U32 a]"
-    and obs: "run_action (eval_call k f1_env (f1_path ''add_one'') xs) s = (r,t)"
+    and obs: "execute (eval_call k f1_env (f1_path ''add_one'') xs) s = (r,t)"
   let ?u = "parameter_memory f1_env (TyInt U32) (VInt U32 a) s"
-  have run: "run_action (eval_call (Suc (Suc (Suc (Suc 0)))) f1_env (f1_path ''add_one'') xs) s =
+  have run: "execute (eval_call (Suc (Suc (Suc (Suc 0)))) f1_env (f1_path ''add_one'') xs) s =
       (checked_int U32 (a+1),if checked_int U32 (a+1) = ResPanic then ?u
        else retire_from (length (stack_slots s)) ?u)"
     unfolding xs
@@ -209,8 +209,8 @@ lemma add_one_expression_safe:
     (\<lambda>v t. u32_rel t {} v (a+1))"
 proof (unfold tv_safe_def, intro allI impI)
   fix u k r t assume pre: "u = parameter_memory ge (TyInt U32) (VInt U32 a) s"
-    and obs: "run_action (eval_expr k ge (parameter_frame m (AstIndex 0) s) e) u = (r,t)"
-  have run: "run_action (eval_expr (Suc (Suc 0)) ge (parameter_frame m (AstIndex 0) s) e) u =
+    and obs: "execute (eval_expr k ge (parameter_frame m (AstIndex 0) s) e) u = (r,t)"
+  have run: "execute (eval_expr (Suc (Suc 0)) ge (parameter_frame m (AstIndex 0) s) e) u =
     (checked_int U32 (a+1),u)"
     using body unfolding add_one_lookup
     by (auto simp: pre eval_expr_def eval_step_def eval_expr_step_def Let_def literal_one f1_store_simps)

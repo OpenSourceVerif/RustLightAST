@@ -122,7 +122,7 @@ definition end_let :: "bool \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> me
 
 definition scoped :: "(nat \<Rightarrow> 'a \<Rightarrow> memory \<Rightarrow> memory) \<Rightarrow> 'a action \<Rightarrow> 'a action" where
   "scoped close a = Action (\<lambda>s. let n = length (stack_slots s) in
-    case run_action a s of (ResVal x,t) \<Rightarrow> (ResVal x,close n x t)
+    case execute a s of (ResVal x,t) \<Rightarrow> (ResVal x,close n x t)
       | (ResReturn v,t) \<Rightarrow> (ResReturn v,cleanup_from n t)
       | (ResBreak,t) \<Rightarrow> (ResBreak,cleanup_from n t)
       | (ResContinue,t) \<Rightarrow> (ResContinue,cleanup_from n t)

@@ -11,7 +11,7 @@ definition observe_call :: "nat \<Rightarrow> genv \<Rightarrow> integer list \<
     None \<Rightarrow> (17,0,False)
   | Some n \<Rightarrow> (case prepare_instance ge [n] [] of None \<Rightarrow> (18,0,False)
     | Some (scope,m,theta,body) \<Rightarrow> (let
-         (out,s) = run_action (execute (Suc k) ge [n] [] []) empty_memory;
+         (out,s) = execute (eval_call_with_types (Suc k) ge [n] [] []) empty_memory;
          (tag,v) = observe out;
          clean = (list_all ((=) Dead) (stack_slots s) \<and> list_all ((=) Dead) (heap_cells s) \<and> rc_extra s = [])
        in (tag,v,clean))))"

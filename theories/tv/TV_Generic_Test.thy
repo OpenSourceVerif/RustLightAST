@@ -29,8 +29,8 @@ context
       and c_sig: "ctor_sig ge (adt @ [cons_id]) = Some (FTuple fs, [et, TyBox owner], owner)"
 begin
 lemma nil_case:
-  assumes peek: "run_action (peek_place p) m = (ResVal (VCtor adt nil_id []),m)"
-  shows "run_action (eval_arms 4 ge fr p owner (empty_arms rest)) m = (ResVal (VBool True), m)"
+  assumes peek: "execute (peek_place p) m = (ResVal (VCtor adt nil_id []),m)"
+  shows "execute (eval_arms 4 ge fr p owner (empty_arms rest)) m = (ResVal (VBool True), m)"
   by (simp add: eval_arms_def numeral_eq_Suc eval_step_def eval_expr_step_def eval_arms_step_def scoped_def
     empty_arms_def bind_v_def pure_v_def emit_def n_sig c_sig peek positional_def
     commit_bindings_def literal_val_def Let_def)
@@ -41,15 +41,15 @@ lemma small_indices:
   by code_simp+
 
 lemma cons_case:
-  assumes peek: "run_action (peek_place p) m = (ResVal (VCtor adt cons_id [v,w]),m)"
-  shows "run_action (eval_arms 4 ge fr p owner (empty_arms rest)) m = (ResVal (VBool False), m)"
+  assumes peek: "execute (peek_place p) m = (ResVal (VCtor adt cons_id [v,w]),m)"
+  shows "execute (eval_arms 4 ge fr p owner (empty_arms rest)) m = (ResVal (VBool False), m)"
   by (simp add: eval_arms_def numeral_eq_Suc eval_step_def eval_expr_step_def eval_arms_step_def scoped_def
     empty_arms_def bind_v_def pure_v_def emit_def n_sig c_sig peek positional_def diff
     commit_bindings_def literal_val_def Let_def checked_index_def small_indices neq_commute[of cons_id nil_id])
 theorem is_empty_match:
   assumes rel: "list_shape adt nil_id cons_id R xs m F v"
-      and peek: "run_action (peek_place p) t = (ResVal v,t)"
-  shows "run_action (eval_arms 4 ge fr p owner (empty_arms rest)) t =
+      and peek: "execute (peek_place p) t = (ResVal v,t)"
+  shows "execute (eval_arms 4 ge fr p owner (empty_arms rest)) t =
     (ResVal (VBool (xs = [])),t)"
 proof (cases xs)
   case Nil
@@ -67,12 +67,12 @@ abbreviation param_pos where
   "param_pos s \<equiv> Place (StackSlot (Suc (length (stack_slots s)))) []"
 
 lemma entry_peek:
-  "run_action (peek_place (param_pos s)) (bound_mem s v) = (ResVal v,bound_mem s v)"
+  "execute (peek_place (param_pos s)) (bound_mem s v) = (ResVal v,bound_mem s v)"
   by (simp add: pure_v_def emit_def nth_append)
 
 lemma parameter_move:
   assumes cp: "\<not> copy_ty ge owner" and iv: "intact v"
-  shows "run_action (do { q \<leftarrow> alloc_slot (Alive v);
+  shows "execute (do { q \<leftarrow> alloc_slot (Alive v);
        bind_value 6 ge (PVar Shared (Local name uid)) owner q }) s =
      (ResVal [(uid,param_pos s)], bound_mem s v)"
   by (simp add: bind_value_def alloc_slot_def commit_bindings_def read_or_move_def cp
@@ -82,10 +82,10 @@ lemma parameter_move:
 lemma tail_expr:
   assumes rel: "list_shape adt nil_id cons_id R xs s F v"
     and local: "map_of (variables fr) uid = Some (param_pos s)"
-  shows "run_action (eval_block_at (eval_fuel 6) ge fr (empty_body name uid rest)) (bound_mem s v)
+  shows "execute (eval_block_at (eval_fuel 6) ge fr (empty_body name uid rest)) (bound_mem s v)
      = (ResVal (VBool (xs = [])),bound_mem s v)"
 proof -
-  have obs: "run_action (eval_arms_at (eval_fuel 4) ge fr (param_pos s) owner
+  have obs: "execute (eval_arms_at (eval_fuel 4) ge fr (param_pos s) owner
      (empty_arms rest)) (bound_mem s v) = (ResVal (VBool (xs = [])),bound_mem s v)"
      using is_empty_match[OF rel entry_peek] by (simp add: eval_arms_def)
   have s4: "(4::nat) = Suc 3" by simp
@@ -115,7 +115,7 @@ theorem is_empty_call:
       and ty: "decl_type ge md owner = Some owner"
       and cp: "\<not> copy_ty ge owner"
       and iv: "intact v" and rel: "list_shape adt nil_id cons_id R xs s F v"
-  shows "run_action (eval_call 7 env path [v]) s =
+  shows "execute (eval_call 7 env path [v]) s =
     (ResVal (VBool (xs = [])),(drop_value v s)\<lparr>stack_slots := stack_slots s @ [Dead,Dead]\<rparr>)"
 proof -
   let ?fr = "\<lparr>variables = [(uid,param_pos s)], lexical_module = md, tenv = []\<rparr>"
@@ -123,7 +123,7 @@ proof -
   note body = tail_expr[OF rel local, of name rest]
   have e: "enter_block ge md (empty_body name uid rest) = ge"
     by (simp add: empty_body_def)
-  have param: "run_action (bind_value 6 ge (PVar Shared (Local name uid)) owner
+  have param: "execute (bind_value 6 ge (PVar Shared (Local name uid)) owner
        (Place (StackSlot (length (stack_slots s))) []))
        (s\<lparr>stack_slots := stack_slots s @ [Alive v]\<rparr>) = (ResVal [(uid,param_pos s)], bound_mem s v)"
     using parameter_move[OF cp iv, of name uid s] by (simp add: bind_v_def alloc_slot_def)

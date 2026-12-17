@@ -107,7 +107,7 @@ text \<open>Writing an intact value can also initialize a moved field. The old
 
 lemma write_effect:
   assumes access: "writable s p" and ok: "intact y"
-  obtains t where "run_action (write_place p y) s = (ResVal (),t)"
+  obtains t where "execute (write_place p y) s = (ResVal (),t)"
     "observes t p = ResVal y" "writes_only p s t"
 proof -
   obtain a ps where p: "p = Place a ps" by (cases p) auto
@@ -117,7 +117,7 @@ proof -
   obtain u where update: "replace_at ps v y = Some u" using update_exists[OF proj] by blast
   obtain t where store: "replace_root s a u = Some t"
     using allowed replace_root_iff[of s a u] by blast
-  have wr: "run_action (write_place p y) s = (ResVal (),t)"
+  have wr: "execute (write_place p y) s = (ResVal (),t)"
     by (simp add: p root update store)
   have result: "observes t p = ResVal y"
     by (simp add: p observed_value updated_root[OF store] project_update[OF update] ok)

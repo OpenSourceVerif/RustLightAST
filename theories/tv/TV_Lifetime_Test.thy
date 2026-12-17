@@ -22,7 +22,7 @@ definition lifetime_run where
     t \<leftarrow> elaborate_crate ge r;
     let typed = linked_genv t;
     n \<leftarrow> lookup_symbol (symbols typed) (source_bytes name);
-    Some (run_action (eval_call 64 typed [n] args) s) })"
+    Some (execute (eval_call 64 typed [n] args) s) })"
 
 abbreviation caller_loc where "caller_loc \<equiv> Place (StackSlot 0) []"
 definition lifetime_initial where
@@ -49,8 +49,8 @@ lemma leak_actual:
     Some (ResVal (VRef Shared q),t) \<Rightarrow> q \<noteq> caller_loc \<and>
         (case q of Place (StackSlot i) [] \<Rightarrow> at_nat (stack_slots t) i = Some Dead
          | _ \<Rightarrow> False) \<and>
-        fst (run_action (read_place q) t) = ResStuck \<and>
-        fst (run_action (write_place q (VInt U32 0)) t) = ResStuck
+        fst (execute (read_place q) t) = ResStuck \<and>
+        fst (execute (write_place q (VInt U32 0)) t) = ResStuck
       | _ \<Rightarrow> False)"
   by eval
 

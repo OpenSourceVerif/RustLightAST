@@ -20,7 +20,7 @@ definition env_m where "env_m = the changed_program"
 definition entry_m where
   "entry_m n = [the (lookup_symbol (symbols env_m) (source_bytes n))]"
 abbreviation outcome_m where
-  "outcome_m n vs s \<equiv> run_action (eval_call 64 env_m (entry_m n) vs) s"
+  "outcome_m n vs s \<equiv> execute (eval_call 64 env_m (entry_m n) vs) s"
 
 abbreviation arg where "arg a \<equiv> [VInt U32 a]"
 abbreviation arg_mut where "arg_mut \<equiv> [VRef Mut (Place (StackSlot 1) [])]"
@@ -42,11 +42,11 @@ lemma checked_mutants:
 lemma terminal_observation:
   assumes v: "validates_entry ge p C f S"
     and pre: "fn_pre S a xs s"
-    and obs: "fst (run_action (eval_call k ge p xs) s) = r" and end_r: "r \<noteq> ResTimeout"
-  shows "\<exists>w. r = ResVal w \<and> fn_post S a (f a) xs s w (snd (run_action (eval_call k ge p xs) s))"
+    and obs: "fst (execute (eval_call k ge p xs) s) = r" and end_r: "r \<noteq> ResTimeout"
+  shows "\<exists>w. r = ResVal w \<and> fn_post S a (f a) xs s w (snd (execute (eval_call k ge p xs) s))"
 proof -
   have ref: "fn_refinement ge p f S" using v unfolding validates_entry_def by blast
-  have o1: "run_action (eval_call k ge p xs) s = (r, snd (run_action (eval_call k ge p xs) s))"
+  have o1: "execute (eval_call k ge p xs) s = (r, snd (execute (eval_call k ge p xs) s))"
     by (rule prod_eqI) (simp_all add: obs)
   show ?thesis by (rule fn_refinement_observation[OF ref pre o1 end_r])
 qed

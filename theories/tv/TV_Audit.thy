@@ -11,8 +11,8 @@ text \<open>Source fixtures are allowed to use code evaluation. Symbolic rules
 ML \<open>
 local
   val symbolic = @{thms
-    execute_no_types instance_no_types execute_prepared instance_bodyI tv_prepared_one tv_var_transfer transfer_copy transfer_move
-    execute_mono execute_determinate execute_grows execute_keeps_dead execute_keeps_heap_dead
+    eval_call_with_types_no_types instance_no_types eval_call_with_types_prepared instance_bodyI tv_prepared_one tv_var_transfer transfer_copy transfer_move
+    eval_call_with_types_mono eval_call_with_types_determinate eval_call_with_types_grows eval_call_with_types_keeps_dead eval_call_with_types_keeps_heap_dead
     instance_reaches_iff instance_new_slots_dead
     live_allocated writable_root_live readable_live writable_live replace_root_iff
     readable_iff writable_iff read_denied write_denied move_denied replace_at_defined updated_root other_root

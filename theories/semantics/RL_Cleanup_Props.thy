@@ -75,15 +75,15 @@ lemma moved_cleanup:
 
 lemma dead_heap_access:
   assumes d: "at_nat (heap_cells s) h = Some Dead"
-  shows "run_action (read_place (Place (HeapCell h) fs)) s = (ResStuck,s)"
-    "run_action (write_place (Place (HeapCell h) fs) x) s = (ResStuck,s)"
-    "run_action (move_place (Place (HeapCell h) fs)) s = (ResStuck,s)"
-    "run_action (clone_val (Suc k) (VRc h)) s = (ResStuck,s)"
+  shows "execute (read_place (Place (HeapCell h) fs)) s = (ResStuck,s)"
+    "execute (write_place (Place (HeapCell h) fs) x) s = (ResStuck,s)"
+    "execute (move_place (Place (HeapCell h) fs)) s = (ResStuck,s)"
+    "execute (clone_val (Suc k) (VRc h)) s = (ResStuck,s)"
   by (simp_all add: d read_place_def move_place_def bind_v_def emit_def retain_rc_def del: at_nat.simps)
 
 lemma clone_rc_increments:
   assumes "at_nat (heap_cells s) h = Some (Alive v)"
-      and "run_action (clone_val (Suc k) (VRc h)) s = (ResVal w,t)"
+      and "execute (clone_val (Suc k) (VRc h)) s = (ResVal w,t)"
   shows "w = VRc h \<and> heap_cells t = heap_cells s \<and> strong_count t h = Suc (strong_count s h)"
   using assms(2) by (auto simp: retain_rc_def strong_count_def assms(1) simp del: at_nat.simps)
 
@@ -127,7 +127,7 @@ lemma cleanup_retired[simp]:
     min_def del: fold_replicate)
 
 lemma cleanup_returned:
-  "run_action (eval_call k ge p xs) s = (ResVal v,t) \<Longrightarrow>
+  "execute (eval_call k ge p xs) s = (ResVal v,t) \<Longrightarrow>
     cleanup_from (length (stack_slots s)) t = t"
   by (auto dest!: successful_call)
 
@@ -280,7 +280,7 @@ lemma drop_frame:
   by (simp add: c)
 
 lemma move_then_cleanup:
-  assumes "run_action (move_place (Place (StackSlot i) [])) s = (ResVal v,t)"
+  assumes "execute (move_place (Place (StackSlot i) [])) s = (ResVal v,t)"
   shows "cleanup_slot i t = retire_slot i t \<and> heap_cells (cleanup_slot i t) = heap_cells s \<and>
          rc_extra (cleanup_slot i t) = rc_extra s"
 proof (cases "at_nat (stack_slots s) i")

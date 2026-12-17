@@ -152,8 +152,8 @@ abbreviation written_memory where
 
 lemma store_parameter_result:
   assumes i: "i < length (stack_slots s)" and cell: "stack_slots s ! i = Alive (uint a)"
-  shows "run_action (read_place (slot i)) (bump_memory ge i s) = (ResVal (uint a),bump_memory ge i s)"
-    "run_action (write_place (slot i) (uint y)) (bump_memory ge i s) = (ResVal (),written_memory ge i s y)"
+  shows "execute (read_place (slot i)) (bump_memory ge i s) = (ResVal (uint a),bump_memory ge i s)"
+    "execute (write_place (slot i) (uint y)) (bump_memory ge i s) = (ResVal (),written_memory ge i s y)"
     "observes (written_memory ge i s y) (slot i) = ResVal (uint y)"
     "caller_frame {i} s (written_memory ge i s y)"
   using i cell by (auto simp: call_store_simps observes_slot
@@ -173,7 +173,7 @@ proof (rule validates_entryI[OF stack_coverage(1)], rule fn_refinementI)
     using dom by (intro checked_succ) (simp_all add: stack_spec_def)
   let ?m = "parameter_memory ge mty (VRef Mut (slot i)) s"
   let ?t = "?m\<lparr>stack_slots := (stack_slots ?m)[i := Alive (uint (successor a))]\<rparr>"
-  have wr: "run_action (write_place (slot i) (uint (successor a))) ?m = (ResVal (),?t)"
+  have wr: "execute (write_place (slot i) (uint (successor a))) ?m = (ResVal (),?t)"
     by (rule store_parameter_result(2)[OF cell])
   have post: "fn_post (stack_spec succ_domain) a (successor a) vs s VUnit (retire_from (length (stack_slots s)) ?t)"
     using store_parameter_result(3,4)[OF cell, where ge=ge and y="successor a"]

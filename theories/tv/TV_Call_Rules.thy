@@ -10,8 +10,8 @@ text \<open>Assignment first consumes its RHS. Dropping the previous contents
 
 lemma tv_assign:
   assumes rhs: "tv_expr_at ge fr e s (\<lambda>v t. tv_place_at ge fr l t (\<lambda>p u.
-    \<exists>old z. run_action (peek_place p) u = (ResVal old,u) \<and>
-      run_action (write_place p v) (drop_value old u) = (ResVal (),z) \<and> Q VUnit z))"
+    \<exists>old z. execute (peek_place p) u = (ResVal old,u) \<and>
+      execute (write_place p v) (drop_value old u) = (ResVal (),z) \<and> Q VUnit z))"
   shows "tv_expr_at ge fr (Expr (EAssign l e) (Some ty)) s Q"
   apply (rule expr_stepI, simp add: eval_expr_step_def Let_def tv_selectors)
   apply (rule reaches_bind, rule reaches_weaken[OF rhs])
@@ -21,8 +21,8 @@ lemma tv_assign:
 
 lemma tv_assign_op:
   assumes rhs: "tv_expr_at ge fr e s (\<lambda>b t. tv_place_at ge fr l t (\<lambda>p u.
-    \<exists>a v z. run_action (read_place p) u = (ResVal a,u) \<and>
-      eval_bop op a b = ResVal v \<and> run_action (write_place p v) u = (ResVal (),z) \<and>
+    \<exists>a v z. execute (read_place p) u = (ResVal a,u) \<and>
+      eval_bop op a b = ResVal v \<and> execute (write_place p v) u = (ResVal (),z) \<and>
       Q VUnit z))"
   shows "tv_expr_at ge fr (Expr (EAssignOp op l e) (Some ty)) s Q"
   apply (rule expr_stepI, simp add: eval_expr_step_def Let_def tv_selectors)

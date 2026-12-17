@@ -43,7 +43,7 @@ lemma fn_refinementD:
 
 lemma fn_refinement_fuel:
   "fn_refinement ge p f S \<longleftrightarrow> (\<forall>x vs s. fn_pre S x vs s \<longrightarrow>
-    (\<exists>k v t. run_action (eval_call k ge p vs) s = (ResVal v,t) \<and>
+    (\<exists>k v t. execute (eval_call k ge p vs) s = (ResVal v,t) \<and>
       fn_post S x (f x) vs s v t))"
   by (simp only: fn_refinement_def reaches_iff_ex[OF eval_call_mono])
 
@@ -53,7 +53,7 @@ definition partial_refinement where
 
 lemma partial_refinement_observation:
   "partial_refinement ge p f S \<Longrightarrow> fn_pre S x vs s \<Longrightarrow>
-    run_action (eval_call k ge p vs) s = (r,t) \<Longrightarrow>
+    execute (eval_call k ge p vs) s = (r,t) \<Longrightarrow>
     safe_outcome (fn_post S x (f x) vs s) r t"
   unfolding partial_refinement_def fn_refines_safe_def by blast
 
@@ -67,18 +67,18 @@ text \<open>Determinism across fuel bounds makes every completed observation
 
 lemma fn_refinement_observation:
   assumes ref: "fn_refinement ge p f S" and pre: "fn_pre S x vs s"
-    and obs: "run_action (eval_call k ge p vs) s = (r,t)" and finished: "r \<noteq> ResTimeout"
+    and obs: "execute (eval_call k ge p vs) s = (r,t)" and finished: "r \<noteq> ResTimeout"
   shows "\<exists>v. r = ResVal v \<and> fn_post S x (f x) vs s v t"
 proof -
   obtain w u where run: "runs (\<lambda>k. eval_call k ge p vs) s w u"
     and post: "fn_post S x (f x) vs s w u"
     using fn_refinementD[OF ref pre] unfolding reaches_def by blast
-  obtain n where stable: "\<forall>i\<ge>n. run_action (eval_call i ge p vs) s = (ResVal w,u)"
+  obtain n where stable: "\<forall>i\<ge>n. execute (eval_call i ge p vs) s = (ResVal w,u)"
     using run unfolding runs_def by blast
-  have "run_action (eval_call (max k n) ge p vs) s = (r,t)"
+  have "execute (eval_call (max k n) ge p vs) s = (r,t)"
     using eval_call_mono[of k "max k n" ge p vs] max.cobounded1[of k n] obs finished
     unfolding action_mono_def by blast
-  moreover have "run_action (eval_call (max k n) ge p vs) s = (ResVal w,u)"
+  moreover have "execute (eval_call (max k n) ge p vs) s = (ResVal w,u)"
     using stable by simp
   ultimately show ?thesis using post by auto
 qed
@@ -153,7 +153,7 @@ theorem validated_all_interpretations:
 proof -
   obtain x v t where pre: "fn_pre S x vs s" and run: "runs (\<lambda>k. eval_call k ge p vs) s v t"
     using validated_call[OF entry call] by blast
-  obtain k where obs: "run_action (eval_call k ge p vs) s = (ResVal v,t)"
+  obtain k where obs: "execute (eval_call k ge p vs) s = (ResVal v,t)"
     using runsE[OF run] by blast
   have ref: "fn_refinement ge p f S" using entry unfolding validates_entry_def by blast
   have covered: "\<exists>z. fn_pre S z vs s" using pre by blast

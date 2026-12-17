@@ -6,7 +6,7 @@ section \<open>Mutable references to readable and writable u32 places\<close>
 
 definition place_calls :: "(int \<Rightarrow> bool) \<Rightarrow> call_scope" where
   "place_calls D vs s \<longleftrightarrow> (\<exists>q a. vs = [VRef Mut q] \<and> D a \<and>
-    writable s q \<and> run_action (read_place q) s = (ResVal (uint a),s))"
+    writable s q \<and> execute (read_place q) s = (ResVal (uint a),s))"
 
 definition place_spec :: "(int \<Rightarrow> bool) \<Rightarrow> (int,int) fn_spec" where
   "place_spec D = \<lparr>fn_domain = D,
@@ -20,9 +20,9 @@ text \<open>The current Stack and Heap model admits exactly the previous
 
 lemma place_calls_unchanged:
   "place_calls D vs s \<longleftrightarrow> (\<exists>q a. vs = [VRef Mut q] \<and> D a \<and>
-    run_action (read_place q) s = (ResVal (uint a),s))"
+    execute (read_place q) s = (ResVal (uint a),s))"
 proof -
-  have permitted: "writable s q" if "run_action (read_place q) s = (ResVal x,s)" for q x
+  have permitted: "writable s q" if "execute (read_place q) s = (ResVal x,s)" for q x
   proof -
     obtain a ps where q: "q = Place a ps" by (cases q) auto
     have "observes s (Place a ps) = ResVal x" using that by (simp add: observes_def q)
@@ -97,9 +97,9 @@ proof (rule validates_entryI[OF place_coverage(1)], rule fn_refinementI)
     using dom by (intro checked_succ) (simp_all add: place_spec_def)
   let ?m = "parameter_memory ge mty (VRef Mut q) s"
   have seen: "observes ?m q = ResVal (uint a)" by (rule parameter_observation[OF cell])
-  have before: "run_action (read_place q) ?m = (ResVal (uint a),?m)" using seen by (simp add: observes_read)
+  have before: "execute (read_place q) ?m = (ResVal (uint a),?m)" using seen by (simp add: observes_read)
   have allowed: "writable ?m q" by (rule parameter_writable[OF can_write])
-  obtain t where wr: "run_action (write_place q (uint (successor a))) ?m = (ResVal (),t)"
+  obtain t where wr: "execute (write_place q (uint (successor a))) ?m = (ResVal (),t)"
     and result: "observes t q = ResVal (uint (successor a))" and eff: "writes_only q ?m t"
     by (rule write_effect[OF allowed, where y="uint (successor a)"]) simp
   have shape: "length (stack_slots t) = length (stack_slots ?m) \<and>
