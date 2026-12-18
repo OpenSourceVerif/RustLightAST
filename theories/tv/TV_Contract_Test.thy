@@ -20,10 +20,10 @@ proof -
 qed
 
 lemma bump_concrete:
-  assumes "0 \<le> a" "a < high_int U32" "i < length (stack_slots s)" "stack_slots s ! i = Alive (VInt U32 a)"
+  assumes "0 \<le> a" "a < high_int U32" "i < length (stack_slots s)" "stack_slots s ! i = StackValue (VInt U32 a)"
   obtains t where
     "runs (\<lambda>k. eval_call k entry_env [entry_id ''bump''] [VRef Mut (Place (StackSlot i) [])]) s VUnit t"
-    "stack_slots t ! i = Alive (VInt U32 (a+1))" "i < length (stack_slots t)"
+    "stack_slots t ! i = StackValue (VInt U32 (a+1))" "i < length (stack_slots t)"
     "heap_cells t = heap_cells s" "stack_agrees_on ({..<length (stack_slots s)} - {i}) s t"
 proof -
   have ref: "fn_refinement entry_env [entry_id ''bump''] successor (stack_spec succ_domain)"
@@ -83,7 +83,7 @@ qed
 text \<open>The stack-only proof does not cover heap-resident references.\<close>
 lemma heap_out_of_scope:
   "\<not> stack_calls succ_domain [VRef Mut (Place (HeapCell 0) [])]
-       (empty_memory\<lparr>heap_cells := [Alive (VInt U32 7)]\<rparr>)"
+       (empty_memory\<lparr>heap_cells := [BoxValue (VInt U32 7)]\<rparr>)"
   by (simp add: stack_calls_def)
 
 section \<open>An auxiliary relation must imply the fixed observation\<close>
@@ -119,17 +119,25 @@ section \<open>Non-vacuous place, sharing, and allocation checks\<close>
 
 lemma stack_is_strictly_smaller:
   "place_calls succ_domain [VRef Mut (heap_root 0)]
-       (empty_memory\<lparr>heap_cells := [Alive (uint 7)]\<rparr>)"
-  by (auto simp: place_calls_unchanged observes_read[symmetric] observes_heap_root
+       (empty_memory\<lparr>heap_cells := [BoxValue (uint 7)]\<rparr>)"
+  by (auto simp: place_calls_iff observes_read[symmetric] observes_heap_root strong_count_def
        high_int_def low_int_def signed_ty_def)
 
 lemma heap_unchanged_is_insufficient:
-  defines "s \<equiv> empty_memory\<lparr>stack_slots := [Alive (VBool True)]\<rparr>"
-    and "t \<equiv> empty_memory\<lparr>stack_slots := [Alive (VBool False)]\<rparr>"
+  defines "s \<equiv> empty_memory\<lparr>stack_slots := [StackValue (VBool True)]\<rparr>"
+    and "t \<equiv> empty_memory\<lparr>stack_slots := [StackValue (VBool False)]\<rparr>"
   shows "heap_cells t = heap_cells s \<and> mem_extends s t \<and>
     rel_shared_ref rel_bool s {slot 0} (VRef Shared (slot 0)) True \<and>
     \<not> rel_shared_ref rel_bool t {slot 0} (VRef Shared (slot 0)) True"
   by (simp add: s_def t_def mem_extends_def ref_iff observed_value)
+
+lemma heap_kind_matters:
+  defines "s \<equiv> empty_memory\<lparr>heap_cells := [BoxValue VUnit, RcValue 1 VUnit]\<rparr>"
+  shows "rel_box rel_unit s {heap_root 0} (VBox 0) ()"
+    "\<not> rel_rc rel_unit s {heap_root 0} (VRc 0) ()"
+    "rel_rc rel_unit s {heap_root 1} (VRc 1) ()"
+    "\<not> rel_box rel_unit s {heap_root 1} (VBox 1) ()"
+  by (auto simp: s_def box_iff rc_iff rel_scalar_def observes_heap_root strong_count_def)
 
 lemma shared_clone_not_fresh:
   assumes "observes s (heap_root h) = ResVal (VBool b)"
@@ -148,14 +156,14 @@ lemma shared_resource_pair:
 
 lemma field_call:
   assumes "observes s p = ResVal (uint x)" "succ_domain x"
-    "\<not> overlaps p q" "observes s q = ResVal w"
+    "\<not> overlaps p q" "observes s q = ResVal w" "writable s p"
   obtains t where "runs (\<lambda>k. eval_call k entry_env [entry_id ''bump''] [VRef Mut p]) s VUnit t"
     "observes t p = ResVal (uint (x+1))" "observes t q = ResVal w"
 proof -
   have ref: "fn_refinement entry_env [entry_id ''bump''] successor (place_spec succ_domain)"
     using bump_places_validated unfolding validates_entry_def by blast
   have call: "place_calls succ_domain [VRef Mut p] s"
-    using assms(1,2) by (auto simp: place_calls_unchanged observes_read[symmetric])
+    using assms(1,2,5) by (auto simp: place_calls_def observes_read[symmetric])
   have pre: "fn_pre (place_spec succ_domain) x [VRef Mut p] s"
     using call assms by (auto simp: place_calls_def fn_pre_def place_spec_def)
   obtain v t where run: "runs (\<lambda>k. eval_call k entry_env [entry_id ''bump''] [VRef Mut p]) s v t"

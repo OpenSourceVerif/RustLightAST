@@ -26,15 +26,23 @@ text \<open>Depth decreases only on a heap edge. Mark the cell dead before
   A moved-out Box still owns its allocation. No user drop code or Weak.\<close>
 
 definition free_cell :: "heap_id \<Rightarrow> memory \<Rightarrow> memory" where
-  "free_cell h s = s\<lparr>heap_cells := (heap_cells s)[h := Dead]\<rparr>"
+  "free_cell h s = s\<lparr>heap_cells := (heap_cells s)[h := HeapDead]\<rparr>"
+
+fun release_handle :: "heap_cell \<Rightarrow> heap_cell" where
+  "release_handle (RcValue (Suc (Suc n)) v) = RcValue (Suc n) v"
+| "release_handle c = c"
+
+definition dec_rc :: "heap_id \<Rightarrow> memory \<Rightarrow> memory" where
+  "dec_rc h s = s\<lparr>heap_cells := (heap_cells s)[h := release_handle (heap_cells s ! h)]\<rparr>"
 
 definition release_one ::
   "(rval \<Rightarrow> memory \<Rightarrow> memory) \<Rightarrow> owner \<Rightarrow> memory \<Rightarrow> memory" where
   "release_one descend owr s = (let h = owner_id owr in
     case root_value s (HeapCell h) of None \<Rightarrow> s | Some v \<Rightarrow>
-      if owr = SharedHeap h \<and> h \<in> set (rc_extra s)
-      then s\<lparr>rc_extra := remove1 h (rc_extra s)\<rparr>
-      else descend v (free_cell h s))"
+      if owr = SharedHeap h then
+        (case strong_count s h of 0 \<Rightarrow> s | Suc 0 \<Rightarrow> descend v (free_cell h s)
+         | Suc (Suc _) \<Rightarrow> dec_rc h s)
+      else if strong_count s h = 0 then descend v (free_cell h s) else s)"
 
 primrec release :: "nat \<Rightarrow> rval \<Rightarrow> memory \<Rightarrow> memory" where
   "release 0 v s = s"
@@ -50,24 +58,26 @@ text \<open>The RHS has already been evaluated. A move may have left the old
   destination empty. Peek also admits partially initialized aggregates.
   The primitive write used to implement a transfer does not drop its source.\<close>
 definition assign_place :: "place \<Rightarrow> rval \<Rightarrow> unit action" where
-  "assign_place p v = do { old \<leftarrow> peek_place p; discard old; write_place p v }"
+  "assign_place p v = Action (\<lambda>s. if writable s p
+    then execute (do { old \<leftarrow> peek_place p; discard old; write_place p v }) s
+    else (ResStuck,s))"
 
 section \<open>Drop scopes\<close>
 
 type_synonym drop_scope = "slot_id list"
 
-fun drop_slot :: "slot_state \<Rightarrow> memory \<Rightarrow> memory" where
-  "drop_slot (Alive v) s = drop_value v s"
-| "drop_slot Moved s = s"
-| "drop_slot Dead s = s"
+fun drop_slot :: "stack_slot \<Rightarrow> memory \<Rightarrow> memory" where
+  "drop_slot (StackValue v) s = drop_value v s"
+| "drop_slot StackMoved s = s"
+| "drop_slot StackDead s = s"
 
 definition retire_slot :: "slot_id \<Rightarrow> memory \<Rightarrow> memory" where
-  "retire_slot i s = s\<lparr>stack_slots := (stack_slots s)[i := Dead]\<rparr>"
+  "retire_slot i s = s\<lparr>stack_slots := (stack_slots s)[i := StackDead]\<rparr>"
 
 definition cleanup_slot :: "slot_id \<Rightarrow> memory \<Rightarrow> memory" where
   "cleanup_slot i s = (case at_nat (stack_slots s) i of None \<Rightarrow> s
-    | Some Dead \<Rightarrow> s | Some Moved \<Rightarrow> retire_slot i s
-    | Some (Alive v) \<Rightarrow> retire_slot i (drop_value v s))"
+    | Some StackDead \<Rightarrow> s | Some StackMoved \<Rightarrow> retire_slot i s
+    | Some (StackValue v) \<Rightarrow> retire_slot i (drop_value v s))"
 
 definition cleanup_scope :: "drop_scope \<Rightarrow> memory \<Rightarrow> memory" where
   "cleanup_scope ids s = fold cleanup_slot ids s"
@@ -114,7 +124,7 @@ text \<open>commit_bindings appends exactly b variable slots. For extending
   can move a reference from it to any one of the b destinations.\<close>
 definition let_temps :: "bool \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> memory \<Rightarrow> drop_scope" where
   "let_temps ext n b t = (let stop = length (stack_slots t) - b; ids = rev [n..<stop]
-   in if ext then temp_scope t (concat (map (\<lambda>slot. case slot of Alive v \<Rightarrow> borrow_roots v | _ \<Rightarrow> [])
+   in if ext then temp_scope t (concat (map (\<lambda>slot. case slot of StackValue v \<Rightarrow> borrow_roots v | _ \<Rightarrow> [])
           (drop (stop - 1) (stack_slots t)))) ids else ids)"
 
 definition end_let :: "bool \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> memory \<Rightarrow> memory" where

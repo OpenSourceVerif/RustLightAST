@@ -62,11 +62,11 @@ definition value_calls :: "(int \<Rightarrow> bool) \<Rightarrow> call_scope" wh
 
 definition stack_calls :: "(int \<Rightarrow> bool) \<Rightarrow> call_scope" where
   "stack_calls D vs s \<longleftrightarrow> (\<exists>i a. vs = [VRef Mut (slot i)] \<and> i < length (stack_slots s)
-      \<and> stack_slots s ! i = Alive (uint a) \<and> D a)"
+      \<and> stack_slots s ! i = StackValue (uint a) \<and> D a)"
 
 lemma observes_slot:
   "observes s (slot i) = ResVal (uint a) \<longleftrightarrow>
-    i < length (stack_slots s) \<and> stack_slots s ! i = Alive (uint a)"
+    i < length (stack_slots s) \<and> stack_slots s ! i = StackValue (uint a)"
   by (cases "stack_slots s ! i")
      (auto simp: observes_def read_place_def bind_v_def pure_v_def emit_def split: if_splits)
 
@@ -89,7 +89,7 @@ proof -
     fix a assume "fn_domain (stack_spec D) a"
     then show "\<exists>vs s. stack_calls D vs s \<and> input_rel (stack_spec D) a vs s"
       by (intro exI[of _ "[VRef Mut (slot 0)]"]
-                exI[of _ "empty_memory\<lparr>stack_slots := [Alive (uint a)]\<rparr>"])
+                exI[of _ "empty_memory\<lparr>stack_slots := [StackValue (uint a)]\<rparr>"])
          (simp add: stack_spec_def stack_calls_def observes_slot)
   qed
 qed
@@ -148,10 +148,10 @@ abbreviation bump_memory where
 
 abbreviation written_memory where
   "written_memory ge i s y \<equiv> (bump_memory ge i s)\<lparr>stack_slots :=
-    (stack_slots (bump_memory ge i s))[i := Alive (uint y)]\<rparr>"
+    (stack_slots (bump_memory ge i s))[i := StackValue (uint y)]\<rparr>"
 
 lemma store_parameter_result:
-  assumes i: "i < length (stack_slots s)" and cell: "stack_slots s ! i = Alive (uint a)"
+  assumes i: "i < length (stack_slots s)" and cell: "stack_slots s ! i = StackValue (uint a)"
   shows "execute (read_place (slot i)) (bump_memory ge i s) = (ResVal (uint a),bump_memory ge i s)"
     "execute (write_place (slot i) (uint y)) (bump_memory ge i s) = (ResVal (),written_memory ge i s y)"
     "observes (written_memory ge i s y) (slot i) = ResVal (uint y)"
@@ -167,12 +167,12 @@ proof (rule validates_entryI[OF stack_coverage(1)], rule fn_refinementI)
   fix a vs s
   assume dom: "fn_domain (stack_spec succ_domain) a" and pre: "input_rel (stack_spec succ_domain) a vs s"
   obtain i where vs: "vs = [VRef Mut (slot i)]" and cell:
-    "i < length (stack_slots s)" "stack_slots s ! i = Alive (uint a)"
+    "i < length (stack_slots s)" "stack_slots s ! i = StackValue (uint a)"
     using pre by (auto simp: stack_spec_def observes_slot)
   have add_ok: "eval_bop OpAdd (uint a) (uint 1) = ResVal (uint (successor a))"
     using dom by (intro checked_succ) (simp_all add: stack_spec_def)
   let ?m = "parameter_memory ge mty (VRef Mut (slot i)) s"
-  let ?t = "?m\<lparr>stack_slots := (stack_slots ?m)[i := Alive (uint (successor a))]\<rparr>"
+  let ?t = "?m\<lparr>stack_slots := (stack_slots ?m)[i := StackValue (uint (successor a))]\<rparr>"
   have wr: "execute (write_place (slot i) (uint (successor a))) ?m = (ResVal (),?t)"
     by (rule store_parameter_result(2)[OF cell])
   have post: "fn_post (stack_spec succ_domain) a (successor a) vs s VUnit (retire_from (length (stack_slots s)) ?t)"

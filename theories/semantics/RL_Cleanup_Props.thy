@@ -13,7 +13,7 @@ next
   case (Suc k)
   have one: "stack_slots (release_one (release k) a s) = stack_slots s \<and>
              length (heap_cells (release_one (release k) a s)) = length (heap_cells s)" for a s
-    using Suc.IH by (auto simp: release_one_def Let_def free_cell_def split: option.splits if_splits)
+    using Suc.IH by (auto simp: release_one_def Let_def free_cell_def dec_rc_def split: option.splits if_splits nat.splits)
   have many: "stack_slots (fold (release_one (release k)) xs s) = stack_slots s \<and>
     length (heap_cells (fold (release_one (release k)) xs s)) = length (heap_cells s)" for xs s
     by (induction xs arbitrary: s) (simp_all add: one[THEN conjunct1] one[THEN conjunct2])
@@ -44,12 +44,12 @@ lemma cleanup_current[simp]: "cleanup_from (length (stack_slots s)) s = s"
 lemma cleanup_slot_shape[simp]:
   "length (stack_slots (cleanup_slot i s)) = length (stack_slots s)"
   "length (heap_cells (cleanup_slot i s)) = length (heap_cells s)"
-  by (simp_all add: cleanup_slot_def retire_slot_def split: option.splits slot_state.splits)
+  by (simp_all add: cleanup_slot_def retire_slot_def split: option.splits stack_slot.splits)
 
 lemma cleanup_slot_at:
   "at_nat (stack_slots (cleanup_slot i s)) j =
-    (if j = i \<and> j < length (stack_slots s) then Some Dead else at_nat (stack_slots s) j)"
-  by (auto simp: cleanup_slot_def retire_slot_def nth_list_update split: if_splits slot_state.splits)
+    (if j = i \<and> j < length (stack_slots s) then Some StackDead else at_nat (stack_slots s) j)"
+  by (auto simp: cleanup_slot_def retire_slot_def nth_list_update split: if_splits stack_slot.splits)
 
 lemma scope_shape[simp]:
   "length (stack_slots (cleanup_scope ids s)) = length (stack_slots s)"
@@ -58,7 +58,7 @@ lemma scope_shape[simp]:
 
 lemma scope_at:
   "at_nat (stack_slots (cleanup_scope ids s)) j =
-   (if j \<in> set ids \<and> j < length (stack_slots s) then Some Dead else at_nat (stack_slots s) j)"
+   (if j \<in> set ids \<and> j < length (stack_slots s) then Some StackDead else at_nat (stack_slots s) j)"
 proof (induction ids arbitrary: s)
   case Nil then show ?case by (simp add: cleanup_scope_def)
 next
@@ -69,29 +69,56 @@ next
 qed
 
 lemma moved_cleanup:
-  "at_nat (stack_slots s) i = Some Moved \<Longrightarrow> cleanup_slot i s = retire_slot i s"
-  "at_nat (stack_slots s) i = Some Dead \<Longrightarrow> cleanup_slot i s = s"
+  "at_nat (stack_slots s) i = Some StackMoved \<Longrightarrow> cleanup_slot i s = retire_slot i s"
+  "at_nat (stack_slots s) i = Some StackDead \<Longrightarrow> cleanup_slot i s = s"
   by (simp_all add: cleanup_slot_def del: at_nat.simps)
 
 lemma dead_heap_access:
-  assumes d: "at_nat (heap_cells s) h = Some Dead"
+  assumes d: "at_nat (heap_cells s) h = Some HeapDead"
   shows "execute (read_place (Place (HeapCell h) fs)) s = (ResStuck,s)"
     "execute (write_place (Place (HeapCell h) fs) x) s = (ResStuck,s)"
     "execute (move_place (Place (HeapCell h) fs)) s = (ResStuck,s)"
     "execute (clone_val (Suc k) (VRc h)) s = (ResStuck,s)"
   by (simp_all add: d read_place_def move_place_def bind_v_def emit_def retain_rc_def del: at_nat.simps)
 
+lemma rc_read_only:
+  assumes cell: "at_nat (heap_cells s) h = Some (RcValue n v)"
+  shows "\<not> writable s (Place (HeapCell h) fs)"
+    "execute (write_place (Place (HeapCell h) fs) x) s = (ResStuck,s)"
+    "execute (assign_place (Place (HeapCell h) fs) x) s = (ResStuck,s)"
+    "execute (move_place (Place (HeapCell h) fs)) s = (ResStuck,s)"
+proof -
+  have no: "\<not> writable s (Place (HeapCell h) fs)"
+    by (cases n) (simp_all add: cell strong_count_def del: at_nat.simps)
+  show "\<not> writable s (Place (HeapCell h) fs)" by (rule no)
+  show "execute (write_place (Place (HeapCell h) fs) x) s = (ResStuck,s)" by (rule write_denied[OF no])
+  show "execute (assign_place (Place (HeapCell h) fs) x) s = (ResStuck,s)"
+    by (simp only: assign_place_def action.sel no if_False)
+  show "execute (move_place (Place (HeapCell h) fs)) s = (ResStuck,s)"
+    by (rule move_denied[OF disjI2[OF no]])
+qed
+
 lemma clone_rc_increments:
-  assumes "at_nat (heap_cells s) h = Some (Alive v)"
-      and "execute (clone_val (Suc k) (VRc h)) s = (ResVal w,t)"
-  shows "w = VRc h \<and> heap_cells t = heap_cells s \<and> strong_count t h = Suc (strong_count s h)"
-  using assms(2) by (auto simp: retain_rc_def strong_count_def assms(1) simp del: at_nat.simps)
+  assumes cell: "at_nat (heap_cells s) h = Some (RcValue (Suc n) v)"
+      and run: "execute (clone_val (Suc k) (VRc h)) s = (ResVal w,t)"
+  shows "w = VRc h \<and> stack_slots t = stack_slots s \<and>
+    heap_cells t = (heap_cells s)[h := RcValue (Suc (Suc n)) v] \<and>
+    root_value t (HeapCell h) = root_value s (HeapCell h) \<and>
+    strong_count t h = Suc (strong_count s h)"
+proof -
+  have lt: "h < length (heap_cells s)" using cell by (auto split: if_splits)
+  have eq: "w = VRc h" "t = s\<lparr>heap_cells := (heap_cells s)[h := RcValue (Suc (Suc n)) v]\<rparr>"
+    using run by (simp_all add: retain_rc_def cell del: at_nat.simps)
+  show ?thesis using cell by (simp add: lt eq strong_count_def)
+qed
 
 lemma drop_rc_shared:
-  "at_nat (heap_cells s) h = Some (Alive v) \<Longrightarrow> h \<in> set (rc_extra s) \<Longrightarrow>
-   drop_value (VRc h) s = s\<lparr>rc_extra := remove1 h (rc_extra s)\<rparr>"
-  by (simp add: drop_value_def release_one_def del: at_nat.simps)
-
+  assumes cell: "at_nat (heap_cells s) h = Some (RcValue (Suc (Suc n)) v)"
+  shows "drop_value (VRc h) s = s\<lparr>heap_cells := (heap_cells s)[h := RcValue (Suc n) v]\<rparr>"
+proof -
+  have at: "heap_cells s ! h = RcValue (Suc (Suc n)) v" using cell by (auto split: if_splits)
+  show ?thesis by (simp add: drop_value_def release_one_def strong_count_def dec_rc_def at cell del: at_nat.simps)
+qed
 
 lemma release_stack:
   "release k v (s\<lparr>stack_slots := xs\<rparr>) = (release k v s)\<lparr>stack_slots := xs\<rparr>"
@@ -103,7 +130,7 @@ next
     by (simp add: free_cell_def)
   have one: "release_one (release k) a (s\<lparr>stack_slots := xs\<rparr>) =
     (release_one (release k) a s)\<lparr>stack_slots := xs\<rparr>" for a s
-    by (auto simp: release_one_def Let_def swap Suc.IH split: option.splits if_splits)
+    by (auto simp: release_one_def Let_def swap Suc.IH strong_count_def dec_rc_def split: option.splits if_splits nat.splits)
   have many: "fold (release_one (release k)) as (s\<lparr>stack_slots := xs\<rparr>) =
       (fold (release_one (release k)) as s)\<lparr>stack_slots := xs\<rparr>" for as s
     by (induction as arbitrary: s) (simp_all add: one)
@@ -118,7 +145,7 @@ lemma cleanup_unchanged:
   "n = length (stack_slots t) \<Longrightarrow> cleanup_from n t = t"
   by simp
 
-lemma fold_dead[simp]: "fold drop_slot (replicate k Dead) s = s"
+lemma fold_dead[simp]: "fold drop_slot (replicate k StackDead) s = s"
   by (induction k) simp_all
 
 lemma cleanup_retired[simp]:
@@ -148,9 +175,9 @@ lemma cleanup_slot_eq:
   assumes lt: "i < length (stack_slots s)"
   shows "cleanup_slot i s = retire_slot i (drop_slot (stack_slots s ! i) s)"
 proof (cases "stack_slots s ! i")
-  case Dead
-  have eq: "(stack_slots s)[i := Dead] = stack_slots s" using Dead by (metis list_update_id)
-  show ?thesis by (simp add: lt Dead cleanup_slot_def retire_slot_def eq)
+  case StackDead
+  have eq: "(stack_slots s)[i := StackDead] = stack_slots s" using StackDead by (metis list_update_id)
+  show ?thesis by (simp add: lt StackDead cleanup_slot_def retire_slot_def eq)
 qed (simp_all add: lt cleanup_slot_def)
 
 lemma drop_retire:
@@ -206,7 +233,7 @@ lemma release_invariant:
   assumes enter: "\<And>s h v. P s \<Longrightarrow> h \<in> U \<Longrightarrow> root_value s (HeapCell h) = Some v \<Longrightarrow>
                    owns_within U v"
     and free: "\<And>s h. P s \<Longrightarrow> h \<in> U \<Longrightarrow> P (free_cell h s)"
-    and dec: "\<And>s h. P s \<Longrightarrow> h \<in> U \<Longrightarrow> P (s\<lparr>rc_extra := remove1 h (rc_extra s)\<rparr>)"
+    and dec: "\<And>s h. P s \<Longrightarrow> h \<in> U \<Longrightarrow> P (dec_rc h s)"
     and own: "owns_within U v" and pre: "P s"
   shows "P (release k v s)"
   using own pre
@@ -222,7 +249,7 @@ next
     have recurse: "P (release k x (free_cell (owner_id a) t))"
       by (rule Suc.IH[OF enter[OF p u Some] free[OF p u]])
     show ?thesis by (simp only: release_one_def Let_def Some option.case)
-      (auto intro: recurse dec[OF p u] split: if_splits)
+      (auto intro: p recurse dec[OF p u] split: if_splits nat.splits)
   qed
   have many: "(\<forall>a\<in>set as. owner_id a \<in> U) \<Longrightarrow> P t \<Longrightarrow>
       P (fold (release_one (release k)) as t)" for as t
@@ -232,31 +259,40 @@ qed
 
 lemma kill_lookup:
   "at_nat (heap_cells (free_cell h s)) i =
-    (if i = h \<and> i < length (heap_cells s) then Some Dead else at_nat (heap_cells s) i)"
+    (if i = h \<and> i < length (heap_cells s) then Some HeapDead else at_nat (heap_cells s) i)"
   by (cases "i = h") (simp_all add: free_cell_def)
 
+lemma dec_lookup:
+  "at_nat (heap_cells (dec_rc h s)) i =
+    (if i = h then map_option release_handle (at_nat (heap_cells s) i)
+     else at_nat (heap_cells s) i)"
+  by (cases "i = h") (simp_all add: dec_rc_def)
+
+lemma release_handle_value[simp]: "heap_value (release_handle c) = heap_value c"
+  by (induction c rule: release_handle.induct) simp_all
+
+lemma dec_root[simp]: "root_value (dec_rc h s) (HeapCell i) = root_value s (HeapCell i)"
+  by (cases "i = h"; cases "at_nat (heap_cells s) i") (auto simp: dec_lookup simp del: at_nat.simps)
+
 lemma release_dead:
-  assumes "at_nat (heap_cells s) h = Some Dead"
-  shows "at_nat (heap_cells (release k v s)) h = Some Dead"
-  apply (rule release_invariant[where U=UNIV and P="\<lambda>s. at_nat (heap_cells s) h = Some Dead"])
-  using assms by (auto simp: owns_within_def kill_lookup simp del: at_nat.simps)
+  assumes "at_nat (heap_cells s) h = Some HeapDead"
+  shows "at_nat (heap_cells (release k v s)) h = Some HeapDead"
+  apply (rule release_invariant[where U=UNIV and P="\<lambda>s. at_nat (heap_cells s) h = Some HeapDead"])
+  using assms by (auto simp: owns_within_def kill_lookup dec_lookup simp del: at_nat.simps)
+
+lemma freed_index:
+  "at_nat (heap_cells s) h = Some c \<Longrightarrow> at_nat (heap_cells (free_cell h s)) h = Some HeapDead"
+  by (auto simp: free_cell_def split: if_splits)
 
 lemma last_owner_frees:
-  assumes a: "at_nat (heap_cells s) h = Some (Alive v)"
-  shows "at_nat (heap_cells (drop_value (VBox h) s)) h = Some Dead"
-    "h \<notin> set (rc_extra s) \<Longrightarrow> at_nat (heap_cells (drop_value (VRc h) s)) h = Some Dead"
-proof -
-  have d: "at_nat (heap_cells (free_cell h s)) h = Some Dead"
-    using a by (auto simp: free_cell_def split: if_splits)
-  show "at_nat (heap_cells (drop_value (VBox h) s)) h = Some Dead"
-    by (simp add: drop_value_def release_one_def a release_dead[OF d] del: at_nat.simps)
-  show "h \<notin> set (rc_extra s) \<Longrightarrow> at_nat (heap_cells (drop_value (VRc h) s)) h = Some Dead"
-    by (simp add: drop_value_def release_one_def a release_dead[OF d] del: at_nat.simps)
-qed
-
-lemma count_other:
-  "j \<noteq> h \<Longrightarrow> count_list (remove1 h xs) j = count_list xs j"
-  by (induction xs) auto
+  "at_nat (heap_cells s) h = Some (BoxValue v) \<Longrightarrow>
+    at_nat (heap_cells (drop_value (VBox h) s)) h = Some HeapDead"
+  "at_nat (heap_cells s) h = Some BoxMoved \<Longrightarrow>
+    at_nat (heap_cells (drop_value (VBox h) s)) h = Some HeapDead"
+  "at_nat (heap_cells s) h = Some (RcValue 1 v) \<Longrightarrow>
+    at_nat (heap_cells (drop_value (VRc h) s)) h = Some HeapDead"
+  by (auto simp: drop_value_def release_one_def strong_count_def simp del: at_nat.simps
+    intro: release_dead freed_index)
 
 lemma free_closed:
   "ownership_closed U s \<Longrightarrow> ownership_closed U (free_cell h s)"
@@ -267,29 +303,26 @@ text \<open>The caller may protect any cell outside a set closed under ownership
 lemma drop_frame:
   assumes own: "owns_within U v" and c: "ownership_closed U s" and sep: "j \<notin> U"
   shows "ownership_closed U (drop_value v s) \<and>
-     at_nat (heap_cells (drop_value v s)) j = at_nat (heap_cells s) j \<and>
-     count_list (rc_extra (drop_value v s)) j = count_list (rc_extra s) j"
+     at_nat (heap_cells (drop_value v s)) j = at_nat (heap_cells s) j"
   unfolding drop_value_def
   apply (rule release_invariant[where U=U and P="\<lambda>t. ownership_closed U t \<and>
-    at_nat (heap_cells t) j = at_nat (heap_cells s) j \<and> count_list (rc_extra t) j = count_list (rc_extra s) j"])
+    at_nat (heap_cells t) j = at_nat (heap_cells s) j"])
       apply (auto simp: ownership_closed_def)[1]
-     subgoal for t h using sep by (auto simp: kill_lookup free_cell_def[THEN arg_cong[where f=rc_extra]]
-       simp del: at_nat.simps intro: free_closed)
-    subgoal for t h using sep by (auto simp: ownership_closed_def) (metis count_other)
+     subgoal for t h using sep by (auto simp: kill_lookup simp del: at_nat.simps intro: free_closed)
+    subgoal for t h using sep by (auto simp: ownership_closed_def dec_lookup simp del: at_nat.simps root_value.simps)
    apply (rule own)
   by (simp add: c)
 
 lemma move_then_cleanup:
   assumes "execute (move_place (Place (StackSlot i) [])) s = (ResVal v,t)"
-  shows "cleanup_slot i t = retire_slot i t \<and> heap_cells (cleanup_slot i t) = heap_cells s \<and>
-         rc_extra (cleanup_slot i t) = rc_extra s"
+  shows "cleanup_slot i t = retire_slot i t \<and> heap_cells (cleanup_slot i t) = heap_cells s"
 proof (cases "at_nat (stack_slots s) i")
   case None with assms show ?thesis
     by (simp add: move_place_def read_place_def bind_v_def emit_def del: at_nat.simps)
 next
   case (Some a)
   have lt: "i < length (stack_slots s)" using Some by (auto split: if_splits)
-  have eq: "t = s\<lparr>stack_slots := (stack_slots s)[i := Moved]\<rparr>"
+  have eq: "t = s\<lparr>stack_slots := (stack_slots s)[i := StackMoved]\<rparr>"
     using assms by (cases a)
       (auto simp: move_place_def read_place_def bind_v_def emit_def pure_v_def Some
         simp del: at_nat.simps split: if_splits)
@@ -299,12 +332,11 @@ qed
 
 definition scope_within where
   "scope_within U ids s \<longleftrightarrow> (\<forall>i\<in>set ids. \<forall>v.
-    at_nat (stack_slots s) i = Some (Alive v) \<longrightarrow> owns_within U v)"
+    at_nat (stack_slots s) i = Some (StackValue v) \<longrightarrow> owns_within U v)"
 
 theorem cleanup_frame:
   assumes within: "scope_within U ids s" and closed: "ownership_closed U s" and outside: "j \<notin> U"
-  shows "at_nat (heap_cells (cleanup_scope ids s)) j = at_nat (heap_cells s) j \<and>
-         count_list (rc_extra (cleanup_scope ids s)) j = count_list (rc_extra s) j"
+  shows "at_nat (heap_cells (cleanup_scope ids s)) j = at_nat (heap_cells s) j"
   using within closed
 proof (induction ids arbitrary: s)
   case Nil then show ?case by (simp add: cleanup_scope_def)
@@ -314,42 +346,37 @@ next
   have tail: "scope_within U ids ?t" using Cons.prems(1)
     by (auto simp: scope_within_def cleanup_slot_at simp del: at_nat.simps split: if_splits)
   have step: "ownership_closed U ?t \<and>
-       at_nat (heap_cells ?t) j = at_nat (heap_cells s) j \<and>
-       count_list (rc_extra ?t) j = count_list (rc_extra s) j"
+       at_nat (heap_cells ?t) j = at_nat (heap_cells s) j"
   proof -
-    have own: "owns_within U v" if "at_nat (stack_slots s) i = Some (Alive v)" for v
+    have own: "owns_within U v" if "at_nat (stack_slots s) i = Some (StackValue v)" for v
       using that Cons.prems(1) by (auto simp: scope_within_def simp del: at_nat.simps)
     have skip: "ownership_closed U (retire_slot i t) = ownership_closed U t" for t
       by (simp add: ownership_closed_def retire_slot_def)
-    have heap: "heap_cells (retire_slot i t) = heap_cells t" "rc_extra (retire_slot i t) = rc_extra t" for t
+    have heap: "heap_cells (retire_slot i t) = heap_cells t" for t
       by (simp_all add: retire_slot_def)
     show ?thesis using Cons.prems(2) drop_frame[OF own Cons.prems(2) outside]
-      by (auto simp: cleanup_slot_def skip heap simp del: at_nat.simps split: option.splits slot_state.splits)
+      by (auto simp: cleanup_slot_def skip heap simp del: at_nat.simps split: option.splits stack_slot.splits)
   qed
   have "cleanup_scope (i # ids) s = cleanup_scope ids ?t" by (simp add: cleanup_scope_def)
   then show ?case using Cons.IH[OF tail step[THEN conjunct1]] step by (simp del: at_nat.simps)
 qed
 
 lemma cleanup_heap_dead:
-  "at_nat (heap_cells s) j = Some Dead \<Longrightarrow>
-   at_nat (heap_cells (cleanup_scope ids s)) j = Some Dead"
+  "at_nat (heap_cells s) j = Some HeapDead \<Longrightarrow>
+   at_nat (heap_cells (cleanup_scope ids s)) j = Some HeapDead"
 proof (induction ids arbitrary: s)
   case Nil then show ?case by (simp add: cleanup_scope_def)
 next
   case (Cons i ids)
-  have "at_nat (heap_cells (cleanup_slot i s)) j = Some Dead" using Cons.prems
+  have "at_nat (heap_cells (cleanup_slot i s)) j = Some HeapDead" using Cons.prems
     by (auto simp: cleanup_slot_def retire_slot_def drop_value_def simp del: at_nat.simps release.simps
-      split: option.splits slot_state.splits intro: release_dead)
+      split: option.splits stack_slot.splits intro: release_dead)
   then show ?case using Cons.IH unfolding cleanup_scope_def by simp
 qed
 
-lemma rc_decrement:
-  "h \<in> set xs \<Longrightarrow> Suc (count_list (remove1 h xs) h) = count_list xs h"
-  by (induction xs) auto
-
 lemma drop_rc_decrements:
-  assumes a: "at_nat (heap_cells s) h = Some (Alive v)" and b: "h \<in> set (rc_extra s)"
+  assumes a: "at_nat (heap_cells s) h = Some (RcValue (Suc (Suc n)) v)"
   shows "Suc (strong_count (drop_value (VRc h) s) h) = strong_count s h"
-  by (simp add: drop_rc_shared[OF a b] strong_count_def a rc_decrement[OF b] del: at_nat.simps)
+  using a by (auto simp: drop_rc_shared[OF a] strong_count_def split: if_splits)
 
 end

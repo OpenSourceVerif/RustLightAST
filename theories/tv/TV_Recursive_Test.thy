@@ -20,7 +20,7 @@ lemma countdown_stack:
     and ty: "decl_type ge [] uty = Some uty"
     and bound: "int n \<le> high_int U32"
   shows "tv_call_at ge [name] [uint (int n)] s (\<lambda>v t. v = uint 1 \<and> (\<exists>m.
-    t = s\<lparr>stack_slots := stack_slots s @ replicate m Dead\<rparr>))"
+    t = s\<lparr>stack_slots := stack_slots s @ replicate m StackDead\<rparr>))"
   using bound
 proof (induction n arbitrary: s)
   case 0
@@ -38,7 +38,7 @@ next
   let ?m = "parameter_memory ge uty (uint (int (Suc n))) s"
   have smaller: "int n \<le> high_int U32" using Suc.prems by linarith
   have rec: "tv_call_at ge [name] [uint (int n)] ?m
-     (\<lambda>v t. v = uint 1 \<and> (\<exists>m. t = ?m\<lparr>stack_slots := stack_slots ?m @ replicate m Dead\<rparr>))"
+     (\<lambda>v t. v = uint 1 \<and> (\<exists>m. t = ?m\<lparr>stack_slots := stack_slots ?m @ replicate m StackDead\<rparr>))"
     by (rule Suc.IH[OF smaller])
   have lookup: "function_context ge [name] \<noteq> None" using ctx by (auto simp: linked_context_def split: if_splits)
   show ?case
@@ -117,7 +117,7 @@ qed
 lemma rejects_wrong_calling_convention:
   "\<not> target_covered (stack_calls succ_domain) (value_spec succ_domain)"
 proof -
-  let ?s = "empty_memory\<lparr>stack_slots := [Alive (uint 0)]\<rparr>"
+  let ?s = "empty_memory\<lparr>stack_slots := [StackValue (uint 0)]\<rparr>"
   have "stack_calls succ_domain [VRef Mut (slot 0)] ?s"
     by (simp add: stack_calls_def high_int_def low_int_def signed_ty_def)
   then show ?thesis unfolding target_covered_def

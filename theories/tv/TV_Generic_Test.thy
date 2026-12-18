@@ -62,7 +62,7 @@ next
 qed
 
 abbreviation bound_mem where
-  "bound_mem s v \<equiv> s\<lparr>stack_slots := stack_slots s @ [Moved,Alive v]\<rparr>"
+  "bound_mem s v \<equiv> s\<lparr>stack_slots := stack_slots s @ [StackMoved,StackValue v]\<rparr>"
 abbreviation param_pos where
   "param_pos s \<equiv> Place (StackSlot (Suc (length (stack_slots s)))) []"
 
@@ -72,7 +72,7 @@ lemma entry_peek:
 
 lemma parameter_move:
   assumes cp: "\<not> copy_ty ge owner" and iv: "intact v"
-  shows "execute (do { q \<leftarrow> alloc_slot (Alive v);
+  shows "execute (do { q \<leftarrow> alloc_slot (StackValue v);
        bind_value 6 ge (PVar Shared (Local name uid)) owner q }) s =
      (ResVal [(uid,param_pos s)], bound_mem s v)"
   by (simp add: bind_value_def alloc_slot_def commit_bindings_def read_or_move_def cp
@@ -116,7 +116,7 @@ theorem is_empty_call:
       and cp: "\<not> copy_ty ge owner"
       and iv: "intact v" and rel: "list_shape adt nil_id cons_id R xs s F v"
   shows "execute (eval_call 7 env path [v]) s =
-    (ResVal (VBool (xs = [])),(drop_value v s)\<lparr>stack_slots := stack_slots s @ [Dead,Dead]\<rparr>)"
+    (ResVal (VBool (xs = [])),(drop_value v s)\<lparr>stack_slots := stack_slots s @ [StackDead,StackDead]\<rparr>)"
 proof -
   let ?fr = "\<lparr>variables = [(uid,param_pos s)], lexical_module = md, tenv = []\<rparr>"
   have local: "map_of (variables ?fr) uid = Some (param_pos s)" by simp
@@ -125,9 +125,9 @@ proof -
     by (simp add: empty_body_def)
   have param: "execute (bind_value 6 ge (PVar Shared (Local name uid)) owner
        (Place (StackSlot (length (stack_slots s))) []))
-       (s\<lparr>stack_slots := stack_slots s @ [Alive v]\<rparr>) = (ResVal [(uid,param_pos s)], bound_mem s v)"
+       (s\<lparr>stack_slots := stack_slots s @ [StackValue v]\<rparr>) = (ResVal [(uid,param_pos s)], bound_mem s v)"
     using parameter_move[OF cp iv, of name uid s] by (simp add: bind_v_def alloc_slot_def)
-  have two: "replicate 2 Dead = [Dead,Dead]" by (simp add: numeral_eq_Suc)
+  have two: "replicate 2 StackDead = [StackDead,StackDead]" by (simp add: numeral_eq_Suc)
   show ?thesis
     by (simp add: call7 two finish_call_def cleanup_from_def retire_from_def eval_call_step_def prepare_call_def run_body_def bind_args_def defn empty_fn_def ty bind_v_def pure_v_def emit_def
           catch_return_def e Let_def param alloc_slot_def body
@@ -141,7 +141,7 @@ definition empty_spec :: "'a value_rel \<Rightarrow> ('a list,bool) fn_spec" whe
      input_rel = (\<lambda>xs vs s. \<exists>F v. vs = [v] \<and> list_shape adt nil_id cons_id R xs s F v),
      output_rel = (\<lambda>b vs s w t. w = VBool b),
      effects = (\<lambda>xs vs s w t. length vs = 1 \<and>
-       t = (drop_value (hd vs) s)\<lparr>stack_slots := stack_slots s @ [Dead,Dead]\<rparr>)\<rparr>"
+       t = (drop_value (hd vs) s)\<lparr>stack_slots := stack_slots s @ [StackDead,StackDead]\<rparr>)\<rparr>"
 
 context
   fixes ge :: genv and et :: ty and fs :: "(vis \<times> ty) list"
@@ -222,12 +222,12 @@ lemmas box_bool_tv = poly_demo[where R="rel_box rel_bool", OF demo_box wf_rel_po
 
 lemma bool_input:
   "input_rel (demo.empty_spec rel_bool) [b] [VCtor [0] 2 [VBool b,VBox 0]]
-     (empty_memory\<lparr>heap_cells := [Alive (VCtor [0] 1 [])]\<rparr>)"
-  by (auto simp: demo.empty_spec_def rel_scalar_def observes_heap_root)
+     (empty_memory\<lparr>heap_cells := [BoxValue (VCtor [0] 1 [])]\<rparr>)"
+  by (auto simp: demo.empty_spec_def rel_scalar_def observes_heap_root strong_count_def)
 
 lemma boxed_input:
   "input_rel (demo.empty_spec (rel_box rel_bool)) [b] [VCtor [0] 2 [VBox 1,VBox 0]]
-     (empty_memory\<lparr>heap_cells := [Alive (VCtor [0] 1 []), Alive (VBool b)]\<rparr>)"
-  by (auto simp: demo.empty_spec_def box_iff rel_scalar_def observes_heap_root)
+     (empty_memory\<lparr>heap_cells := [BoxValue (VCtor [0] 1 []), BoxValue (VBool b)]\<rparr>)"
+  by (auto simp: demo.empty_spec_def box_iff rel_scalar_def observes_heap_root strong_count_def)
 
 end

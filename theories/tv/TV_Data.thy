@@ -22,7 +22,7 @@ lemma wf_rel_shapes:
 
 lemma agrees_empty[simp]: "agrees_on {} m t" by (simp add: agrees_on_def)
 lemma agrees_insert[simp]:
-  "agrees_on (insert p F) m t \<longleftrightarrow> observes t p = observes m p \<and> agrees_on F m t"
+  "agrees_on (insert p F) m t \<longleftrightarrow> observes t p = observes m p \<and> shared_root t p = shared_root m p \<and> agrees_on F m t"
   by (auto simp: agrees_on_def)
 lemma agrees_union[simp]:
   "agrees_on (F \<union> G) m t \<longleftrightarrow> agrees_on F m t \<and> agrees_on G m t"
@@ -45,7 +45,7 @@ definition boxed :: "shape \<Rightarrow> shape" where
 
 lemma boxed_iff:
   "boxed P s F v \<longleftrightarrow> (\<exists>h x G. v = VBox h \<and> F = insert (heap_root h) G \<and>
-     reads_at s (heap_root h) x \<and> P s G x)"
+     strong_count s h = 0 \<and> reads_at s (heap_root h) x \<and> P s G x)"
   unfolding boxed_def shape_of_def box_iff by simp
 
 fun fields_of :: "shape list \<Rightarrow> rval list obs" where

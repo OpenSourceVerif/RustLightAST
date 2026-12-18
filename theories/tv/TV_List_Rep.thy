@@ -14,7 +14,7 @@ where
 | "list_shape adt nil cons R (x # xs) s F v \<longleftrightarrow>
     (\<exists>w h tail I J. v = VCtor adt cons [w, VBox h] \<and>
       F = insert (Place (HeapCell h) []) (I \<union> J) \<and>
-      R s I w x \<and> observes s (Place (HeapCell h) []) = ResVal tail \<and>
+      R s I w x \<and> \<not> shared_root s (heap_root h) \<and> observes s (Place (HeapCell h) []) = ResVal tail \<and>
       list_shape adt nil cons R xs s J tail)"
 
 definition rel_list :: "path_id \<Rightarrow> sym_id \<Rightarrow> sym_id \<Rightarrow> 'a value_rel \<Rightarrow> 'a list value_rel" where
@@ -32,7 +32,7 @@ next
   then obtain w h tail I J where e: "v = VCtor adt cons [w,VBox h]"
     "F = insert (Place (HeapCell h) []) (I \<union> J)" "R s I w x"
     "observes s (Place (HeapCell h) []) = ResVal tail"
-    "list_shape adt nil cons R xs s J tail" by auto
+    "list_shape adt nil cons R xs s J tail" "\<not> shared_root s (heap_root h)" by auto
   show ?case using e wf_rel_facts[OF wf e(3)] Cons.IH[OF e(5)]
     unfolding valid_footprint_def by auto
 qed
@@ -50,14 +50,15 @@ next
   then obtain w h tail I J where e: "v = VCtor adt cons [w,VBox h]"
     "F = insert (Place (HeapCell h) []) (I \<union> J)" "R s I w x"
     "observes s (Place (HeapCell h) []) = ResVal tail"
-    "list_shape adt nil cons R xs s J tail" by auto
+    "list_shape adt nil cons R xs s J tail" "\<not> shared_root s (heap_root h)" by auto
   have head: "R t I w x" using wf_frame[OF wf e(3) _ ext] Cons.prems(2) e(2)
     by (blast intro: agrees_on_subset)
   have rest: "list_shape adt nil cons R xs t J tail" using Cons.IH[OF e(5)] Cons.prems(2) e(2)
     by (blast intro: agrees_on_subset)
   have ptr: "observes t (Place (HeapCell h) []) = ResVal tail"
     using Cons.prems(2) e(2,4) unfolding agrees_on_def by auto
-  show ?case using head rest ptr by (simp only: list_shape.simps e(1,2)) blast
+  have box: "\<not> shared_root t (heap_root h)" using Cons.prems(2) e(2,6) unfolding agrees_on_def by auto
+  show ?case using head rest ptr box by (simp only: list_shape.simps e(1,2)) blast
 qed
 
 theorem wf_rel_list:

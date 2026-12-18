@@ -101,18 +101,13 @@ lemma clone_rc_rel:
   shows "clone_rel (rel_rc R) sharing_clone"
 proof (unfold clone_rel_def, intro allI impI)
   fix s F v a assume rep: "rel_rc R s F v a"
-  then obtain h x where v: "v = VRc h" and cell: "at_nat (heap_cells s) h = Some (Alive x)"
-    by (auto simp: rel_pointer_def rel_at_def observes_heap_root del: at_nat.simps)
-  let ?t = "s\<lparr>rc_extra := h # rc_extra s\<rparr>"
+  then obtain h n x where v: "v = VRc h" and cell: "at_nat (heap_cells s) h = Some (RcValue (Suc n) x)"
+    unfolding rc_iff by blast
+  let ?t = "s\<lparr>heap_cells := (heap_cells s)[h := RcValue (Suc (Suc n)) x]\<rparr>"
   have run: "runs (\<lambda>k. clone_val k v) s v ?t"
     by (rule runs_shift) (simp add: v retain_rc_def cell del: at_nat.simps)
-  have eq: "observes ?t p = observes s p" for p
-  proof (cases p)
-    case (Place root fs)
-    show ?thesis unfolding Place by (rule observes_root_cong, cases root) simp_all
-  qed
-  have "rel_rc R ?t F v a" by (rule wf_frame[OF wf_rel_pointer[OF wf] rep])
-    (simp_all add: agrees_on_def eq mem_extends_def)
+  have "rel_rc R ?t F v a"
+    by (rule clone_transport[OF wf_rel_pointer[OF wf] rep runs_clone_frame[OF run]])
   with run show "\<exists>w t G. runs (\<lambda>k. clone_val k v) s w t \<and> rel_rc R t G w a \<and> sharing_clone s F G"
     unfolding sharing_clone_def by blast
 qed
@@ -124,7 +119,7 @@ lemma clone_shared:
   unfolding clone_rel_def sharing_clone_def rel_pointer_def by (blast intro: scalar_runs)
 
 lemma read_heap_root:
-  "at_nat (heap_cells s) h = Some (Alive v) \<Longrightarrow> intact v \<Longrightarrow>
+  "at_nat (heap_cells s) h = Some (BoxValue v) \<Longrightarrow> intact v \<Longrightarrow>
    execute (read_place (heap_root h)) s = (ResVal v,s)"
   by (simp add: observes_read[symmetric] observes_heap_root)
 
@@ -141,17 +136,17 @@ proof (unfold clone_rel_def, intro allI impI)
   obtain y t G where run: "runs (\<lambda>k. clone_val k x) s y t" and y: "R t G y a"
     and effect: "E s F G" by (rule clone_relD[OF cl x])
   let ?j = "length (heap_cells t)"
-  let ?u = "t\<lparr>heap_cells := heap_cells t @ [Alive y]\<rparr>"
-  have alloc: "runs (\<lambda>_. alloc_heap y) t ?j ?u" by (simp add: alloc_heap_def)
+  let ?u = "t\<lparr>heap_cells := heap_cells t @ [BoxValue y]\<rparr>"
+  have alloc: "runs (\<lambda>_. alloc_heap (BoxValue y)) t ?j ?u" by (simp add: alloc_heap_def)
   have read: "runs (\<lambda>_. read_place (heap_root h)) s x s"
     using cell by (simp add: observes_read)
   have cloned: "runs (\<lambda>k. clone_val k v) s (VBox ?j) ?u"
     apply (rule runs_shift) unfolding v clone_val.simps rval.case
     by (rule runs_bind[OF read], rule runs_bind[OF run], rule runs_bind[OF alloc], rule runs_pure)
-  have y': "R ?u G y a" by (rule clone_transport[OF wf y]) (auto simp: clone_frame_def)
+  have y': "R ?u G y a" by (rule clone_transport[OF wf y]) (auto simp: clone_frame_def nth_append)
   have box: "rel_box R ?u (insert (heap_root ?j) G) (VBox ?j) a"
-    unfolding box_iff using y' wf_intact[OF wf y] by (auto simp: observes_heap_root)
-  have "?j \<ge> length (heap_cells s)" using runs_clone_frame[OF run] by (auto simp: clone_frame_def)
+    unfolding box_iff using y' wf_intact[OF wf y] by (auto simp: observes_heap_root strong_count_def)
+  have "?j \<ge> length (heap_cells s)" using runs_clone_frame[OF run] by (auto simp: clone_frame_def nth_append)
   then have "D s H (insert (heap_root ?j) G)" unfolding H by (rule lift[OF effect])
   with cloned box show "\<exists>w t J. runs (\<lambda>k. clone_val k v) s w t \<and> rel_box R t J w a \<and> D s H J" by blast
 qed
@@ -300,7 +295,7 @@ text \<open>The body judgment uses the environment of the current block. A suffi
 lemmas bind_pure_left = bind_v_pure_left
 
 lemma reaches_alloc_heap[simp]:
-  "reaches (\<lambda>_. alloc_heap x) s Q \<longleftrightarrow> Q (length (heap_cells s)) (s\<lparr>heap_cells := heap_cells s @ [Alive x]\<rparr>)"
+  "reaches (\<lambda>_. alloc_heap x) s Q \<longleftrightarrow> Q (length (heap_cells s)) (s\<lparr>heap_cells := heap_cells s @ [x]\<rparr>)"
   by (simp add: reaches_def alloc_heap_def)
 lemma reaches_alloc_slot[simp]:
   "reaches (\<lambda>_. alloc_slot x) s Q \<longleftrightarrow> Q (Place (StackSlot (length (stack_slots s))) [])
@@ -334,7 +329,7 @@ lemma runs_call_stack:
   assumes run: "runs (\<lambda>k. eval_call k ge p vs) s v t"
   shows "keeps_dead s t"
     "\<And>i. length (stack_slots s) \<le> i \<Longrightarrow> i < length (stack_slots t) \<Longrightarrow>
-        at_nat (stack_slots t) i = Some Dead"
+        at_nat (stack_slots t) i = Some StackDead"
   using runsE[OF run] unfolding keeps_dead_def
   by (blast intro: eval_call_keeps_dead new_slots_dead)+
 
@@ -490,19 +485,19 @@ lemma tv_call:
 
 
 lemma tv_box_new:
-  "tv_expr_at ge fr e s (\<lambda>x t. Q (VBox (length (heap_cells t))) (t\<lparr>heap_cells := heap_cells t @ [Alive x]\<rparr>)) \<Longrightarrow>
+  "tv_expr_at ge fr e s (\<lambda>x t. Q (VBox (length (heap_cells t))) (t\<lparr>heap_cells := heap_cells t @ [BoxValue x]\<rparr>)) \<Longrightarrow>
    tv_expr_at ge fr (Expr (EBoxNew ts e) (Some ty)) s Q"
   by (rule expr_stepI, simp add: Let_def eval_expr_step_def tv_selectors, rule reaches_bind,
       erule reaches_weaken, rule reaches_bind, simp)
 
 lemma box_new_footprint:
   assumes r: "wf_rel R" "R s F v a"
-  defines "h \<equiv> length (heap_cells s)" and "t \<equiv> s\<lparr>heap_cells := heap_cells s @ [Alive v]\<rparr>"
+  defines "h \<equiv> length (heap_cells s)" and "t \<equiv> s\<lparr>heap_cells := heap_cells s @ [BoxValue v]\<rparr>"
   shows "rel_box R t (insert (heap_root h) F) (VBox h) a" "separated {heap_root h} F"
 proof -
-  have "R t F v a" by (rule clone_transport[OF r]) (auto simp: clone_frame_def t_def)
+  have "R t F v a" by (rule clone_transport[OF r]) (auto simp: clone_frame_def t_def nth_append)
   then show "rel_box R t (insert (heap_root h) F) (VBox h) a"
-    using wf_intact[OF r] by (auto simp: box_iff t_def h_def observes_heap_root)
+    using wf_intact[OF r] by (auto simp: box_iff t_def h_def observes_heap_root strong_count_def)
   show "separated {heap_root h} F" by (rule fresh_separated[OF _ wf_valid[OF r]])
     (auto simp: h_def fresh_heap_def)
 qed
@@ -526,19 +521,19 @@ lemma tv_deref:
 
 lemma tv_deref_box_copy:
   "copy_ty ge ty \<Longrightarrow> tv_place_at ge fr e s (\<lambda>p t. \<exists>h x. execute (read_place p) t = (ResVal (VBox h),t) \<and>
-    at_nat (heap_cells t) h = Some (Alive x) \<and> intact x \<and> Q x t) \<Longrightarrow>
+    at_nat (heap_cells t) h = Some (BoxValue x) \<and> intact x \<and> Q x t) \<Longrightarrow>
    tv_expr_at ge fr (Expr (EUnOp OpDeref e) (Some ty)) s Q"
   apply (rule tv_deref, erule reaches_weaken)
   by (fastforce simp: transfer_copy transfer_move intro: reaches_const read_heap_root)
 
 lemma move_heap_root:
-  "at_nat (heap_cells s) h = Some (Alive x) \<Longrightarrow> intact x \<Longrightarrow>
+  "at_nat (heap_cells s) h = Some (BoxValue x) \<Longrightarrow> intact x \<Longrightarrow>
    execute (move_place (Place (HeapCell h) [])) s =
-    (ResVal x,s\<lparr>heap_cells := (heap_cells s)[h := Moved]\<rparr>)"
-  by (simp add: move_place_def bind_v_def read_heap_root pure_v_def emit_def del: at_nat.simps)
+    (ResVal x,s\<lparr>heap_cells := (heap_cells s)[h := BoxMoved]\<rparr>)"
+  by (simp add: move_place_def bind_v_def read_heap_root strong_count_def pure_v_def emit_def del: at_nat.simps)
 lemma tv_deref_box_move:
   "moves_by_type ge ty \<Longrightarrow> tv_place_at ge fr e s (\<lambda>p t. \<exists>h x. execute (read_place p) t = (ResVal (VBox h),t) \<and>
-    at_nat (heap_cells t) h = Some (Alive x) \<and> intact x \<and> Q x (t\<lparr>heap_cells := (heap_cells t)[h := Moved]\<rparr>)) \<Longrightarrow>
+    at_nat (heap_cells t) h = Some (BoxValue x) \<and> intact x \<and> Q x (t\<lparr>heap_cells := (heap_cells t)[h := BoxMoved]\<rparr>)) \<Longrightarrow>
    tv_expr_at ge fr (Expr (EUnOp OpDeref e) (Some ty)) s Q"
   apply (rule tv_deref, erule reaches_weaken)
   by (fastforce simp: transfer_copy transfer_move intro: reaches_const move_heap_root)
@@ -552,15 +547,16 @@ lemma moved_box_contents:
     and move: "execute (move_place (heap_root h)) s = (ResVal x,t)"
   shows "R t F x a" "observes t (heap_root h) = ResStuck"
 proof -
-  have eq: "t = s\<lparr>heap_cells := (heap_cells s)[h := Moved]\<rparr>"
-    using move move_heap_root[of s h x] cell by (simp add: observes_heap_root)
+  have eq: "t = s\<lparr>heap_cells := (heap_cells s)[h := BoxMoved]\<rparr>"
+    using move move_heap_root[of s h x] cell unfolding observes_heap_root
+    by (auto dest: rc_read_only(4)[where fs="[]"] simp del: at_nat.simps)
   have agree: "agrees_on F s t"
   proof (unfold agrees_on_def, intro ballI)
     fix p assume "p \<in> F"
     then have "\<not> overlaps (heap_root h) p" using sep unfolding separated_def by blast
     moreover obtain a ps where p: "p = Place a ps" by (cases p) simp
-    ultimately show "observes t p = observes s p" unfolding p
-      by (cases a; auto simp: eq nth_list_update intro!: observes_root_cong)
+    ultimately show "observes t p = observes s p \<and> shared_root t p = shared_root s p" unfolding p
+      by (cases a; auto simp: eq nth_list_update strong_count_def intro!: observes_root_cong)
   qed
   show "R t F x a" by (rule wf_frame[OF wf inner agree]) (simp add: eq mem_extends_def)
   show "observes t (heap_root h) = ResStuck"
@@ -599,7 +595,7 @@ fun materializes where
 
 lemma tv_place_rvalue:
   assumes "materializes node"
-    "tv_expr_at ge fr (Expr node ann) s (\<lambda>v t. reaches (\<lambda>_. alloc_slot (Alive v)) t Q)"
+    "tv_expr_at ge fr (Expr node ann) s (\<lambda>v t. reaches (\<lambda>_. alloc_slot (StackValue v)) t Q)"
   shows "tv_place_at ge fr (Expr node ann) s Q"
   apply (rule place_stepI)
   using assms by (cases node rule: materializes.cases) (simp_all add: eval_place_step_def tv_selectors reaches_bind)
@@ -607,12 +603,12 @@ lemma tv_place_rvalue:
 lemma tv_stmt_let_var:
   assumes ty: "typeof_expr e = Some t"
     and init: "tv_place_at ge fr e s (\<lambda>p u. reaches (\<lambda>_. transfer ge t p) u
-      (\<lambda>v w. reaches (\<lambda>_. alloc_slot (Alive v)) w (\<lambda>q z. Q (enter_scope fr [(uid,q)])
+      (\<lambda>v w. reaches (\<lambda>_. alloc_slot (StackValue v)) w (\<lambda>q z. Q (enter_scope fr [(uid,q)])
         (end_let (extends_borrow e) (length (stack_slots s)) 1 z))))"
   shows "tv_stmt_at ge fr (SLet (PVar mode (Local n uid)) ann (Some e)) s Q"
 proof -
   have bind: "reaches (\<lambda>k. bind_value k ge (PVar mode (Local n uid)) t p) u B"
-    if "reaches (\<lambda>_. transfer ge t p) u (\<lambda>v w. reaches (\<lambda>_. alloc_slot (Alive v)) w (\<lambda>q z. B [(uid,q)] z))"
+    if "reaches (\<lambda>_. transfer ge t p) u (\<lambda>v w. reaches (\<lambda>_. alloc_slot (StackValue v)) w (\<lambda>q z. B [(uid,q)] z))"
     for p u B
     apply (rule reaches_shift, simp add: bind_value_def commit_bindings_def)
     apply (rule reaches_bind, rule reaches_bind)
@@ -670,7 +666,7 @@ fun copies_value where
 
 definition parameter_memory where
   "parameter_memory ge t x s = s\<lparr>stack_slots := stack_slots s @
-    [if copies_value ge t x then Alive x else Moved, Alive x]\<rparr>"
+    [if copies_value ge t x then StackValue x else StackMoved, StackValue x]\<rparr>"
 definition parameter_frame where
   "parameter_frame m uid s = enter_scope (empty_frame\<lparr>lexical_module := m\<rparr>)
      [(uid,Place (StackSlot (Suc (length (stack_slots s)))) [])]"
@@ -755,12 +751,12 @@ lemma reaches_constant_iff:
   by (auto simp: reaches_def split: prod.splits outcome.splits)
 
 lemma clone_box_int_exact:
-  assumes "at_nat (heap_cells s) h = Some (Alive (VInt tag a))"
-    and post: "Q (VBox (length (heap_cells s))) (s\<lparr>heap_cells := heap_cells s @ [Alive (VInt tag a)]\<rparr>)"
+  assumes "at_nat (heap_cells s) h = Some (BoxValue (VInt tag a))"
+    and post: "Q (VBox (length (heap_cells s))) (s\<lparr>heap_cells := heap_cells s @ [BoxValue (VInt tag a)]\<rparr>)"
   shows "reaches (\<lambda>k. clone_val k (VBox h)) s Q"
 proof -
   have run: "execute (clone_val (Suc (Suc 0)) (VBox h)) s =
-    (ResVal (VBox (length (heap_cells s))),s\<lparr>heap_cells := heap_cells s @ [Alive (VInt tag a)]\<rparr>)"
+    (ResVal (VBox (length (heap_cells s))),s\<lparr>heap_cells := heap_cells s @ [BoxValue (VInt tag a)]\<rparr>)"
     using assms by (simp add: read_heap_root bind_v_def alloc_heap_def pure_v_def emit_def)
   show ?thesis unfolding reaches_def using runs_monoI[where A="\<lambda>k. clone_val k (VBox h)", OF run clone_val_mono] post by blast
 qed

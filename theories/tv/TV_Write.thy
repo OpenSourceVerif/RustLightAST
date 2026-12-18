@@ -71,6 +71,16 @@ qed
 lemma slot_roundtrip[simp]: "slot_value (value_slot v) = Some v"
   by (cases v) simp_all
 
+lemma box_roundtrip[simp]: "heap_value (value_box v) = Some v"
+  by (cases v) simp_all
+
+lemma box_count[simp]: "cell_count (Some (value_box v)) = 0"
+  by (cases v) simp_all
+
+lemma replace_root_count:
+  "replace_root s a y = Some t \<Longrightarrow> strong_count t h = strong_count s h"
+  by (cases a) (auto simp: strong_count_def nth_list_update split: if_splits)
+
 lemma updated_root:
   "replace_root s a y = Some t \<Longrightarrow> root_value t a = Some y"
   by (cases a) (auto split: if_splits)
@@ -99,6 +109,7 @@ lemma observations_equal:
 
 definition writes_only where
   "writes_only p s t \<longleftrightarrow> mem_extends s t \<and>
+    (\<forall>h. strong_count t h = strong_count s h) \<and>
     (\<forall>q. \<not> overlaps p q \<longrightarrow> (\<exists>w. observes s q = ResVal w) \<longrightarrow> observes t q = observes s q)"
 
 text \<open>Writing an intact value can also initialize a moved field. The old
@@ -135,17 +146,23 @@ proof -
     qed
   qed
   have "mem_extends s t" by (rule replace_root_extends[OF store])
-  with same have "writes_only p s t" unfolding writes_only_def by blast
+  with same replace_root_count[OF store] have "writes_only p s t" unfolding writes_only_def by blast
   then show thesis by (rule that[OF wr result])
 qed
 
 lemma retire_writes_only:
   "writes_only q s t \<Longrightarrow> writes_only q s (retire_from (length (stack_slots s)) t)"
-  unfolding writes_only_def by (auto simp: retire_observation)
+  unfolding writes_only_def by (auto simp: retire_observation strong_count_def retire_shape)
 
 lemma frame_disjoint_write:
   "writes_only p s t \<Longrightarrow> separated {p} F \<Longrightarrow> wf_rel R \<Longrightarrow> R s F v a \<Longrightarrow> R t F v a"
-  by (rule wf_frame) (auto simp: writes_only_def separated_def agrees_on_def
-       dest: wf_valid[unfolded valid_footprint_def])
+proof -
+  assume w: "writes_only p s t" and sep: "separated {p} F" and wf: "wf_rel R" and rep: "R s F v a"
+  have same: "shared_root t q = shared_root s q" for q
+    using w by (cases q; case_tac x1) (simp_all add: writes_only_def)
+  show ?thesis by (rule wf_frame[OF wf rep])
+    (use w sep wf_valid[OF wf rep] in \<open>auto simp: writes_only_def separated_def agrees_on_def
+       valid_footprint_def same\<close>)
+qed
 
 end

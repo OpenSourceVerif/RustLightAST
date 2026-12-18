@@ -254,7 +254,7 @@ lemma valid_heap_extends: "valid_heap s H \<Longrightarrow> mem_extends s t \<Lo
 lemma alloc_heap_frame:
   assumes "execute (alloc_heap v) s = (ResVal h,t)" "valid_heap s H"
   shows "h = length (heap_cells s)" "h \<notin> H" "mem_extends s t"
-    "stack_agrees_on UNIV s t" "heap_agrees_on H s t" "heap_cells t ! h = Alive v"
+    "stack_agrees_on UNIV s t" "heap_agrees_on H s t" "heap_cells t ! h = v"
   using assms unfolding alloc_heap_def valid_heap_def mem_extends_def heap_agrees_on_def stack_agrees_on_def
   by (auto simp: nth_append)
 
@@ -330,14 +330,41 @@ proof -
   show ?thesis unfolding move_place_def by (intro P.bind P.primitives write_place_frame[OF assms])
 qed
 
+text \<open>Cloning can append allocations and retain shared handles. Every
+  old cell keeps its kind and payload. Only a positive Rc count can grow.
+  The stronger heap_agrees_on still compares complete cells, including counts.\<close>
+definition clone_cell :: "heap_cell \<Rightarrow> heap_cell \<Rightarrow> bool" where
+  "clone_cell a b \<longleftrightarrow> a = b \<or>
+    (\<exists>n m v. a = RcValue (Suc n) v \<and> b = RcValue (Suc m) v \<and> n \<le> m)"
+
+lemma clone_cell_trans: "clone_cell a b \<Longrightarrow> clone_cell b c \<Longrightarrow> clone_cell a c"
+  by (auto simp: clone_cell_def intro: order_trans)
+
+lemma clone_cell_refl[simp]: "clone_cell a a" by (simp add: clone_cell_def)
+
 definition clone_frame where
-  "clone_frame s t \<longleftrightarrow> stack_slots t = stack_slots s \<and> (\<exists>xs. heap_cells t = heap_cells s @ xs)"
+  "clone_frame s t \<longleftrightarrow> stack_slots t = stack_slots s \<and>
+    length (heap_cells s) \<le> length (heap_cells t) \<and>
+    (\<forall>h<length (heap_cells s). clone_cell (heap_cells s ! h) (heap_cells t ! h))"
+
 interpretation clone_frame: memory_preorder clone_frame
-  by unfold_locales (auto simp: clone_frame_def)
+  apply unfold_locales
+   apply (simp add: clone_frame_def)
+  unfolding clone_frame_def by (auto; meson clone_cell_trans less_le_trans order_trans)
+
 lemma alloc_heap_clone_frame: "preserves clone_frame (alloc_heap x)"
-  by (auto simp: preserves_def clone_frame_def alloc_heap_def)
+  by (auto simp: preserves_def clone_frame_def alloc_heap_def nth_append)
+
 lemma retain_rc_frame: "preserves clone_frame (retain_rc h)"
-  by (auto simp: preserves_def clone_frame_def retain_rc_def split: option.splits slot_state.splits)
+  by (auto simp: preserves_def clone_frame_def retain_rc_def nth_list_update clone_cell_def
+    split: if_splits heap_cell.splits nat.splits)
+
+lemma clone_rc_other:
+  assumes cell: "at_nat (heap_cells s) h = Some (RcValue (Suc n) v)"
+    and run: "execute (clone_val (Suc k) (VRc h)) s = (ResVal w,t)"
+  shows "heap_agrees_on (- {h}) s t"
+  using clone_rc_increments[OF cell run] by (auto simp: heap_agrees_on_def nth_list_update)
+
 lemma clone_val_frame:
   "preserves clone_frame (clone_val k v)"
   apply (induction k arbitrary: v)
@@ -347,8 +374,21 @@ lemma clone_val_frame:
 
 lemma clone_frame_agrees:
   "clone_frame s t \<Longrightarrow> valid_heap s H \<Longrightarrow>
-   mem_extends s t \<and> stack_agrees_on UNIV s t \<and> heap_agrees_on H s t"
-  by (auto simp: clone_frame_def valid_heap_def mem_extends_def stack_agrees_on_def heap_agrees_on_def nth_append)
+   mem_extends s t \<and> stack_agrees_on UNIV s t \<and>
+   (\<forall>h\<in>H. root_value t (HeapCell h) = root_value s (HeapCell h) \<and>
+     (strong_count t h = 0) = (strong_count s h = 0))"
+proof -
+  assume frame: "clone_frame s t" and valid: "valid_heap s H"
+  have at: "root_value t (HeapCell h) = root_value s (HeapCell h) \<and>
+      (strong_count t h = 0) = (strong_count s h = 0)" if h: "h \<in> H" for h
+  proof -
+    have lt: "h < length (heap_cells s)" "h < length (heap_cells t)"
+      using frame valid h by (auto simp: clone_frame_def valid_heap_def)
+    have "clone_cell (heap_cells s ! h) (heap_cells t ! h)" using frame lt by (simp add: clone_frame_def)
+    then show ?thesis by (auto simp: clone_cell_def strong_count_def lt)
+  qed
+  show ?thesis by (intro conjI ballI at) (use frame in \<open>auto simp: clone_frame_def mem_extends_def stack_agrees_on_def\<close>)
+qed
 
 lemma retire_extends[simp]:
   "mem_extends s (retire_from n t) \<longleftrightarrow> mem_extends s t"
@@ -358,13 +398,13 @@ text \<open>Stack growth alone does not preclude reviving an old index.
   Prove both properties using the same induction on the evaluator.\<close>
 
 definition keeps_dead where
-  "keeps_dead s t \<longleftrightarrow> (\<forall>i. at_nat (stack_slots s) i = Some Dead \<longrightarrow>
-                                    at_nat (stack_slots t) i = Some Dead)"
+  "keeps_dead s t \<longleftrightarrow> (\<forall>i. at_nat (stack_slots s) i = Some StackDead \<longrightarrow>
+                                    at_nat (stack_slots t) i = Some StackDead)"
 
 lemma retire_keeps_dead: "keeps_dead s (retire_from n s)"
 proof (unfold keeps_dead_def, intro allI impI)
-  fix i assume d: "at_nat (stack_slots s) i = Some Dead"
-  show "at_nat (stack_slots (retire_from n s)) i = Some Dead"
+  fix i assume d: "at_nat (stack_slots s) i = Some StackDead"
+  show "at_nat (stack_slots (retire_from n s)) i = Some StackDead"
   proof (cases "i < n")
     case True
     then show ?thesis by (simp add: d retire_before del: at_nat.simps)
@@ -445,7 +485,11 @@ lemma preserve_discard[tv_struct]: "preserves M (discard v)"
   by (simp add: preserves_def discard_def drop_ok)
 
 lemma preserve_assignment[tv_struct]: "preserves M (assign_place p v)"
-  unfolding assign_place_def by action_structure
+proof -
+  have ok: "preserves M (do { old \<leftarrow> peek_place p; discard old; write_place p v })"
+    by action_structure
+  show ?thesis using ok by (auto simp: preserves_def assign_place_def refl)
+qed
 
 lemma preserve_clone[tv_struct]: "preserves M (clone_val k v)"
   using clone_val_frame[of k v] unfolding preserves_def by (blast intro: clone_ok)
@@ -565,14 +609,25 @@ interpretation retirement: evaluator_invariant keeps_dead
 section \<open>Released heap indices also stay dead\<close>
 
 definition keeps_heap_dead where
-  "keeps_heap_dead s t \<longleftrightarrow> (\<forall>j. at_nat (heap_cells s) j = Some Dead \<longrightarrow>
-    at_nat (heap_cells t) j = Some Dead)"
+  "keeps_heap_dead s t \<longleftrightarrow> (\<forall>j. at_nat (heap_cells s) j = Some HeapDead \<longrightarrow>
+    at_nat (heap_cells t) j = Some HeapDead)"
 
 lemma write_keeps_heap_dead: "preserves keeps_heap_dead (write_place p v)"
 proof -
   obtain a path where p: "p = Place a path" by (cases p) simp
   show ?thesis unfolding p by (cases a)
     (auto simp: preserves_def keeps_heap_dead_def nth_list_update split: option.splits if_splits)
+qed
+
+lemma clone_keeps_heap_dead:
+  assumes frame: "clone_frame s t"
+  shows "keeps_heap_dead s t"
+proof (unfold keeps_heap_dead_def, intro allI impI)
+  fix h assume dead: "at_nat (heap_cells s) h = Some HeapDead"
+  have lt: "h < length (heap_cells s)" "h < length (heap_cells t)"
+    using dead frame by (auto simp: clone_frame_def split: if_splits)
+  have "clone_cell (heap_cells s ! h) (heap_cells t ! h)" using frame lt by (simp add: clone_frame_def)
+  then show "at_nat (heap_cells t) h = Some HeapDead" using dead by (auto simp: lt clone_cell_def)
 qed
 
 interpretation heap_retirement: evaluator_invariant keeps_heap_dead
@@ -582,14 +637,14 @@ interpretation heap_retirement: evaluator_invariant keeps_heap_dead
         apply (auto simp: preserves_def alloc_heap_def keeps_heap_dead_def nth_append split: if_splits)[1]
        apply (simp add: preserves_def alloc_slot_def keeps_heap_dead_def)
       apply (rule write_keeps_heap_dead)
-     apply (auto simp: clone_frame_def keeps_heap_dead_def nth_append split: if_splits)[1]
+     apply (rule clone_keeps_heap_dead, assumption)
     apply (auto simp: cleanup_from_scope keeps_heap_dead_def simp del: at_nat.simps intro: cleanup_heap_dead)[1]
    apply (auto simp: keeps_heap_dead_def end_let_def Let_def simp del: at_nat.simps intro: cleanup_heap_dead)[1]
   by (auto simp: keeps_heap_dead_def drop_value_def simp del: at_nat.simps release.simps intro: release_dead)
 
 theorem eval_call_keeps_heap_dead:
-  assumes "at_nat (heap_cells s) h = Some Dead" "execute (eval_call k ge p vs) s = (r,t)"
-  shows "at_nat (heap_cells t) h = Some Dead"
+  assumes "at_nat (heap_cells s) h = Some HeapDead" "execute (eval_call k ge p vs) s = (r,t)"
+  shows "at_nat (heap_cells t) h = Some HeapDead"
 proof -
   have "preserves keeps_heap_dead (eval_call k ge p vs)"
     unfolding eval_call_def by (rule extends_call_at[OF heap_retirement.eval_fuel_preserves])
@@ -601,9 +656,9 @@ lemmas eval_fuel_extends = growth.eval_fuel_preserves
 lemmas eval_fuel_keeps_dead = retirement.eval_fuel_preserves
 
 theorem eval_call_keeps_dead:
-  assumes dead: "at_nat (stack_slots s) i = Some Dead"
+  assumes dead: "at_nat (stack_slots s) i = Some StackDead"
       and call: "execute (eval_call k ge p vs) s = (r,t)"
-  shows "at_nat (stack_slots t) i = Some Dead"
+  shows "at_nat (stack_slots t) i = Some StackDead"
 proof -
   have "preserves keeps_dead (eval_call k ge p vs)"
     unfolding eval_call_def by (rule extends_call_at[OF eval_fuel_keeps_dead])

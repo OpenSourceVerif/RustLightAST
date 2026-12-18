@@ -50,8 +50,8 @@ lemma parameter_types:
 abbreviation u32_rel where "u32_rel \<equiv> rel_int U32"
 abbreviation box_u32 where "box_u32 \<equiv> rel_box u32_rel"
 lemma box_u32_iff:
-  "box_u32 s H v n \<longleftrightarrow> (\<exists>h. H = {heap_root h} \<and> v = VBox h \<and> at_nat (heap_cells s) h = Some (Alive (VInt U32 n)))"
-  by (auto simp: box_iff rel_scalar_def observes_heap_root simp del: at_nat.simps)
+  "box_u32 s H v n \<longleftrightarrow> (\<exists>h. H = {heap_root h} \<and> v = VBox h \<and> at_nat (heap_cells s) h = Some (BoxValue (VInt U32 n)))"
+  by (auto simp: box_iff rel_scalar_def observes_heap_root strong_count_def simp del: at_nat.simps)
 
 lemma box_u32_retire:
   "box_u32 (retire_from n t) H v a \<longleftrightarrow> box_u32 t H v a"
@@ -61,7 +61,7 @@ lemmas f1_store_simps =
   parameter_frame_def parameter_memory_def empty_frame_def read_or_move_def
   move_place_def read_place_def alloc_slot_def alloc_heap_def bind_v_def pure_v_def emit_def
   nth_append list_update_append end_let_def let_temps_def cleanup_scope_def cleanup_slot_def retire_slot_def
-  drop_value_def release_one_def free_cell_def Let_def
+  drop_value_def release_one_def free_cell_def strong_count_def Let_def
 
 lemma add_one_refines:
   assumes bounds: "0 \<le> a" "a < high_int U32"
@@ -87,7 +87,7 @@ lemma double_box_refines:
 proof (unfold fn_refines_def, intro allI impI)
   fix xs s assume "\<exists>v H. xs = [v] \<and> box_u32 s H v a"
   then obtain h where xs: "xs = [VBox h]" and h: "h < length (heap_cells s)"
-    and cell: "heap_cells s ! h = Alive (VInt U32 a)" by (auto simp: box_u32_iff split: if_splits)
+    and cell: "heap_cells s ! h = BoxValue (VInt U32 a)" by (auto simp: box_u32_iff split: if_splits)
   show "tv_call_at f1_env (f1_path ''double_box'') xs s (\<lambda>v s. u32_rel s {} v (a+a))"
     unfolding xs
     apply (rule tv_fn_one[OF double_box_lookup conjunct2[OF parameter_types]], simp)
@@ -117,7 +117,7 @@ lemma make_pair_box_refines:
 proof (unfold fn_refines_def, intro allI impI)
   fix xs s assume "\<exists>v. xs = [v] \<and> box_u32 s H v a"
   then obtain h where xs: "xs = [VBox h]" and H: "H = {heap_root h}" and cell:
-    "at_nat (heap_cells s) h = Some (Alive (VInt U32 a))" unfolding box_u32_iff by blast
+    "at_nat (heap_cells s) h = Some (BoxValue (VInt U32 a))" unfolding box_u32_iff by blast
   let ?u = "parameter_memory f1_env (TyBox (TyInt U32)) (VBox h) s"
   let ?i = "Suc (length (stack_slots s))"
   have arg: "box_u32 ?u H (VBox h) a" using H cell
@@ -142,18 +142,18 @@ proof (unfold fn_refines_def, intro allI impI)
       have agree: "stack_agrees_on UNIV ?u t" using frame by (simp add: clone_frame_def stack_agrees_on_def)
       have sep: "separated J H" using fresh wf_valid[OF wf arg] unfolding fresh_clone_def by (rule fresh_separated)
       have new: "fresh_clone s H J" using fresh by (simp add: fresh_clone_def fresh_heap_def parameter_memory_def)
-      have slot: "at_nat (stack_slots t) ?i = Some (Alive (VBox h))"
+      have slot: "at_nat (stack_slots t) ?i = Some (StackValue (VBox h))"
       proof -
         have "at_nat (stack_slots t) ?i = at_nat (stack_slots ?u) ?i"
           using agree unfolding stack_agrees_on_def by blast
         then show ?thesis by (simp add: parameter_memory_def nth_append)
       qed
-      let ?z = "t\<lparr>stack_slots := (stack_slots t)[?i := Moved]\<rparr>"
+      let ?z = "t\<lparr>stack_slots := (stack_slots t)[?i := StackMoved]\<rparr>"
       have move: "execute (move_place (Place (StackSlot ?i) [])) t = (ResVal (VBox h),?z)"
         by (simp add: move_place_def bind_v_def read_place_def slot pure_v_def emit_def del: at_nat.simps)
       have w': "box_u32 ?z J w a" and x': "box_u32 ?z H (VBox h) a"
         using w orig by (simp_all add: box_u32_iff)
-      have stk: "stack_slots t = stack_slots s @ [Moved,Alive (VBox h)]"
+      have stk: "stack_slots t = stack_slots s @ [StackMoved,StackValue (VBox h)]"
         using frame by (simp add: clone_frame_def parameter_memory_def)
       have settled: "cleanup_from (length (stack_slots ?u)) ?z = ?z"
         by (rule cleanup_unchanged) (simp add: stk parameter_memory_def)
@@ -223,7 +223,7 @@ section \<open>A public Box interface with independent value and allocation effe
 
 definition pair_box_calls :: call_scope where
   "pair_box_calls vs s \<longleftrightarrow> (\<exists>h n. vs = [VBox h] \<and> 0 \<le> n \<and> n \<le> high_int U32 \<and>
-    at_nat (heap_cells s) h = Some (Alive (VInt U32 n)))"
+    at_nat (heap_cells s) h = Some (BoxValue (VInt U32 n)))"
 
 definition pair_box_spec :: "(int,int \<times> int) fn_spec" where
   "pair_box_spec = \<lparr>fn_domain = (\<lambda>n. 0 \<le> n \<and> n \<le> high_int U32),
@@ -241,7 +241,7 @@ lemma pair_box_source_covered: "source_covered pair_box_calls pair_box_spec"
 proof (unfold source_covered_def, intro allI impI)
   fix n assume "fn_domain pair_box_spec n"
   then show "\<exists>vs s. pair_box_calls vs s \<and> input_rel pair_box_spec n vs s"
-    by (intro exI[of _ "[VBox 0]"] exI[of _ "empty_memory\<lparr>heap_cells := [Alive (VInt U32 n)]\<rparr>"])
+    by (intro exI[of _ "[VBox 0]"] exI[of _ "empty_memory\<lparr>heap_cells := [BoxValue (VInt U32 n)]\<rparr>"])
        (auto simp: pair_box_calls_def pair_box_spec_def box_u32_iff)
 qed
 

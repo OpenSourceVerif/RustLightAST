@@ -77,7 +77,7 @@ lemma move_denied:
      (auto simp: move_place_def bind_v_def read_denied write_denied dest: readable_iff[THEN iffD1])
 
 lemma dead_access:
-  assumes d: "at_nat (stack_slots s) i = Some Dead"
+  assumes d: "at_nat (stack_slots s) i = Some StackDead"
   shows "execute (peek_place (Place (StackSlot i) fs)) s = (ResStuck,s)"
     "execute (read_place (Place (StackSlot i) fs)) s = (ResStuck,s)"
     "execute (write_place (Place (StackSlot i) fs) x) s = (ResStuck,s)"
@@ -86,16 +86,16 @@ lemma dead_access:
   by (simp_all add: d read_place_def move_place_def bind_v_def emit_def del: at_nat.simps)
 
 lemma moved_access:
-  assumes m: "at_nat (stack_slots s) i = Some Moved"
+  assumes m: "at_nat (stack_slots s) i = Some StackMoved"
   shows "execute (read_place (Place (StackSlot i) [])) s = (ResStuck,s)"
     "execute (write_place (Place (StackSlot i) []) (VBool b)) s =
-       (ResVal (),s\<lparr>stack_slots := (stack_slots s)[i := Alive (VBool b)]\<rparr>)"
+       (ResVal (),s\<lparr>stack_slots := (stack_slots s)[i := StackValue (VBool b)]\<rparr>)"
   by (simp_all add: m read_place_def bind_v_def emit_def pure_v_def del: at_nat.simps)
 
 lemma allocation_preserves_dead:
-  assumes d: "at_nat (stack_slots s) i = Some Dead"
+  assumes d: "at_nat (stack_slots s) i = Some StackDead"
       and a: "execute (alloc_slot x) s = (ResVal p,t)"
-  shows "at_nat (stack_slots t) i = Some Dead \<and> p \<noteq> Place (StackSlot i) fs"
+  shows "at_nat (stack_slots t) i = Some StackDead \<and> p \<noteq> Place (StackSlot i) fs"
   using assms by (auto simp: alloc_slot_def nth_append split: if_splits)
 
 section \<open>The caller retains writes to existing locations\<close>
@@ -111,7 +111,7 @@ lemma retire_before:
 
 lemma retire_after:
   "n \<le> i \<Longrightarrow> i < length (stack_slots t) \<Longrightarrow>
-     at_nat (stack_slots (retire_from n t)) i = Some Dead"
+     at_nat (stack_slots (retire_from n t)) i = Some StackDead"
   by (auto simp: retire_from_def nth_append min_def)
 
 lemma retired_root:
@@ -163,7 +163,7 @@ qed
 lemma new_slots_dead:
   assumes c: "execute (eval_call k ge p vs) s = (ResVal v,t)"
       and n: "length (stack_slots s) \<le> i" and i: "i < length (stack_slots t)"
-  shows "at_nat (stack_slots t) i = Some Dead"
+  shows "at_nat (stack_slots t) i = Some StackDead"
 proof -
   obtain u where t: "t = retire_from (length (stack_slots s)) u" using successful_call[OF c] by blast
   have "i < length (stack_slots u)" using i t by (simp add: retire_shape)

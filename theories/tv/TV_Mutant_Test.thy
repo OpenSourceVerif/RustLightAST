@@ -25,7 +25,7 @@ abbreviation outcome_m where
 abbreviation arg where "arg a \<equiv> [VInt U32 a]"
 abbreviation arg_mut where "arg_mut \<equiv> [VRef Mut (Place (StackSlot 1) [])]"
 definition mem41 where "mem41 = empty_memory\<lparr>stack_slots :=
-  [Alive (VInt U32 23), Alive (VInt U32 41), Alive (VInt U32 29)]\<rparr>"
+  [StackValue (VInt U32 23), StackValue (VInt U32 41), StackValue (VInt U32 29)]\<rparr>"
 
 lemma checked_mutants:
   "changed_program = Some env_m \<and>

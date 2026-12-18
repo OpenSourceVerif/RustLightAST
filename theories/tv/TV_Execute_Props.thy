@@ -74,7 +74,7 @@ qed
 lemma instance_new_slots_dead:
   assumes ok: "execute (eval_call_with_types k ge p ts xs) s = (ResVal v,t)"
     and start: "length (stack_slots s) \<le> i" and end_slot: "i < length (stack_slots t)"
-  shows "at_nat (stack_slots t) i = Some Dead"
+  shows "at_nat (stack_slots t) i = Some StackDead"
 proof -
   have "\<exists>u. t = cleanup_from (length (stack_slots s)) u"
     using ok by (cases k) (auto simp: eval_call_with_types_def timeout_evaluator_def eval_step_def emit_def dest: finish_callE)

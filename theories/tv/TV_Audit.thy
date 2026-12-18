@@ -17,10 +17,10 @@ local
     instance_reaches_iff instance_new_slots_dead
     live_allocated writable_root_live readable_live writable_live replace_root_iff
     readable_iff writable_iff read_denied write_denied move_denied replace_at_defined updated_root other_root
-    replace_root_extends place_calls_unchanged parameter_writable
+    replace_root_extends read_write_iff place_calls_iff rc_not_mutable heap_kind_matters parameter_writable
     cleanup_from_scope scope_at cleanup_shape moved_cleanup move_then_cleanup
     drop_shape drop_no_owners drop_stack dead_heap_access release_dead
-    clone_rc_increments drop_rc_shared drop_rc_decrements last_owner_frees
+    rc_read_only clone_rc_increments clone_rc_other clone_frame_agrees clone_val_frame drop_rc_shared drop_rc_decrements last_owner_frees
     tv_assign cleanup_preserves_rep drop_frame cleanup_frame cleanup_heap_dead eval_call_keeps_heap_dead
     reaches_scope tv_block_cons tv_block_nil tv_stmt_let_var tv_stmt_expr tv_arm_hit
     dead_access moved_access allocation_preserves_dead retire_shape retire_before retire_after

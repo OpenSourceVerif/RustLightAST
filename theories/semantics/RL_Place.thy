@@ -21,7 +21,7 @@ definition checked_index_place :: "nat \<Rightarrow> place \<Rightarrow> rval \<
            n \<leftarrow> require_v (checked_index (nat j)); pure_v (subplace q (TupleIdx n)) }
          else emit ResPanic)
      | VStr bs \<Rightarrow> (if 0 \<le> j \<and> nat j < length bs then
-         alloc_slot (Alive (VInt U8 (int (unat (byte_word (bs ! nat j)))))) else emit ResPanic)
+         alloc_slot (StackValue (VInt U8 (int (unat (byte_word (bs ! nat j)))))) else emit ResPanic)
      | _ \<Rightarrow> emit ResStuck } | _ \<Rightarrow> emit ResStuck)"
 
 definition eval_place_step :: "nat \<Rightarrow> evaluator \<Rightarrow> genv \<Rightarrow> frame \<Rightarrow> expr \<Rightarrow> place action" where
@@ -31,6 +31,6 @@ definition eval_place_step :: "nat \<Rightarrow> evaluator \<Rightarrow> genv \<
    | EUnOp OpDeref e \<Rightarrow> do { p \<leftarrow> eval_place_at prev ge fr e; v \<leftarrow> read_place p; require_v (pointer_place v) }
    | EIndex a i \<Rightarrow> do {
        p \<leftarrow> eval_place_at prev ge fr a; j \<leftarrow> eval_expr_at prev ge fr i; checked_index_place k p j }
-   | _ \<Rightarrow> do { v \<leftarrow> eval_expr_at prev ge fr (Expr node ann); alloc_slot (Alive v) }))"
+   | _ \<Rightarrow> do { v \<leftarrow> eval_expr_at prev ge fr (Expr node ann); alloc_slot (StackValue v) }))"
 
 end

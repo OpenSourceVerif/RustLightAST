@@ -62,7 +62,7 @@ abbreviation nat_ty where "nat_ty \<equiv> TyAdt (PathRef [0] (Some [0])) []"
 abbreviation vr where "vr n \<equiv> PathRef [0,n] (Some [0,n])"
 abbreviation zval where "zval \<equiv> VCtor [0] 1 []"
 abbreviation oval where "oval s \<equiv> VCtor [0] 2 [VBox (length (heap_cells s))]"
-abbreviation extended where "extended s \<equiv> s\<lparr>heap_cells := heap_cells s @ [Alive zval]\<rparr>"
+abbreviation extended where "extended s \<equiv> s\<lparr>heap_cells := heap_cells s @ [BoxValue zval]\<rparr>"
 definition zexpr where "zexpr = Expr (EPath (vr 1) []) (Some nat_ty)"
 definition oexpr where
   "oexpr = Expr (ECtor (vr 2) [] [Expr (EBoxNew None zexpr) (Some (TyBox nat_ty))]) (Some nat_ty)"

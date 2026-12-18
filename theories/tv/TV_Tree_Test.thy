@@ -63,13 +63,13 @@ text \<open>A semantic test on raw RustLight values. Observation can hold despit
 abbreviation payload where
   "payload b c \<equiv> VCtor pair_id flags_tag [VBool b, VBool c]"
 abbreviation one_cell where
-  "one_cell b c \<equiv> empty_memory\<lparr>heap_cells := [Alive (VCtor tree_id leaf_tag [payload b c])]\<rparr>"
+  "one_cell b c \<equiv> empty_memory\<lparr>heap_cells := [BoxValue (VCtor tree_id leaf_tag [payload b c])]\<rparr>"
 lemma repeated_box:
   "rel_tree (one_cell b c) {Place (HeapCell 0) []}
       (VCtor tree_id node_tag [VBox 0, payload d e, VBox 0])
       (FTNode (FTLeaf (Flags b c)) (Flags d e) (FTLeaf (Flags b c)))"
   by (simp add: rel_tree_def ctor_shape_def boxed_iff shape_of_def rel_scalar_def
-    observes_heap_root)
+    observes_heap_root strong_count_def)
 
 section \<open>Separate ownership condition for the Box-only recursive type\<close>
 
@@ -102,15 +102,15 @@ proof -
 qed
 
 abbreviation two_cells where
-  "two_cells b c \<equiv> empty_memory\<lparr>heap_cells := [Alive (VCtor tree_id leaf_tag [payload b c]),
-      Alive (VCtor tree_id leaf_tag [payload b c])]\<rparr>"
+  "two_cells b c \<equiv> empty_memory\<lparr>heap_cells := [BoxValue (VCtor tree_id leaf_tag [payload b c]),
+      BoxValue (VCtor tree_id leaf_tag [payload b c])]\<rparr>"
 lemma equal_children_distinct_boxes:
   "owned_tree (two_cells b c) {Place (HeapCell 0) [], Place (HeapCell 1) []}
       {Place (HeapCell 0) [], Place (HeapCell 1) []}
       (VCtor tree_id node_tag [VBox 0, payload d e, VBox 1])
       (FTNode (FTLeaf (Flags b c)) (Flags d e) (FTLeaf (Flags b c)))"
   by (auto simp: owned_tree_def owner_edge_def rel_tree_def ctor_shape_def boxed_iff
-    shape_of_def rel_scalar_def observes_heap_root)
+    shape_of_def rel_scalar_def observes_heap_root strong_count_def)
 
 lemma owner_edge_stable:
   assumes keep: "\<And>G z. P m G z \<Longrightarrow> agrees_on G m t \<Longrightarrow> P t G z"

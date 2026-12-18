@@ -34,8 +34,15 @@ definition observes where
 definition valid_footprint where
   "valid_footprint s F \<longleftrightarrow> (\<forall>p\<in>F. \<exists>v. observes s p = ResVal v)"
 
+text \<open>A representation may depend on the storage kind. A clone can change
+  the number of owners without changing the represented value.\<close>
+fun shared_root :: "memory \<Rightarrow> place \<Rightarrow> bool" where
+  "shared_root s (Place (HeapCell h) _) = (strong_count s h \<noteq> 0)"
+| "shared_root s (Place (StackSlot _) _) = False"
+
 definition agrees_on where
-  "agrees_on F s t \<longleftrightarrow> (\<forall>p\<in>F. observes t p = observes s p)"
+  "agrees_on F s t \<longleftrightarrow> (\<forall>p\<in>F. observes t p = observes s p \<and>
+    shared_root t p = shared_root s p)"
 
 lemma agrees_on_subset:
   "agrees_on F s t \<Longrightarrow> G \<subseteq> F \<Longrightarrow> agrees_on G s t"
@@ -93,9 +100,15 @@ proof -
   with r(3) same show ?thesis unfolding rel_at_def by blast
 qed
 
+fun pointer_fits :: "rval \<Rightarrow> bool \<Rightarrow> bool" where
+  "pointer_fits (VBox _) shared = (\<not> shared)"
+| "pointer_fits (VRc _) shared = shared"
+| "pointer_fits (VRef _ _) _ = True"
+| "pointer_fits _ _ = False"
+
 definition rel_pointer :: "(rval \<Rightarrow> bool) \<Rightarrow> 'a value_rel \<Rightarrow> 'a value_rel" where
   "rel_pointer tag R s F v x \<longleftrightarrow>
-    tag v \<and> (\<exists>p. pointer_place v = Some p \<and> rel_at R s F p x)"
+    tag v \<and> (\<exists>p. pointer_place v = Some p \<and> pointer_fits v (shared_root s p) \<and> rel_at R s F p x)"
 
 abbreviation rel_box where "rel_box \<equiv> rel_pointer (\<lambda>v. \<exists>h. v = VBox h)"
 abbreviation rel_rc where "rel_rc \<equiv> rel_pointer (\<lambda>v. \<exists>h. v = VRc h)"
@@ -106,7 +119,7 @@ lemma wf_rel_pointer:
   shows "wf_rel (rel_pointer tag R)"
 proof (unfold wf_rel_def, intro allI impI)
   fix s F v x assume "rel_pointer tag R s F v x"
-  then obtain p where facts: "tag v" "pointer_place v = Some p" "rel_at R s F p x"
+  then obtain p where facts: "tag v" "pointer_place v = Some p" "rel_at R s F p x" "pointer_fits v (shared_root s p)"
     unfolding rel_pointer_def by blast
   obtain w G where g: "observes s p = ResVal w" "R s G w x" "F = insert p G"
     using facts(3) unfolding rel_at_def by blast
@@ -114,7 +127,12 @@ proof (unfold wf_rel_def, intro allI impI)
   moreover have "finite F \<and> valid_footprint s F"
     using wf_rel_facts[OF wf g(2)] g unfolding valid_footprint_def by auto
   moreover have "\<forall>t. agrees_on F s t \<longrightarrow> mem_extends s t \<longrightarrow> rel_pointer tag R t F v x"
-    using facts unfolding rel_pointer_def by (blast intro: rel_at_frame[OF wf])
+  proof (intro allI impI)
+    fix t assume a: "agrees_on F s t" and m: "mem_extends s t"
+    have "shared_root t p = shared_root s p" using a g(3) unfolding agrees_on_def by auto
+    with facts rel_at_frame[OF wf facts(3) a m] show "rel_pointer tag R t F v x"
+      unfolding rel_pointer_def by (intro conjI exI[of _ p]) auto
+  qed
   ultimately show "intact v \<and> finite F \<and> valid_footprint s F \<and>
     (\<forall>t. agrees_on F s t \<longrightarrow> mem_extends s t \<longrightarrow> rel_pointer tag R t F v x)" by blast
 qed
@@ -174,17 +192,28 @@ lemma observes_read:
 
 lemma observes_heap_root:
   "observes s (heap_root h) = ResVal v \<longleftrightarrow>
-    at_nat (heap_cells s) h = Some (Alive v) \<and> intact v"
+    (at_nat (heap_cells s) h = Some (BoxValue v) \<or>
+     (\<exists>n. at_nat (heap_cells s) h = Some (RcValue (Suc n) v))) \<and> intact v"
   apply (cases "at_nat (heap_cells s) h")
    apply (simp add: observes_def read_place_def bind_v_def emit_def del: at_nat.simps)
-  subgoal for c by (cases c) (auto simp: observes_def read_place_def bind_v_def emit_def
-    pure_v_def simp del: at_nat.simps split: if_splits)
+  subgoal for c
+    apply (cases c)
+       apply (auto simp: observes_def read_place_def bind_v_def emit_def pure_v_def
+         simp del: at_nat.simps split: if_splits)
+    subgoal for n by (cases n) auto
+    done
   done
 
 lemma box_iff:
   "rel_box R s F v a \<longleftrightarrow> (\<exists>h x G. v = VBox h \<and> F = insert (heap_root h) G \<and>
-    observes s (heap_root h) = ResVal x \<and> R s G x a)"
-  unfolding rel_pointer_def rel_at_def by auto
+    strong_count s h = 0 \<and> observes s (heap_root h) = ResVal x \<and> R s G x a)"
+  unfolding rel_pointer_def rel_at_def by auto blast
+
+lemma rc_iff:
+  "rel_rc R s F v a \<longleftrightarrow> (\<exists>h n x G. v = VRc h \<and> F = insert (heap_root h) G \<and>
+    at_nat (heap_cells s) h = Some (RcValue (Suc n) x) \<and> intact x \<and> R s G x a)"
+  unfolding rel_pointer_def rel_at_def
+  by (auto simp: observes_heap_root strong_count_def simp del: at_nat.simps) blast
 
 lemma shared_ref_frame:
   "wf_rel R \<Longrightarrow> rel_shared_ref R s F v a \<Longrightarrow> agrees_on F s t \<Longrightarrow> mem_extends s t \<Longrightarrow>
@@ -215,10 +244,19 @@ proof (unfold agrees_on_def, intro ballI)
   fix p assume "p \<in> F"
   then obtain x where obs: "observes s p = ResVal x" using valid unfolding valid_footprint_def by blast
   obtain a ps where p: "p = Place a ps" by (cases p) simp
-  have "root_value t a = root_value s a"
-    using obs[unfolded p, THEN observes_has_root] frame
-    by (cases a) (auto simp: clone_frame_def nth_append split: if_splits)
-  then show "observes t p = observes s p" unfolding p by (rule observes_root_cong)
+  show "observes t p = observes s p \<and> shared_root t p = shared_root s p"
+  proof (cases a)
+    case (StackSlot i)
+    then show ?thesis using frame by (auto simp: p clone_frame_def intro!: observes_root_cong)
+  next
+    case (HeapCell h)
+    have valid: "valid_heap s {h}" using valid_heap_place[OF obs[unfolded p HeapCell]]
+      by (simp add: valid_heap_def)
+    have eq: "root_value t (HeapCell h) = root_value s (HeapCell h)"
+      "(strong_count t h = 0) = (strong_count s h = 0)"
+      using clone_frame_agrees[OF frame valid] by blast+
+    show ?thesis by (simp add: p HeapCell eq(2) observes_root_cong[OF eq(1)])
+  qed
 qed
 
 definition fresh_heap :: "memory \<Rightarrow> footprint" where
@@ -316,17 +354,17 @@ proof (rule wf_frame[OF wf rep])
   proof (unfold agrees_on_def, intro ballI)
     fix p assume dep: "p \<in> F"
     obtain a fs where p: "p = Place a fs" by (cases p) auto
-    show "observes (cleanup_scope ids s) p = observes s p"
-    proof (unfold p, rule observes_root_cong, cases a)
+    show "observes (cleanup_scope ids s) p = observes s p \<and>
+      shared_root (cleanup_scope ids s) p = shared_root s p"
+    proof (cases a)
       case (StackSlot i)
       have "i \<notin> set ids" using stack dep p StackSlot by blast
-      then show "root_value (cleanup_scope ids s) a = root_value s a"
-        by (simp add: StackSlot scope_at del: at_nat.simps)
+      then show ?thesis by (auto simp: p StackSlot scope_at simp del: at_nat.simps intro!: observes_root_cong)
     next
       case (HeapCell h)
       have out: "h \<notin> U" using heap dep p HeapCell by blast
-      show "root_value (cleanup_scope ids s) a = root_value s a"
-        by (simp add: HeapCell cleanup_frame[OF own closed out] del: at_nat.simps)
+      show ?thesis by (auto simp: p HeapCell strong_count_def cleanup_frame[OF own closed out]
+        simp del: at_nat.simps intro!: observes_root_cong)
     qed
   qed
   show "mem_extends s (cleanup_scope ids s)" by (simp add: mem_extends_def)

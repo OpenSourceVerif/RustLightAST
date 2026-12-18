@@ -2,23 +2,31 @@ theory RL_Store
   imports RL_Events
 begin
 
-text \<open>Moved denotes an uninitialized slot that may be written again.
-  Dead has no root value, even for an empty projection. Its index stays
-  allocated so a later allocation cannot revive a stale reference.\<close>
+text \<open>Moving out preserves storage. A dead index is never reused.
+  RcValue n v stores the actual number of strong handles, including handles
+  in transit. Only positive counts denote live allocations. Shared payloads
+  cannot be moved out through an ordinary place.\<close>
 
-datatype slot_state = Alive rval | Moved | Dead
-type_synonym store = "slot_state list"
-type_synonym heap = "slot_state list"
+datatype stack_slot =
+    StackValue rval
+  | StackMoved
+  | StackDead
+
+datatype heap_cell =
+    BoxValue rval
+  | BoxMoved
+  | RcValue nat rval
+  | HeapDead
+
+type_synonym stack = "stack_slot list"
+type_synonym heap = "heap_cell list"
+
 record memory =
-  stack_slots :: store
+  stack_slots :: stack
   heap_cells :: heap
-  rc_extra :: "heap_id list"
 
-text \<open>A live Rc payload carries its first strong owner implicitly. Each additional
-  strong handle contributes one occurrence, including values in transit outside the
-  stack. Counts are not reconstructed from the set of reachable places.\<close>
-
-definition empty_memory :: memory where "empty_memory = \<lparr>stack_slots = [], heap_cells = [], rc_extra = []\<rparr>"
+definition empty_memory :: memory where
+  "empty_memory = \<lparr>stack_slots = [], heap_cells = []\<rparr>"
 
 datatype 'a action = Action (execute: "memory \<Rightarrow> ('a outcome \<times> memory)")
 
@@ -42,15 +50,31 @@ fun list_v :: "('a \<Rightarrow> 'b action) \<Rightarrow> 'a list \<Rightarrow> 
 fun at_nat :: "'a list \<Rightarrow> nat \<Rightarrow> 'a option" where
   "at_nat xs n = (if n < length xs then Some (xs ! n) else None)"
 
-fun slot_value :: "slot_state \<Rightarrow> rval option" where
-  "slot_value Moved = Some VHole"
-| "slot_value (Alive v) = Some v"
-| "slot_value Dead = None"
-fun value_slot :: "rval \<Rightarrow> slot_state" where "value_slot VHole = Moved" | "value_slot v = Alive v"
+fun slot_value :: "stack_slot \<Rightarrow> rval option" where
+  "slot_value StackMoved = Some VHole"
+| "slot_value (StackValue v) = Some v"
+| "slot_value StackDead = None"
+fun value_slot :: "rval \<Rightarrow> stack_slot" where "value_slot VHole = StackMoved" | "value_slot v = StackValue v"
+
+fun heap_value :: "heap_cell \<Rightarrow> rval option" where
+  "heap_value (BoxValue v) = Some v"
+| "heap_value BoxMoved = Some VHole"
+| "heap_value (RcValue n v) = (if n = 0 then None else Some v)"
+| "heap_value HeapDead = None"
+
+fun value_box :: "rval \<Rightarrow> heap_cell" where
+  "value_box VHole = BoxMoved" | "value_box v = BoxValue v"
+
+fun cell_count :: "heap_cell option \<Rightarrow> nat" where
+  "cell_count (Some (RcValue n _)) = n"
+| "cell_count _ = 0"
+
+definition strong_count :: "memory \<Rightarrow> heap_id \<Rightarrow> nat" where
+  "strong_count s h = cell_count (at_nat (heap_cells s) h)"
 
 fun root_value :: "memory \<Rightarrow> address \<Rightarrow> rval option" where
   "root_value s (StackSlot n) = Option.bind (at_nat (stack_slots s) n) slot_value"
-| "root_value s (HeapCell n) = Option.bind (at_nat (heap_cells s) n) slot_value"
+| "root_value s (HeapCell n) = Option.bind (at_nat (heap_cells s) n) heap_value"
 
 text \<open>Allocation records an index, even after retirement. A live root can
   hold a hole. Write permission concerns storage, independently of the
@@ -67,7 +91,7 @@ declare live_def[simp]
 
 fun writable_root :: "memory \<Rightarrow> address \<Rightarrow> bool" where
   "writable_root s (StackSlot i) = live s (StackSlot i)"
-| "writable_root s (HeapCell i) = live s (HeapCell i)"
+| "writable_root s (HeapCell i) = (live s (HeapCell i) \<and> strong_count s i = 0)"
 
 fun replace_root :: "memory \<Rightarrow> address \<Rightarrow> rval \<Rightarrow> memory option" where
   "replace_root s (StackSlot n) v =
@@ -75,18 +99,18 @@ fun replace_root :: "memory \<Rightarrow> address \<Rightarrow> rval \<Rightarro
       then Some (s\<lparr>stack_slots := (stack_slots s)[n := value_slot v]\<rparr>) else None)"
 | "replace_root s (HeapCell n) v =
      (if writable_root s (HeapCell n)
-      then Some (s\<lparr>heap_cells := (heap_cells s)[n := value_slot v]\<rparr>) else None)"
+      then Some (s\<lparr>heap_cells := (heap_cells s)[n := value_box v]\<rparr>) else None)"
 
 definition retire_from :: "nat \<Rightarrow> memory \<Rightarrow> memory" where
   "retire_from n t = t\<lparr>stack_slots := take n (stack_slots t) @
-     replicate (length (stack_slots t) - n) Dead\<rparr>"
+     replicate (length (stack_slots t) - n) StackDead\<rparr>"
 
-definition alloc_slot :: "slot_state \<Rightarrow> place action" where
+definition alloc_slot :: "stack_slot \<Rightarrow> place action" where
   "alloc_slot v = Action (\<lambda>s. (ResVal (Place (StackSlot (length (stack_slots s))) []),
       s\<lparr>stack_slots := stack_slots s @ [v]\<rparr>))"
 
-definition alloc_heap :: "rval \<Rightarrow> heap_id action" where
-  "alloc_heap v = Action (\<lambda>s. (ResVal (length (heap_cells s)),s\<lparr>heap_cells := heap_cells s @ [Alive v]\<rparr>))"
+definition alloc_heap :: "heap_cell \<Rightarrow> heap_id action" where
+  "alloc_heap c = Action (\<lambda>s. (ResVal (length (heap_cells s)),s\<lparr>heap_cells := heap_cells s @ [c]\<rparr>))"
 
 fun subplace :: "place \<Rightarrow> member \<Rightarrow> place" where
   "subplace (Place root ps) f = Place root (ps @ [f])"
@@ -148,19 +172,16 @@ fun pointer_place :: "rval \<Rightarrow> place option" where
   "pointer_place (VRef _ p) = Some p" | "pointer_place (VBox n) = Some (Place (HeapCell n) [])"
 | "pointer_place (VRc n) = Some (Place (HeapCell n) [])" | "pointer_place _ = None"
 
-definition strong_count :: "memory \<Rightarrow> heap_id \<Rightarrow> nat" where
-  "strong_count s h = (case at_nat (heap_cells s) h of
-    Some (Alive _) \<Rightarrow> Suc (count_list (rc_extra s) h) | _ \<Rightarrow> 0)"
-
 definition retain_rc :: "heap_id \<Rightarrow> rval action" where
   "retain_rc h = Action (\<lambda>s. case at_nat (heap_cells s) h of
-      Some (Alive _) \<Rightarrow> (ResVal (VRc h),s\<lparr>rc_extra := h # rc_extra s\<rparr>)
+      Some (RcValue (Suc n) v) \<Rightarrow>
+        (ResVal (VRc h),s\<lparr>heap_cells := (heap_cells s)[h := RcValue (Suc (Suc n)) v]\<rparr>)
     | _ \<Rightarrow> (ResStuck,s))"
 
 fun clone_val :: "nat \<Rightarrow> rval \<Rightarrow> rval action" where
   "clone_val 0 v = emit ResTimeout"
 | "clone_val (Suc k) v = (case v of VBox n \<Rightarrow> do { x \<leftarrow> read_place (Place (HeapCell n) []);
-     y \<leftarrow> clone_val k x; i \<leftarrow> alloc_heap y; pure_v (VBox i) }
+     y \<leftarrow> clone_val k x; i \<leftarrow> alloc_heap (BoxValue y); pure_v (VBox i) }
    | VTuple xs \<Rightarrow> do { ys \<leftarrow> list_v (clone_val k) xs; pure_v (VTuple ys) }
    | VCtor p n xs \<Rightarrow> do { ys \<leftarrow> list_v (clone_val k) xs; pure_v (VCtor p n ys) }
    | VClosure c fs \<Rightarrow> do { ys \<leftarrow> list_v (\<lambda>(n,x). do { y \<leftarrow> clone_val k x; pure_v (n,y) }) fs; pure_v (VClosure c ys) }

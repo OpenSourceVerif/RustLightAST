@@ -33,7 +33,7 @@ definition instance_observations where
 
 lemma named_generic_instance:
   "instance_observations 40 =
-    Some ((ResVal (VBool True), empty_memory\<lparr>stack_slots := [Dead, Dead]\<rparr>),
+    Some ((ResVal (VBool True), empty_memory\<lparr>stack_slots := [StackDead, StackDead]\<rparr>),
           (ResStuck, empty_memory))"
   by eval
 

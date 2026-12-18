@@ -13,7 +13,7 @@ definition observe_call :: "nat \<Rightarrow> genv \<Rightarrow> integer list \<
     | Some (scope,m,theta,body) \<Rightarrow> (let
          (out,s) = execute (eval_call_with_types (Suc k) ge [n] [] []) empty_memory;
          (tag,v) = observe out;
-         clean = (list_all ((=) Dead) (stack_slots s) \<and> list_all ((=) Dead) (heap_cells s) \<and> rc_extra s = [])
+         clean = (list_all ((=) StackDead) (stack_slots s) \<and> list_all ((=) HeapDead) (heap_cells s))
        in (tag,v,clean))))"
 
 definition validate_batch ::

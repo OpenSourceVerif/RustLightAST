@@ -4,7 +4,7 @@ begin
 
 definition bind_args :: "nat \<Rightarrow> genv \<Rightarrow> (pat \<times> ty) list \<Rightarrow> rval list \<Rightarrow> venv action" where
   "bind_args k ge params xs = (if length params \<noteq> length xs then emit ResStuck else do {
-    groups \<leftarrow> list_v (\<lambda>((pat,t),x). do { p \<leftarrow> alloc_slot (Alive x); bind_value k ge pat t p }) (zip params xs);
+    groups \<leftarrow> list_v (\<lambda>((pat,t),x). do { p \<leftarrow> alloc_slot (StackValue x); bind_value k ge pat t p }) (zip params xs);
     pure_v (concat groups) })"
 
 text \<open>Linking ends before the first memory operation. The whole-crate

@@ -14,22 +14,27 @@ definition place_spec :: "(int \<Rightarrow> bool) \<Rightarrow> (int,int) fn_sp
     output_rel = (\<lambda>y vs s v t. v = VUnit \<and> (\<exists>q. vs = [VRef Mut q] \<and> observes t q = ResVal (uint y))),
     effects = (\<lambda>x vs s v t. \<exists>q. vs = [VRef Mut q] \<and> writes_only q s t)\<rparr>"
 
-text \<open>The current Stack and Heap model admits exactly the previous
-  calls. This check is specific to these two root kinds. The generic write
-  rule below makes no inference from readability to write permission.\<close>
+text \<open>Readable stack and Box places satisfy the write permission.
+  An Rc payload is readable but cannot serve as a mutable argument.\<close>
 
-lemma place_calls_unchanged:
-  "place_calls D vs s \<longleftrightarrow> (\<exists>q a. vs = [VRef Mut q] \<and> D a \<and>
-    execute (read_place q) s = (ResVal (uint a),s))"
+lemma read_write_iff:
+  assumes "execute (read_place q) s = (ResVal x,s)"
+  shows "writable s q \<longleftrightarrow> \<not> shared_root s q"
 proof -
-  have permitted: "writable s q" if "execute (read_place q) s = (ResVal x,s)" for q x
-  proof -
-    obtain a ps where q: "q = Place a ps" by (cases q) auto
-    have "observes s (Place a ps) = ResVal x" using that by (simp add: observes_def q)
-    then show ?thesis unfolding q by (cases a) (auto simp: observed_value option_success split: if_splits)
-  qed
-  show ?thesis unfolding place_calls_def using permitted by blast
+  obtain a ps where q: "q = Place a ps" by (cases q) auto
+  have "observes s (Place a ps) = ResVal x" using assms by (simp add: observes_def q)
+  then show ?thesis unfolding q by (cases a) (auto simp: observed_value option_success split: if_splits)
 qed
+
+lemma place_calls_iff:
+  "place_calls D vs s \<longleftrightarrow> (\<exists>q a. vs = [VRef Mut q] \<and> D a \<and>
+    \<not> shared_root s q \<and> execute (read_place q) s = (ResVal (uint a),s))"
+  unfolding place_calls_def using read_write_iff by blast
+
+lemma rc_not_mutable:
+  assumes "at_nat (heap_cells s) h = Some (RcValue n v)"
+  shows "\<not> place_calls D [VRef Mut (Place (HeapCell h) fs)] s"
+  using rc_read_only(1)[OF assms] by (auto simp: place_calls_def)
 
 lemma place_coverage:
   "target_covered (place_calls D) (place_spec D)"
@@ -40,7 +45,7 @@ lemma place_coverage:
     fix x assume "fn_domain (place_spec D) x"
     then show "\<exists>vs s. place_calls D vs s \<and> input_rel (place_spec D) x vs s"
       by (intro exI[of _ "[VRef Mut (slot 0)]"]
-                exI[of _ "empty_memory\<lparr>stack_slots := [Alive (uint x)]\<rparr>"])
+                exI[of _ "empty_memory\<lparr>stack_slots := [StackValue (uint x)]\<rparr>"])
          (auto simp: place_spec_def place_calls_def observes_read[symmetric] observes_slot)
   qed
   done
@@ -65,7 +70,7 @@ proof -
   have eq: "root_value (parameter_memory ge ty v s) a = root_value s a"
     using alive by (cases a) (auto simp: parameter_memory_def nth_append split: if_splits)
   show ?thesis using eq assms[unfolded q] unfolding q
-    by (cases a) (simp_all only: writable.simps writable_root.simps live_def simp_thms)
+    by (cases a) (simp_all add: strong_count_def parameter_memory_def nth_append split: if_splits)
 qed
 
 lemma parameter_write:
@@ -81,6 +86,8 @@ proof -
     have "observes t p = observes ?m p" using step d obs unfolding writes_only_def by blast
     then show ?thesis by (simp add: r obs)
   qed
+  moreover have "\<forall>h. strong_count t h = strong_count s h"
+    using step by (simp add: writes_only_def strong_count_def parameter_memory_def)
   ultimately show ?thesis unfolding writes_only_def by blast
 qed
 
@@ -103,7 +110,7 @@ proof (rule validates_entryI[OF place_coverage(1)], rule fn_refinementI)
     and result: "observes t q = ResVal (uint (successor a))" and eff: "writes_only q ?m t"
     by (rule write_effect[OF allowed, where y="uint (successor a)"]) simp
   have shape: "length (stack_slots t) = length (stack_slots ?m) \<and>
-      drop (length (stack_slots s)) (stack_slots t) = [Moved,Alive (VRef Mut q)]"
+      drop (length (stack_slots s)) (stack_slots t) = [StackMoved,StackValue (VRef Mut q)]"
   proof -
     obtain root path where eq: "q = Place root path" by (cases q) auto
     show ?thesis using wr[unfolded eq] observes_has_root[OF cell[unfolded eq]]

@@ -65,11 +65,11 @@ abbreviation match_pattern where
 definition guard_env :: "binding_plan \<Rightarrow> venv action" where
   "guard_env plan = list_v (\<lambda>(uid,t,p,mode). case mode of
       None \<Rightarrow> pure_v (uid,p) | Some m \<Rightarrow> do {
-        r \<leftarrow> alloc_slot (Alive (VRef m p)); pure_v (uid,r) }) plan"
+        r \<leftarrow> alloc_slot (StackValue (VRef m p)); pure_v (uid,r) }) plan"
 
 definition commit_bindings :: "genv \<Rightarrow> binding_plan \<Rightarrow> venv action" where
   "commit_bindings ge plan = list_v (\<lambda>(uid,t,p,mode0). do { v \<leftarrow> (case mode0 of None \<Rightarrow> transfer ge t p | Some m \<Rightarrow> pure_v (VRef m p));
-     q \<leftarrow> alloc_slot (Alive v); pure_v (uid,q) }) plan"
+     q \<leftarrow> alloc_slot (StackValue v); pure_v (uid,q) }) plan"
 
 definition bind_value :: "nat \<Rightarrow> genv \<Rightarrow> pat \<Rightarrow> ty \<Rightarrow> place \<Rightarrow> venv action" where
   "bind_value k ge pat t p = do { plan \<leftarrow> match_pattern k ge pat t p; bs \<leftarrow> require_v plan; commit_bindings ge bs }"
@@ -122,7 +122,7 @@ definition eval_stmt_step :: "nat \<Rightarrow> evaluator \<Rightarrow> genv \<R
    | SLet pat (Some typ) None \<Rightarrow> do { t \<leftarrow> require_v (type_at ge (lexical_module fr) (tenv fr) None typ);
        bs \<leftarrow> require_v (pattern_types ge pat t);
        slots \<leftarrow> list_v (\<lambda>(i,u). case i of Local _ uid \<Rightarrow> do {
-         p \<leftarrow> alloc_slot Moved; pure_v (uid,p) } | _ \<Rightarrow> emit ResStuck) bs;
+         p \<leftarrow> alloc_slot StackMoved; pure_v (uid,p) } | _ \<Rightarrow> emit ResStuck) bs;
        pure_v (enter_scope fr slots) }
    | SBreak \<Rightarrow> emit ResBreak
    | SContinue \<Rightarrow> emit ResContinue

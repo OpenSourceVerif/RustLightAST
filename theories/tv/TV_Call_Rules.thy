@@ -10,7 +10,7 @@ text \<open>Assignment first consumes its RHS. Dropping the previous contents
 
 lemma tv_assign:
   assumes rhs: "tv_expr_at ge fr e s (\<lambda>v t. tv_place_at ge fr l t (\<lambda>p u.
-    \<exists>old z. execute (peek_place p) u = (ResVal old,u) \<and>
+    \<exists>old z. writable u p \<and> execute (peek_place p) u = (ResVal old,u) \<and>
       execute (write_place p v) (drop_value old u) = (ResVal (),z) \<and> Q VUnit z))"
   shows "tv_expr_at ge fr (Expr (EAssign l e) (Some ty)) s Q"
   apply (rule expr_stepI, simp add: eval_expr_step_def Let_def tv_selectors)
