@@ -174,4 +174,28 @@ fun clone_receiver :: "nat \<Rightarrow> ty \<Rightarrow> ty \<Rightarrow> rval 
      else case (receiver,v) of (TyRef _ _ t,VRef _ p) \<Rightarrow> do { x \<leftarrow> read_place p; clone_receiver k t result x }
         | _ \<Rightarrow> emit ResStuck)"
 
+section \<open>Monad laws for actions\<close>
+
+text \<open>Equality of actions observes both the outcome and the final memory,
+  including executions that leave a computation early.\<close>
+
+lemma action_ext:
+  assumes "\<And>s. execute a s = execute b s"
+  shows "a = b"
+  using assms by (cases a; cases b) (simp add: fun_eq_iff)
+
+lemma bind_v_pure_left[simp]: "bind_v (pure_v x) f = f x"
+  by (rule action_ext) (simp add: bind_v_def pure_v_def emit_def)
+
+lemma bind_v_pure_right[simp]: "bind_v a pure_v = a"
+  by (rule action_ext)
+     (auto simp: bind_v_def pure_v_def emit_def split: prod.splits outcome.splits)
+
+lemma bind_v_assoc:
+  "bind_v (bind_v a f) g = bind_v a (\<lambda>x. bind_v (f x) g)"
+  by (rule action_ext)
+     (auto simp: bind_v_def split: prod.splits outcome.splits)
+
+lemmas action_monad_laws = bind_v_pure_left bind_v_pure_right bind_v_assoc
+
 end

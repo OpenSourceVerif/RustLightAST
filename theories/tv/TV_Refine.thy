@@ -297,8 +297,8 @@ section \<open>Pointwise composition rules\<close>
 text \<open>The body judgment uses the environment of the current block. A suffix
   sees all block-local functions, including declarations in the consumed prefix.\<close>
 
-lemma bind_pure_left[simp]: "bind_v (pure_v v) f = f v"
-  by (cases "f v") (simp add: bind_v_def pure_v_def emit_def)
+lemmas bind_pure_left = bind_v_pure_left
+
 lemma reaches_alloc_heap[simp]:
   "reaches (\<lambda>_. alloc_heap x) s Q \<longleftrightarrow> Q (length (heap_cells s)) (s\<lparr>heap_cells := heap_cells s @ [Alive x]\<rparr>)"
   by (simp add: reaches_def alloc_heap_def)
