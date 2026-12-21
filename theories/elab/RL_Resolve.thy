@@ -52,7 +52,8 @@ definition bare_pattern_ctor :: "genv \<Rightarrow> path_id \<Rightarrow> sym_id
 
 primrec mark_pattern :: "genv \<Rightarrow> path_id \<Rightarrow> pat \<Rightarrow> pat" where
   "mark_pattern ge m PWild = PWild"
-| "mark_pattern ge m (PRawIdent s) = (case bare_pattern_ctor ge m s of None \<Rightarrow> PVar Shared (Raw s)
+| "mark_pattern ge m (PRawIdent s) = (if late_types ge \<and> standard_container ge m [s] CPhantom
+     then PCtor (PathRef [s] (Some [])) None else case bare_pattern_ctor ge m s of None \<Rightarrow> PVar Shared (Raw s)
      | Some p \<Rightarrow> PCtor (PathRef [s] (Some p)) None)"
 | "mark_pattern ge m (PVar k x) = PVar k x"
 | "mark_pattern ge m (PAt k x p) = PAt k x (mark_pattern ge m p)"
@@ -90,9 +91,11 @@ fun bind_pat :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> scop
     | PAt u x q \<Rightarrow> do { require_f (can_bind_name ge m x); y \<leftarrow> bound_ident env x; r \<leftarrow> sub q; pure_f (PAt u y r) }
     | PRef u q \<Rightarrow> do { r \<leftarrow> sub q; pure_f (PRef u r) }
     | PTuple ps \<Rightarrow> do { qs \<leftarrow> list_f sub ps; pure_f (PTuple qs) }
-    | PCtor path ps \<Rightarrow> do { target \<leftarrow> ctor path;
+    | PCtor path ps \<Rightarrow> (if late_types ge \<and> standard_container ge m (written_path path) CPhantom
+         then do { require_f (ps = None); pure_f (PCtor (PathRef (written_path path) (Some [])) None) }
+         else do { target \<leftarrow> ctor path;
         (_,shape) \<leftarrow> lift_f (Option.bind (resolved_path target) (map_of (ctor_table ge)));
-        require_f (ctor_pat_shape shape ps); qs \<leftarrow> opt_f (list_f sub) ps; pure_f (PCtor target qs) }
+        require_f (ctor_pat_shape shape ps); qs \<leftarrow> opt_f (list_f sub) ps; pure_f (PCtor target qs) })
     | PAssocUnit path ts n \<Rightarrow> do {
         target \<leftarrow> ctor (source_path (written_path path @ [n]));
         (_,shape) \<leftarrow> lift_f (Option.bind (resolved_path target) (map_of (ctor_table ge)));
@@ -153,6 +156,32 @@ fun resolve_conditions ::
      (ys,env') \<leftarrow> resolve_conditions visit ge m (case_option [] bindings q @ env) cs;
      pure_f ((q,x)#ys,env') }"
 
+text \<open>Recognize imported standard functions after checking lexical
+  shadowing. The empty resolved path is reserved for built-in values. It
+  cannot be the path of a declared item, including a block function.\<close>
+fun written_callee :: "expr \<Rightarrow> (path_id \<times> ty list) option" where
+  "written_callee (Expr (EVar (Raw n)) _) = Some ([n],[])"
+| "written_callee (Expr (EPath p ts) _) = Some (written_path p,ts)"
+| "written_callee _ = None"
+
+definition standard_call :: "genv \<Rightarrow> path_id \<Rightarrow> scope \<Rightarrow> expr \<Rightarrow> expr list \<Rightarrow> ekind option" where
+  "standard_call ge m env f xs = do {
+      (p,ts) \<leftarrow> written_callee f;
+      let std = standard_value ge m env p;
+      if std [''std'',''convert'',''identity''] then
+         (case xs of [x] \<Rightarrow> Some (EIdentity p ts x) | _ \<Rightarrow> None)
+      else if late_types ge \<and> ts = [] then
+        (if std [''std'',''ops'',''Not'',''not''] then
+           (case xs of [x] \<Rightarrow> Some (EUnOp OpNot x) | _ \<Rightarrow> None)
+         else if std [''std'',''string'',''String'',''new''] \<or> std [''std'',''panic'',''panic_any''] \<or>
+             (path_names (symbols ge) p = [''char'',''from''] \<and> external_crate_is_visible ge m ''char'')
+         then Some (ECall (Expr (EPath (PathRef p (Some [])) []) None) [] xs)
+         else None) else None }"
+
+definition builtin_value :: "genv \<Rightarrow> path_id \<Rightarrow> scope \<Rightarrow> path_id \<Rightarrow> bool" where
+  "builtin_value ge m env p = (late_types ge \<and>
+     (path_names (symbols ge) p = [''Self''] \<or> standard_value ge m env p [''std'',''marker'',''PhantomData'']))"
+
 fun resolve_expr :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> scope \<Rightarrow> expr \<Rightarrow> expr fresh"
 and resolve_block :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> scope \<Rightarrow> blk \<Rightarrow> blk fresh" where
   "resolve_expr 0 ge m env e = lift_f None"
@@ -160,8 +189,17 @@ and resolve_block :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow>
     typ = resolved_ty ge m; ctor = resolve_ref ge (ctor_table ge) m in do {
     node' \<leftarrow> (case node of
        ELit l \<Rightarrow> pure_f (ELit l)
-     | EVar x \<Rightarrow> do { y \<leftarrow> resolve_ident ge m env x; pure_f (EVar y) }
-     | EPath p ts \<Rightarrow> do { q \<leftarrow> resolve_ref ge (value_paths ge) m p; pure_f (EPath q ts) }
+     | EVar x \<Rightarrow> (case x of Raw n \<Rightarrow>
+         (if builtin_value ge m env [n] then pure_f (EPath (PathRef [n] (Some [])) [])
+          else do { y \<leftarrow> resolve_ident ge m env x; pure_f (EVar y) })
+         | _ \<Rightarrow> do { y \<leftarrow> resolve_ident ge m env x; pure_f (EVar y) })
+     | EPath p ts \<Rightarrow> (if builtin_value ge m env (written_path p) then
+           pure_f (EPath (PathRef (written_path p) (Some [])) ts)
+         else do {
+           q \<leftarrow> (case written_path p of [n] \<Rightarrow> (case local_fn_path ge n of
+             Some r \<Rightarrow> pure_f (PathRef [n] (Some r)) | None \<Rightarrow> resolve_ref ge (value_paths ge) m p)
+             | _ \<Rightarrow> resolve_ref ge (value_paths ge) m p);
+           pure_f (EPath q ts) })
      | EAssocPath p ts n \<Rightarrow> do { q \<leftarrow> resolve_ref ge (value_paths ge) m (source_path (written_path p @ [n])); pure_f (EPath q ts) }
      | EArray es \<Rightarrow> do { xs \<leftarrow> list_f sub es; pure_f (EArray xs) }
      | EIndex a i \<Rightarrow> do { x \<leftarrow> sub a; y \<leftarrow> sub i; pure_f (EIndex x y) }
@@ -183,7 +221,9 @@ and resolve_block :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow>
      | EBinOp op l r \<Rightarrow> do { a \<leftarrow> sub l; b \<leftarrow> sub r; pure_f (EBinOp op a b) }
      | ECast e t \<Rightarrow> do { x \<leftarrow> sub e; u \<leftarrow> typ t; pure_f (ECast x u) }
      | EBorrow u e \<Rightarrow> do { x \<leftarrow> sub e; pure_f (EBorrow u x) }
-     | ECall f ts es \<Rightarrow> do { g \<leftarrow> sub f; xs \<leftarrow> list_f sub es; pure_f (ECall g ts xs) }
+     | ECall f ts es \<Rightarrow> do { xs \<leftarrow> list_f sub es;
+          case (if ts = [] then standard_call ge m env f xs else None) of Some k \<Rightarrow> pure_f k
+          | None \<Rightarrow> do { g \<leftarrow> sub f; pure_f (ECall g ts xs) } }
      | EMethod e n ts es target \<Rightarrow> do { x \<leftarrow> sub e; xs \<leftarrow> list_f sub es; pure_f (EMethod x n ts xs None) }
      | EIdentity p ts e \<Rightarrow> (if standard_path ge m p [''std'', ''convert'', ''identity''] False
          then do { us \<leftarrow> list_f typ ts; x \<leftarrow> sub e; pure_f (EIdentity p us x) }

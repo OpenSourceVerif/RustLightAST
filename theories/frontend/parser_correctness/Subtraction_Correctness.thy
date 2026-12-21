@@ -127,8 +127,11 @@ proof -
   have items: "read_module_items k f (function_tokens q) = read_many k f (function_tokens q)"
     for k and f :: "item reader"
     by (simp add: read_module_items_def function_tokens_def)
+  have names: "token_names (operand_token q) = []" by (induction q; simp)
+  have no_sugar: "generated_tokens initial_symtab (function_tokens q) = None"
+    by (simp add: generated_tokens_def function_tokens_def names)
   show ?thesis
-    by (cases "expected q"; simp add: parse_module_def parse_text_def items lexed intern_function Let_def
+    by (cases "expected q"; simp add: parse_module_def parse_text_def no_sugar parse_tokens_def items lexed intern_function Let_def
           item_result empty grammar_cases function_module_def nonempty
           del: read_item.simps split: option.splits; blast)
 qed

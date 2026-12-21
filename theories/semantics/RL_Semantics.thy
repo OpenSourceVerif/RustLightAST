@@ -39,6 +39,11 @@ definition eval_expr_step :: "nat \<Rightarrow> evaluator \<Rightarrow> genv \<R
     | ETraitCall tr a n ts es \<Rightarrow> do { xs \<leftarrow> list_v sub es; invoke_method k prev ge tr a n ts xs }
     | EMethod e n [] [] (Some target) \<Rightarrow> (if n = SYM_CLONE \<and> target = [SYM_CLONE] then do {
           u \<leftarrow> require_v (typeof_expr e); x \<leftarrow> ref e; clone_receiver k u t x } else emit ResStuck)
+    | EMethod e n [] [arg] (Some []) \<Rightarrow> do {
+         p \<leftarrow> place e; ch \<leftarrow> sub arg; buffer \<leftarrow> read_place p;
+         case (buffer,ch) of (VStr bs,VInt U8 x) \<Rightarrow> do {
+           write_place p (VStr (bs @ [Byte (word_of_int x)])); pure_v VUnit }
+         | _ \<Rightarrow> emit ResStuck }
     | EBoxNew _ e \<Rightarrow> do { x \<leftarrow> sub e; i \<leftarrow> alloc_heap (BoxValue x); pure_v (VBox i) }
     | ERcNew _ e \<Rightarrow> do { x \<leftarrow> sub e; i \<leftarrow> alloc_heap (RcValue 1 x); pure_v (VRc i) }
     | EIdentity _ _ e \<Rightarrow> sub e

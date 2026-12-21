@@ -619,7 +619,7 @@ proof -
   have chars: "source_chars (source_bytes s) = s" for s
     by (induction s) (simp_all add: source_bytes_def source_chars_def char_of_byte_def byte_of_char_def unat_of_nat)
   show ?thesis
-    by (simp only: parse_module_def parse_text_def print_tree_module[OF valid] chars tree_file_lexed[OF specs valid]
+    by (simp only: parse_module_def parse_text_def parse_tokens_def option.case print_tree_module[OF valid] chars tree_file_lexed[OF specs valid]
         intern_known_tokens[OF names] tree_file_reader[OF specs valid] Let_def Option.bind.simps)
 qed
 
@@ -1105,7 +1105,7 @@ theorem parser_printer_module_roundtrip:
   assumes initial: "parse_module initial_symtab src = Some (tab,m)"
   shows "\<exists>tab'. parse_module tab (print_module tab m) = Some (tab',m)"
 proof -
-  obtain tokens items where lexed: "lex_text (source_chars src) = Some tokens"
+  obtain tokens items lex_input where lexed: "lex_text lex_input = Some tokens"
     and interned: "intern_tokens initial_symtab tokens = Some tab"
     and parsed: "read_module_items (Suc (ty_fuel tokens)) (read_item (Suc (ty_fuel tokens)) tab) tokens = Some items"
     and ast: "m = Module [] items"

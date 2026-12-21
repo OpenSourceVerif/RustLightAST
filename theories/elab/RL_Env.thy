@@ -232,6 +232,18 @@ definition function_context :: "genv \<Rightarrow> path_id \<Rightarrow> (genv \
          map_option (\<lambda>f. (ge\<lparr>block_functions := (m,fs) # rest\<rparr>,m,f)) (map_of fs (last p)))
      else map_option (\<lambda>f. (ge\<lparr>block_functions := []\<rparr>,fn_module ge p,f)) (map_of (fn_table ge) p))"
 
+text \<open>Only the non-generic inherent implementations registered above
+  have entries in fn_modules. A trait method gets Self from dispatch instead.\<close>
+definition inherent_self :: "genv \<Rightarrow> path_id \<Rightarrow> ty option" where
+  "inherent_self ge p = (if map_of (fn_modules ge) p = None then None else
+      Some (TyAdt (PathRef (butlast p) (Some (butlast p))) []))"
+
+definition standard_value :: "genv \<Rightarrow> path_id \<Rightarrow> (sym_id \<times> ast_index) list \<Rightarrow> path_id \<Rightarrow> string list \<Rightarrow> bool" where
+  "standard_value ge m env p names = (standard_path ge m p names False \<and>
+    (case p of [n] \<Rightarrow> map_of env n = None \<and> local_fn_path ge n = None \<and>
+      map_of (fn_table ge) (m@[n]) = None \<and> map_of (const_table ge) (m@[n]) = None
+    | _ \<Rightarrow> True))"
+
 text \<open>Select the monomorphic verification input before elaboration. The full crate
   remains available to the frontend. Subsequent lookup is restricted to selected
   declarations, so an excluded polymorphic dependency cannot be called.\<close>

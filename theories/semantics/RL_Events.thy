@@ -62,7 +62,7 @@ definition literal_val :: "ty \<Rightarrow> lit \<Rightarrow> eval_res" where
     LInt x suffix \<Rightarrow> (case t of TyInt tag \<Rightarrow> checked_int tag x | _ \<Rightarrow> ResStuck)
   | LByte b \<Rightarrow> (if t = TyInt U8 then ResVal (VInt U8 (int (unat (byte_word b)))) else ResStuck)
   | LBool b \<Rightarrow> (if t = TyBool then ResVal (VBool b) else ResStuck)
-  | LUnit \<Rightarrow> (if t = TyUnit then ResVal VUnit else ResStuck)
+  | LUnit \<Rightarrow> (case t of TyUnit \<Rightarrow> ResVal VUnit | TyPhantom _ \<Rightarrow> ResVal VUnit | _ \<Rightarrow> ResStuck)
   | LStr bytes \<Rightarrow> ResVal (VStr bytes) | LByteStr bs \<Rightarrow> ResVal (VStr bs) | _ \<Rightarrow> ResStuck)"
 
 end

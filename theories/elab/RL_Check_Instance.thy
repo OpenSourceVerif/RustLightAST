@@ -32,7 +32,7 @@ definition path_i :: "genv \<Rightarrow> path_ref \<Rightarrow> ty list \<Righta
      case function_context ge p of
        Some (scope,m,FnDecl _ _ (FnSig n gs args ret ws) _) \<Rightarrow> do {
          theta \<leftarrow> instantiate_i gs ts;
-         t \<leftarrow> lift_i (signature_at scope m theta None (FnSig n gs args ret ws));
+         t \<leftarrow> lift_i (signature_at scope m theta (inherent_self scope p) (FnSig n gs args ret ws));
          finish (map snd theta) t }
      | None \<Rightarrow> (case map_of (const_table ge) p of
           Some (t,_) \<Rightarrow> do { guard_i (ts = []); u \<leftarrow> lift_i (type_at ge (butlast p) [] None t); finish [] u }
@@ -75,15 +75,65 @@ fun infer_conditions :: "inference \<Rightarrow> genv \<Rightarrow> path_id \<Ri
      (ys,env') \<leftarrow> infer_conditions prev ge m (bs @ env) ret cs;
      pure_i ((p,x)#ys,env') }"
 
+text \<open>As in Rust, a known reference parameter reborrows an
+  exclusive reference. A by-value parameter with an unconstrained type
+  variable still takes ownership of the reference itself.\<close>
+definition instance_local :: "ident \<Rightarrow> ty \<Rightarrow> ty option \<Rightarrow> expr infer" where
+  "instance_local x raw want = do {
+     t \<leftarrow> current_ty raw;
+     case (t,want) of (TyRef _ Mut a,Some (TyRef _ mode b)) \<Rightarrow> do {
+       unify_ty a b;
+       let place = Expr (EUnOp OpDeref (Expr (EVar x) (Some t))) (Some a);
+       annotate_i want (EBorrow mode place) (TyRef None mode a) }
+     | _ \<Rightarrow> annotate_i want (EVar x) t }"
+
+text \<open>The generated abort protocol builds a String from seven-bit
+  characters. It never exposes its address. The empty item path tags the
+  owned buffer, distinct from a borrowed string literal or user ADT.\<close>
+abbreviation message_type where
+  "message_type \<equiv> TyAdt (PathRef [] (Some [])) []"
+
+definition protocol_call :: "genv \<Rightarrow> path_id \<Rightarrow> path_id \<Rightarrow>
+  (expr \<Rightarrow> ty option \<Rightarrow> expr infer) \<Rightarrow> expr list \<Rightarrow> ty option \<Rightarrow> expr infer" where
+  "protocol_call ge m p visit args want = (case args of
+     [] \<Rightarrow> do { guard_i (standard_path ge m p [''std'',''string'',''String'',''new''] False);
+       annotate_i want (ELit (LStr [])) message_type }
+   | [a] \<Rightarrow> (if path_names (symbols ge) p = [''char'',''from''] then do {
+        x \<leftarrow> visit a (Some (TyInt U8)); expect_ty (TyInt U8) want; pure_i x }
+      else do {
+        guard_i (standard_path ge m p [''std'',''panic'',''panic_any''] False);
+        x \<leftarrow> visit a (Some message_type);
+        annotate_i want (EBlock (Body [SExpr x True] (Some (Expr (EPanic None) (Some TyNever))))) TyNever })
+   | _ \<Rightarrow> lift_i None)"
+
 definition instance_node ::
   "ty_context \<Rightarrow> ty option \<Rightarrow> inference \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> local_types \<Rightarrow> ty \<Rightarrow> expr \<Rightarrow> ty option \<Rightarrow> expr infer" where
   "instance_node theta self prev ge m env ret exp want = (case exp of Expr node ann \<Rightarrow>
-   (let norm = type_at ge m theta self; types = (\<lambda>ts. lift_i (ty_map_options norm ts));
+   (let norm = type_at ge m theta self; types = list_i (\<lambda>t. if t = TyInfer then fresh_ivar IKGeneral else lift_i (norm t));
         visit = infer_node_at prev ge m env ret; typ = lift_i \<circ> typeof_expr;
         finish = annotate_i want; body = (\<lambda>b. infer_body_at prev (enter_block ge m b) m env ret b (Some TyUnit))
     in case node of
       EVar (Global s p) \<Rightarrow> path_i ge (PathRef [s] (Some p)) [] want
+    | EVar x \<Rightarrow> do { t \<leftarrow> lift_i (var_type ge env x); instance_local x t want }
+    | EPath (PathRef p (Some [])) ts \<Rightarrow>
+        (if path_names (symbols ge) p = [''Self''] then do {
+            guard_i (ts = []); u \<leftarrow> lift_i self;
+            case u of TyAdt q us \<Rightarrow> path_i ge q us want | _ \<Rightarrow> lift_i None }
+         else do {
+            guard_i (standard_container ge m p CPhantom);
+            t \<leftarrow> (case ts of [] \<Rightarrow> fresh_ivar IKGeneral | [a] \<Rightarrow> lift_i (norm a) | _ \<Rightarrow> lift_i None);
+            finish (ELit LUnit) (TyPhantom t) })
     | EPath p ts \<Rightarrow> do { us \<leftarrow> types ts; path_i ge p us want }
+    | ECall (Expr (EPath (PathRef p (Some [])) []) _) [] args \<Rightarrow>
+        (if path_names (symbols ge) p = [''Self''] then do {
+           g \<leftarrow> visit (Expr (EPath (PathRef p (Some [])) []) None) None;
+           a \<leftarrow> typ g; (ts,t) \<leftarrow> lift_i (callable_ty a);
+           xs \<leftarrow> expect_types visit args ts; finish (ECall g [] xs) t }
+         else protocol_call ge m p visit args want)
+    | EMethod e n [] [a] _ \<Rightarrow> do {
+         guard_i (path_names (symbols ge) [n] = [''push'']);
+         x \<leftarrow> visit e (Some message_type); defer_write True env x;
+         y \<leftarrow> visit a (Some (TyInt U8)); finish (EMethod x n [] [y] (Some [])) TyUnit }
     | ECall f [] args \<Rightarrow> do {
          g \<leftarrow> visit f None; a \<leftarrow> typ g; u \<leftarrow> current_ty a; (ts,t) \<leftarrow> lift_i (callable_ty u);
          expect_ty t want; xs \<leftarrow> expect_types visit args ts; finish (ECall g [] xs) t }
@@ -112,7 +162,9 @@ definition instance_node ::
          else do { guard_i (callable_ty t \<noteq> None);
            x \<leftarrow> visit e (Some t); finish (ECast x t) t } }
     | EIdentity p ts e \<Rightarrow> do { us \<leftarrow> types ts; guard_i (length us \<le> 1);
-         x \<leftarrow> visit e (case us of [t] \<Rightarrow> Some t | _ \<Rightarrow> want); t \<leftarrow> typ x; finish (EIdentity p us x) t }
+         let target = (case us of [t] \<Rightarrow> Some t | _ \<Rightarrow> want);
+         x \<leftarrow> visit e target; t \<leftarrow> typ x;
+         finish (EIdentity p us x) (case_option t id target) }
     | EBorrow mode e \<Rightarrow> (case want of Some (TyRef _ target (TySlice t)) \<Rightarrow> do {
          guard_i (mode = target); x \<leftarrow> visit e None; a \<leftarrow> typ x; u \<leftarrow> current_ty a;
          elem \<leftarrow> lift_i (index_ty u); unify_ty elem t;
@@ -136,13 +188,6 @@ definition instance_node ::
          coerce_ty u TyUnit; finish (EWhile x b') TyUnit }
     | _ \<Rightarrow> infer_node prev ge m env ret exp want))"
 
-primrec instance_inference :: "ty_context \<Rightarrow> ty option \<Rightarrow> nat \<Rightarrow> inference" where
-  "instance_inference theta self 0 = inference_fuel 0"
-| "instance_inference theta self (Suc k) =
-     (let prev = instance_inference theta self k in
-        \<lparr>infer_node_at = instance_node theta self prev,
-         infer_body_at = infer_body_with (\<lambda>ge m. type_at ge m theta self) prev\<rparr>)"
-
 fun fill_instance :: "istate \<Rightarrow> expr \<Rightarrow> expr" where
   "fill_instance s (Expr node ann) = (let f = resolve_ivar s in Expr
     (case node of EPath p ts \<Rightarrow> EPath p (map f ts)
@@ -158,42 +203,96 @@ fun checked_node :: "genv \<Rightarrow> expr \<Rightarrow> bool list \<Rightarro
          (case Option.bind (resolved_path path) (function_context ge) of
             Some (scope,m,FnDecl _ _ (FnSig n gs args rt ws) _) \<Rightarrow>
               (case type_args gs us of None \<Rightarrow> False | Some theta \<Rightarrow>
-                  allowed_signature scope m theta None (FnSig n gs args rt ws))
+                  allowed_signature scope m theta (Option.bind (resolved_path path) (inherent_self scope)) (FnSig n gs args rt ws))
           | None \<Rightarrow> True))
     | ETraitCall tr a n us xs \<Rightarrow> method_instance ge tr a n us \<noteq> None
     | _ \<Rightarrow> True)))"
 
 type_synonym checked_body = "(pat \<times> ty) list \<times> ty \<times> blk"
 
-fun check_instance :: "genv \<Rightarrow> path_id \<Rightarrow> ty_context \<Rightarrow> ty option \<Rightarrow> fn_decl \<Rightarrow> checked_body option" where
-  "check_instance original m theta self (FnDecl attrs vis sig b) = do {
-     let ge = original\<lparr>late_types := True\<rparr>;
-     if allowed_signature ge m theta self sig then do {
+text \<open>Keep post-inference checks with the scope of each use. A fold at
+  the end with just the outer scope cannot find functions in nested blocks.
+  Each local item has a separate inference state, never its parent's variables.\<close>
+definition record_instance :: "genv \<Rightarrow> expr infer \<Rightarrow> expr infer" where
+  "record_instance ge action = do {
+     x \<leftarrow> action;
+     Infer (\<lambda>s. Some (x,s\<lparr>instance_checks := (ge,x) # instance_checks s\<rparr>)) }"
+
+definition finish_instance :: "genv \<Rightarrow> istate \<Rightarrow> istate option" where
+  "finish_instance scope s = do {
+     final \<leftarrow> finish_inference scope s;
+     if list_all (\<lambda>(ge,x). checked_node ge (fill_instance final x) []) (instance_checks final)
+     then Some final else None }"
+
+fun check_resolved :: "inference \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> ty_context \<Rightarrow>
+   ty option \<Rightarrow> fn_decl \<Rightarrow> checked_body option" where
+  "check_resolved engine ge m theta self (FnDecl attrs vis (FnSig n gs args rt ws) body) =
+    (let sig = FnSig n gs args rt ws in if allowed_signature ge m theta self sig then do {
        shape \<leftarrow> signature_at ge m theta self sig;
        (ts,ret) \<leftarrow> callable_ty shape;
-       let fuel = Suc (2 * size b + 2);
-       (decl,_) \<leftarrow> run_fresh (resolve_decl_with (resolve_block fuel) ge m (FnDecl attrs vis sig b)) 0;
-       case decl of FnDecl _ _ (FnSig n gs args rt ws) body \<Rightarrow> do {
-          let params = zip (map fst args) ts; let scope = enter_block ge m body;
-          env \<leftarrow> ty_map_options (\<lambda>(p,t). pattern_types ge p t) params;
-          ((block,u),s) \<leftarrow> run_infer (do {
-             (block,t) \<leftarrow> infer_body_at (instance_inference theta self fuel) scope m (concat env) ret body (Some ret);
-             coerce_ty t ret; pure_i (block,t) }) empty_istate;
-          final \<leftarrow> finish_inference scope s;
-          let typed = map_blk (fill_instance final) block;
-          if ground_type shape \<and> list_all id (fold_blk (checked_node scope) typed)
-          then Some (params,ret,typed) else None } } else None }"
+       let params = zip (map fst args) ts; let scope = enter_block ge m body;
+       env \<leftarrow> ty_map_options (\<lambda>(p,t). pattern_types ge p t) params;
+       ((block,u),s) \<leftarrow> run_infer (do {
+          (block,t) \<leftarrow> infer_body_at engine scope m (concat env) ret body (Some ret);
+          coerce_ty t ret; pure_i (block,t) }) empty_istate;
+       final \<leftarrow> finish_instance scope s;
+       if ground_type shape then Some (params,ret,map_blk (fill_instance final) block) else None }
+     else None)"
+
+text \<open>Names in a block item are already resolved, including recursive
+  sibling references. Check closed declarations eagerly. A polymorphic item
+  retains its resolved template and is checked at each concrete invocation,
+  exactly like a module-level generic function. Delay the fresh checker
+  until we actually encounter a local function: eagerly constructing both
+  environments at every depth would take exponential time in strict SML.\<close>
+fun local_template :: "(unit \<Rightarrow> inference) \<Rightarrow> inference \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> fn_decl \<Rightarrow> fn_decl option" where
+  "local_template local_inf outer ge m (FnDecl a v (FnSig n gs args rt ws) b) =
+    (let sig = FnSig n gs args rt ws; decl = FnDecl a v sig b in
+      if formal_ids gs = [] then do {
+        (_,_,body) \<leftarrow> check_resolved (local_inf ()) ge m [] None decl;
+        Some (FnDecl a v sig body) }
+      else if distinct (formal_ids gs) then Some decl else None)"
+
+primrec inference_at_depth :: "nat \<Rightarrow> ty_context \<Rightarrow> ty option \<Rightarrow> inference" where
+  "inference_at_depth 0 = (\<lambda>theta self. inference_fuel 0)"
+| "inference_at_depth (Suc k) = (\<lambda>theta self.
+     let prev = inference_at_depth k theta self in
+       \<lparr>infer_node_at = (\<lambda>ge m env ret e want. record_instance ge (instance_node theta self prev ge m env ret e want)),
+        infer_body_at = infer_body_with (local_template (\<lambda>_. inference_at_depth k [] None))
+            (\<lambda>ge m. type_at ge m theta self) prev\<rparr>)"
+
+abbreviation instance_inference where
+  "instance_inference theta self fuel \<equiv> inference_at_depth fuel theta self"
+
+text \<open>Resolve lexical bindings independently of any type arguments.
+  This pass checks name and pattern resolution, duplicate parameters and
+  the identity of captured locals. Concrete signature, trait and body
+  obligations belong to check_resolved, after selection of an instance.\<close>
+fun resolve_template :: "genv \<Rightarrow> path_id \<Rightarrow> fn_decl \<Rightarrow> fn_decl option" where
+  "resolve_template ge m (FnDecl attrs vis (FnSig n gs args rt ws) b) =
+     (let f = FnDecl attrs vis (FnSig n gs args rt ws) b in
+       if distinct (formal_ids gs) then map_option fst
+         (run_fresh (resolve_function (ge\<lparr>late_types := True\<rparr>) m f) 0)
+       else None)"
+
+definition check_instance :: "genv \<Rightarrow> path_id \<Rightarrow> ty_context \<Rightarrow> ty option \<Rightarrow> fn_decl \<Rightarrow> checked_body option" where
+  "check_instance original m theta self f = do {
+     decl \<leftarrow> resolve_template original m f;
+     let fuel = (case decl of FnDecl _ _ _ b \<Rightarrow> Suc (2 * size b + 2));
+     check_resolved (instance_inference theta self fuel) (original\<lparr>late_types := True\<rparr>) m theta self decl }"
 
 definition prepare_instance ::
   "genv \<Rightarrow> path_id \<Rightarrow> ty list \<Rightarrow> (genv \<times> path_id \<times> ty_context \<times> checked_body) option" where
   "prepare_instance ge p ts = do { (scope,m,f) \<leftarrow> function_context ge p;
      case f of FnDecl _ _ (FnSig _ gs _ _ _) _ \<Rightarrow> do {
        theta \<leftarrow> type_args gs ts;
-       body \<leftarrow> (if is_block_path ge p then (case f of FnDecl _ _ sig b \<Rightarrow> do {
-         shape \<leftarrow> signature_at scope m theta None sig; (us,ret) \<leftarrow> callable_ty shape;
-         let args = (case sig of FnSig _ _ args _ _ \<Rightarrow> args);
-         Some (zip (map fst args) us,ret,b) })
-         else check_instance scope m theta None f);
+       body \<leftarrow> (if is_block_path ge p then (case f of FnDecl _ _ sig b \<Rightarrow>
+          if formal_ids gs = [] then do {
+            shape \<leftarrow> signature_at scope m theta None sig; (us,ret) \<leftarrow> callable_ty shape;
+            let args = (case sig of FnSig _ _ args _ _ \<Rightarrow> args);
+            Some (zip (map fst args) us,ret,b) }
+          else check_resolved (instance_inference theta None (Suc (2 * size b + 2))) scope m theta None f)
+         else check_instance scope m theta (inherent_self scope p) f);
        Some (scope,m,theta,body) } }"
 
 end

@@ -45,6 +45,7 @@ fun match_pattern_with :: "nat \<Rightarrow> genv \<Rightarrow> mut option \<Rig
         case (out,v) of (TyAdt owner _, VCtor adt n xs) \<Rightarrow>
           (if resolved_path owner = Some adt \<and> n = last path then do {
             tasks \<leftarrow> require_v (positional p args ts); many tasks } else pure_v None)
+        | (TyPhantom _,VUnit) \<Rightarrow> pure_v (Some [])
         | (TyAdt _ _,VStruct _ _) \<Rightarrow> pure_v None | _ \<Rightarrow> emit ResStuck }
     | PStruct target pats rest \<Rightarrow> do { (path,fs,ts,out) \<leftarrow> ctor target; v \<leftarrow> peek_place p;
         case (fs,v) of (FNamed gs,VStruct q xs) \<Rightarrow> (if path = q then do {

@@ -7,7 +7,7 @@ session RustLight_Syntax = Rust +
 session RustLight_Semantics in "semantics" = RustLight_Syntax +
   options [timeout = 600, quick_and_dirty = false]
   directories "../elab"
-  theories RL_Elab_Print RL_Elab_Test RL_Stack_Props RL_Cleanup_Props RL_Memory_Test RL_Diff_Export RL_Validation
+  theories RL_Elab_Print RL_Elab_Test RL_Stack_Props RL_Cleanup_Props RL_Memory_Test RL_Diff_Export RL_Validation RL_Generated_Test
 
 session RustLight_TV in "tv" = RustLight_Semantics +
   options [timeout = 600, quick_and_dirty = false]

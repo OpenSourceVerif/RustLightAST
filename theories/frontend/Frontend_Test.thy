@@ -260,4 +260,10 @@ lemma imported_modules_have_shared_symbols:
     spelling tab p = Some (source_bytes ''ops'') | _ \<Rightarrow> False)"
   by eval
 
+lemma generated_patterns:
+  "stable ''fn f(x: Result<bool, bool>) { match x { Result::<_, bool>::Ok(v) => v, Result::<bool, _>::Err(_) => false } }'' \<and>
+   stable ''fn g(x: Mark<bool>) { let Mark::Wrap(PhantomData::<bool>) = x; }'' \<and>
+   stable ''fn h(mut x: L) { while let L::Step(t) = x { x = *t; } }''"
+  by eval
+
 end

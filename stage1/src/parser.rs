@@ -96,38 +96,542 @@ use num_traits::sign::Signed as _;
 use std::marker::PhantomData;
 use std::rc::Rc;
 
+pub fn pattern_witness
+    (tab: Symtab, name: List<u8>, ts: List<Lexeme>) -> Option<List<Lexeme>> {
+    bind(
+        generic_args(ty_fuel(ts.clone()), tab.clone(), ts.clone()),
+        (({
+            let name_cap = name.clone();
+            Rc::new(move |a: (List<Ty>, List<Lexeme>)| -> Option<List<Lexeme>> {
+                match a.clone() {
+                    (us, tail) => if null(us.clone()) {
+                        Option::<List<Lexeme>>::None
+                    } else {
+                        match crate::Bytes::uncons(tail.clone()) {
+                            Option::<(Lexeme, List<Lexeme>)>::None => if crate::Bytes::text_equal(name_cap.clone(), identity::<List<u8>>(List::literal(b"PhantomData"))) &&
+                                   (size_list(us.clone()) ==
+                                      <BigInt as One>::one() &&
+                                     (null(tail.clone()) ||
+                                       ty_starts(ty_sym(identity::<List<u8>>(List::literal(b","))), tail.clone()))) {
+                                Option::Some (tail.clone())
+                            } else {
+                                Option::<List<Lexeme>>::None
+                            },
+                            Option::Some ((Lexeme::Atom (LexKind::NameTok, _), _)) => if crate::Bytes::text_equal(name_cap.clone(), identity::<List<u8>>(List::literal(b"PhantomData"))) &&
+           (size_list(us.clone()) == <BigInt as One>::one() &&
+             (null(tail.clone()) ||
+               ty_starts(ty_sym(identity::<List<u8>>(List::literal(b","))), tail.clone()))) {
+                                Option::Some (tail.clone())
+                            } else {
+                                Option::<List<Lexeme>>::None
+                            },
+                            Option::Some ((Lexeme::Atom (LexKind::LiteralTok, _), _)) => if crate::Bytes::text_equal(name_cap.clone(), identity::<List<u8>>(List::literal(b"PhantomData"))) &&
+              (size_list(us.clone()) == <BigInt as One>::one() &&
+                (null(tail.clone()) ||
+                  ty_starts(ty_sym(identity::<List<u8>>(List::literal(b","))), tail.clone()))) {
+                                Option::Some (tail.clone())
+                            } else {
+                                Option::<List<Lexeme>>::None
+                            },
+                            Option::Some ((Lexeme::Atom (LexKind::PunctTok, sep), ys)) => match crate::Bytes::uncons(ys.clone()) {
+                                Option::<(Lexeme, List<Lexeme>)>::None => if crate::Bytes::text_equal(name_cap.clone(), identity::<List<u8>>(List::literal(b"PhantomData"))) &&
+                                       (size_list(us.clone()) ==
+  <BigInt as One>::one() &&
+ (null(tail.clone()) ||
+   ty_starts(ty_sym(identity::<List<u8>>(List::literal(b","))), tail.clone()))) {
+                                    Option::Some (tail.clone())
+                                } else {
+                                    Option::<List<Lexeme>>::None
+                                },
+                                Option::Some ((Lexeme::Atom (LexKind::NameTok, n), ysa)) => match crate::Bytes::uncons(ysa.clone()) {
+                                    Option::<(Lexeme, List<Lexeme>)>::None => if crate::Bytes::text_equal(name_cap.clone(), identity::<List<u8>>(List::literal(b"PhantomData"))) &&
+   (size_list(us.clone()) == <BigInt as One>::one() &&
+     (null(tail.clone()) ||
+       ty_starts(ty_sym(identity::<List<u8>>(List::literal(b","))), tail.clone()))) {
+                                        Option::Some (tail.clone())
+                                    } else {
+                                        Option::<List<Lexeme>>::None
+                                    },
+                                    Option::Some ((Lexeme::Atom (_, _), _)) => if crate::Bytes::text_equal(name_cap.clone(), identity::<List<u8>>(List::literal(b"PhantomData"))) &&
+    (size_list(us.clone()) == <BigInt as One>::one() &&
+      (null(tail.clone()) ||
+        ty_starts(ty_sym(identity::<List<u8>>(List::literal(b","))), tail.clone()))) {
+                                        Option::Some (tail.clone())
+                                    } else {
+                                        Option::<List<Lexeme>>::None
+                                    },
+                                    Option::Some ((Lexeme::Group (Delim::Round, _), _)) => if crate::Bytes::text_equal(sep.clone(), identity::<List<u8>>(List::literal(b"::"))) &&
+                decl_name(n.clone()) {
+                                        Option::Some (tail.clone())
+                                    } else {
+                                        Option::<List<Lexeme>>::None
+                                    },
+                                    Option::Some ((Lexeme::Group (Delim::Square, _), _)) => if crate::Bytes::text_equal(name_cap.clone(), identity::<List<u8>>(List::literal(b"PhantomData"))) &&
+                 (size_list(us.clone()) == <BigInt as One>::one() &&
+                   (null(tail.clone()) ||
+                     ty_starts(ty_sym(identity::<List<u8>>(List::literal(b","))), tail.clone()))) {
+                                        Option::Some (tail.clone())
+                                    } else {
+                                        Option::<List<Lexeme>>::None
+                                    },
+                                    Option::Some ((Lexeme::Group (Delim::Curly, _), _)) => if crate::Bytes::text_equal(name_cap.clone(), identity::<List<u8>>(List::literal(b"PhantomData"))) &&
+                (size_list(us.clone()) == <BigInt as One>::one() &&
+                  (null(tail.clone()) ||
+                    ty_starts(ty_sym(identity::<List<u8>>(List::literal(b","))), tail.clone()))) {
+                                        Option::Some (tail.clone())
+                                    } else {
+                                        Option::<List<Lexeme>>::None
+                                    },
+                                    _ => panic!("non-exhaustive match")
+                                },
+                                Option::Some ((Lexeme::Atom (LexKind::LiteralTok, _), _)) => if crate::Bytes::text_equal(name_cap.clone(), identity::<List<u8>>(List::literal(b"PhantomData"))) &&
+                  (size_list(us.clone()) == <BigInt as One>::one() &&
+                    (null(tail.clone()) ||
+                      ty_starts(ty_sym(identity::<List<u8>>(List::literal(b","))), tail.clone()))) {
+                                    Option::Some (tail.clone())
+                                } else {
+                                    Option::<List<Lexeme>>::None
+                                },
+                                Option::Some ((Lexeme::Atom (LexKind::PunctTok, _), _)) => if crate::Bytes::text_equal(name_cap.clone(), identity::<List<u8>>(List::literal(b"PhantomData"))) &&
+                (size_list(us.clone()) == <BigInt as One>::one() &&
+                  (null(tail.clone()) ||
+                    ty_starts(ty_sym(identity::<List<u8>>(List::literal(b","))), tail.clone()))) {
+                                    Option::Some (tail.clone())
+                                } else {
+                                    Option::<List<Lexeme>>::None
+                                },
+                                Option::Some ((Lexeme::Atom (LexKind::CommentTok, _), _)) => if crate::Bytes::text_equal(name_cap.clone(), identity::<List<u8>>(List::literal(b"PhantomData"))) &&
+                  (size_list(us.clone()) == <BigInt as One>::one() &&
+                    (null(tail.clone()) ||
+                      ty_starts(ty_sym(identity::<List<u8>>(List::literal(b","))), tail.clone()))) {
+                                    Option::Some (tail.clone())
+                                } else {
+                                    Option::<List<Lexeme>>::None
+                                },
+                                Option::Some ((Lexeme::Group (_, _), _)) => if crate::Bytes::text_equal(name_cap.clone(), identity::<List<u8>>(List::literal(b"PhantomData"))) &&
+ (size_list(us.clone()) == <BigInt as One>::one() &&
+   (null(tail.clone()) ||
+     ty_starts(ty_sym(identity::<List<u8>>(List::literal(b","))), tail.clone()))) {
+                                    Option::Some (tail.clone())
+                                } else {
+                                    Option::<List<Lexeme>>::None
+                                },
+                                _ => panic!("non-exhaustive match")
+                            },
+                            Option::Some ((Lexeme::Atom (LexKind::CommentTok, _), _)) => if crate::Bytes::text_equal(name_cap.clone(), identity::<List<u8>>(List::literal(b"PhantomData"))) &&
+              (size_list(us.clone()) == <BigInt as One>::one() &&
+                (null(tail.clone()) ||
+                  ty_starts(ty_sym(identity::<List<u8>>(List::literal(b","))), tail.clone()))) {
+                                Option::Some (tail.clone())
+                            } else {
+                                Option::<List<Lexeme>>::None
+                            },
+                            Option::Some ((Lexeme::Group (_, _), _)) => if crate::Bytes::text_equal(name_cap.clone(), identity::<List<u8>>(List::literal(b"PhantomData"))) &&
+                                     (size_list(us.clone()) ==
+<BigInt as One>::one() &&
+                                       (null(tail.clone()) ||
+ ty_starts(ty_sym(identity::<List<u8>>(List::literal(b","))), tail.clone()))) {
+                                Option::Some (tail.clone())
+                            } else {
+                                Option::<List<Lexeme>>::None
+                            },
+                            _ => panic!("non-exhaustive match")
+                        }
+                    },
+                    _ => panic!("non-exhaustive match")
+                }
+            })
+        }) as Rc<dyn Fn((List<Ty>, List<Lexeme>)) -> Option<List<Lexeme>>>)
+    )
+}
+
+pub fn generated_pattern_tokens
+    (fuel: BigInt, tab: Symtab, ts: List<Lexeme>) -> List<Lexeme> {
+    if fuel.clone() == BigInt::ZERO {
+        ts.clone()
+    } else {
+        {
+            let sub = (({
+                let tab_cap = tab.clone();
+                let fuel_cap = fuel.clone();
+                Rc::new(move |a: List<Lexeme>| -> List<Lexeme> {
+                    generated_pattern_tokens((match (fuel_cap.clone().clone(), <BigInt as One>::one().clone()) { (m, n) => if m <= n { BigInt::ZERO } else { m - n } }), tab_cap.clone(), a.clone())
+                })
+            }) as Rc<dyn Fn(List<Lexeme>) -> List<Lexeme>>);
+            match crate::Bytes::uncons(ts.clone()) {
+                Option::<(Lexeme, List<Lexeme>)>::None => identity::<List<Lexeme>>(List::nil()),
+                Option::Some ((Lexeme::Atom (LexKind::NameTok, n), ys)) => identity::<List<Lexeme>>(List::cons(Lexeme::Atom (LexKind::NameTok, n.clone()),
+                (*sub)(match pattern_witness(tab.clone(), n.clone(), ys.clone()) {
+                    Option::<List<Lexeme>>::None => ys.clone(),
+                    Option::Some (a) => id(a.clone()),
+                    _ => panic!("non-exhaustive match")
+                }))),
+                Option::Some ((Lexeme::Atom (LexKind::LiteralTok, n), ys)) => identity::<List<Lexeme>>(List::cons(Lexeme::Atom (LexKind::LiteralTok, n.clone()),
+                         (*sub)(ys.clone()))),
+                Option::Some ((Lexeme::Atom (LexKind::PunctTok, n), ys)) => identity::<List<Lexeme>>(List::cons(Lexeme::Atom (LexKind::PunctTok, n.clone()),
+                       (*sub)(ys.clone()))),
+                Option::Some ((Lexeme::Atom (LexKind::CommentTok, n), ys)) => identity::<List<Lexeme>>(List::cons(Lexeme::Atom (LexKind::CommentTok, n.clone()),
+                         (*sub)(ys.clone()))),
+                Option::Some ((Lexeme::Group (Delim::Round, p0), ys)) => {
+                    let xs = *p0;
+                    identity::<List<Lexeme>>(List::cons(Lexeme::Group (Delim::Round, Box::new((*sub)(xs.clone()))),
+       (*sub)(ys.clone())))
+                },
+                Option::Some ((Lexeme::Group (Delim::Square, p0), ys)) => {
+                    let xs = *p0;
+                    identity::<List<Lexeme>>(List::cons(Lexeme::Group (Delim::Square, Box::new(xs.clone())),
+       (*sub)(ys.clone())))
+                },
+                Option::Some ((Lexeme::Group (Delim::Curly, p0), ys)) => {
+                    let xs = *p0;
+                    identity::<List<Lexeme>>(List::cons(Lexeme::Group (Delim::Curly, Box::new(xs.clone())),
+       (*sub)(ys.clone())))
+                },
+                _ => panic!("non-exhaustive match")
+            }
+        }
+    }
+}
+
+pub fn generated_step
+    (tab: Symtab, ts: List<Lexeme>) -> Option<(List<Lexeme>, List<Lexeme>)> {
+    let pat = (({
+        let tab_cap = tab.clone();
+        let ts_cap = ts.clone();
+        Rc::new(move |a: List<Lexeme>| -> List<Lexeme> {
+            generated_pattern_tokens(ty_fuel(ts_cap.clone()), tab_cap.clone(), a.clone())
+        })
+    }) as Rc<dyn Fn(List<Lexeme>) -> List<Lexeme>>);
+    match crate::Bytes::uncons(ts.clone()) {
+        Option::<(Lexeme, List<Lexeme>)>::None => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+        Option::Some ((Lexeme::Atom (LexKind::NameTok, n), ys)) => if crate::Bytes::text_equal(n.clone(), identity::<List<u8>>(List::literal(b"while"))) &&
+                                ty_starts(token_name(identity::<List<u8>>(List::literal(b"let"))), ys.clone()) {
+            match split_plain(ty_sym(identity::<List<u8>>(List::literal(b"="))), tl(ys.clone())) {
+                (head, xs) => match crate::Bytes::uncons(xs.clone()) {
+                    Option::<(Lexeme, List<Lexeme>)>::None => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+                    Option::Some ((y, ysa)) => match crate::Bytes::uncons(ysa.clone()) {
+                        Option::<(Lexeme, List<Lexeme>)>::None => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+                        Option::Some ((Lexeme::Atom (LexKind::NameTok, x), ysb)) => match crate::Bytes::uncons(ysb.clone()) {
+                            Option::<(Lexeme, List<Lexeme>)>::None => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+                            Option::Some ((Lexeme::Atom (_, _), _)) => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+                            Option::Some ((Lexeme::Group (Delim::Round, _), _)) => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+                            Option::Some ((Lexeme::Group (Delim::Square, _), _)) => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+                            Option::Some ((Lexeme::Group (Delim::Curly, p0), ysc)) => {
+                                let body = *p0;
+                                Option::Some ((identity::<List<Lexeme>>(List::cons(token_name(identity::<List<u8>>(List::literal(b"loop"))),
+                                  identity::<List<Lexeme>>(List::cons(Lexeme::Group (Delim::Curly, Box::new(append(identity::<List<Lexeme>>(List::cons(token_name(identity::<List<u8>>(List::literal(b"if"))),
+                      identity::<List<Lexeme>>(List::cons(token_name(identity::<List<u8>>(List::literal(b"let"))),
+         identity::<List<Lexeme>>(List::nil()))))), append((*pat)(head.clone()), identity::<List<Lexeme>>(List::cons(y.clone(),
+                            identity::<List<Lexeme>>(List::cons(token_name(x.clone()),
+               identity::<List<Lexeme>>(List::cons(Lexeme::Group (Delim::Curly, Box::new(body.clone())),
+  identity::<List<Lexeme>>(List::cons(token_name(identity::<List<u8>>(List::literal(b"else"))),
+                             identity::<List<Lexeme>>(List::cons(Lexeme::Group (Delim::Curly, Box::new(identity::<List<Lexeme>>(List::cons(token_name(identity::<List<u8>>(List::literal(b"break"))),
+          identity::<List<Lexeme>>(List::cons(ty_sym(identity::<List<u8>>(List::literal(b";"))),
+                                     identity::<List<Lexeme>>(List::nil()))))))),
+                identity::<List<Lexeme>>(List::nil()))))))))))))))),
+                     identity::<List<Lexeme>>(List::nil()))))), ysc.clone()))
+                            },
+                            _ => panic!("non-exhaustive match")
+                        },
+                        Option::Some ((Lexeme::Atom (LexKind::LiteralTok, _), _)) => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+                        Option::Some ((Lexeme::Atom (LexKind::PunctTok, _), _)) => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+                        Option::Some ((Lexeme::Atom (LexKind::CommentTok, _), _)) => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+                        Option::Some ((Lexeme::Group (_, _), _)) => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+                        _ => panic!("non-exhaustive match")
+                    },
+                    _ => panic!("non-exhaustive match")
+                },
+                _ => panic!("non-exhaustive match")
+            }
+        } else {
+            if crate::Bytes::text_equal(n.clone(), identity::<List<u8>>(List::literal(b"panic"))) {
+                match crate::Bytes::uncons(ys.clone()) {
+                    Option::<(Lexeme, List<Lexeme>)>::None => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+                    Option::Some ((y, ysa)) => match crate::Bytes::uncons(ysa.clone()) {
+                        Option::<(Lexeme, List<Lexeme>)>::None => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+                        Option::Some ((Lexeme::Atom (_, _), _)) => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+                        Option::Some ((Lexeme::Group (Delim::Round, p0), ysb)) => {
+                            let listb = *p0;
+                            match crate::Bytes::uncons(listb.clone()) {
+                                Option::<(Lexeme, List<Lexeme>)>::None => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+                                Option::Some ((Lexeme::Atom (LexKind::NameTok, _), _)) => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+                                Option::Some ((Lexeme::Atom (LexKind::LiteralTok, fmt), ysaa)) => match crate::Bytes::uncons(ysaa.clone()) {
+                                    Option::<(Lexeme, List<Lexeme>)>::None => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+                                    Option::Some ((ya, ysab)) => match crate::Bytes::uncons(ysab.clone()) {
+                                        Option::<(Lexeme, List<Lexeme>)>::None => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+Option::Some ((Lexeme::Atom (LexKind::NameTok, arg), ysac)) => match crate::Bytes::uncons(ysac.clone()) {
+    Option::<(Lexeme, List<Lexeme>)>::None => if <Lexeme as Equal>::equal(y.clone(), ty_sym(identity::<List<u8>>(List::literal(b"!")))) &&
+           (<Lexeme as Equal>::equal(ya.clone(), ty_sym(identity::<List<u8>>(List::literal(b",")))) &&
+             (crate::Bytes::text_equal(fmt.clone(), identity::<List<u8>>(List::literal(b"\"{}\""))) &&
+               decl_name(arg.clone()))) {
+        Option::Some ((identity::<List<Lexeme>>(List::cons(ty_sym(identity::<List<u8>>(List::literal(b"::"))),
+          identity::<List<Lexeme>>(List::cons(token_name(identity::<List<u8>>(List::literal(b"std"))),
+                                     identity::<List<Lexeme>>(List::cons(ty_sym(identity::<List<u8>>(List::literal(b"::"))),
+                        identity::<List<Lexeme>>(List::cons(token_name(identity::<List<u8>>(List::literal(b"panic"))),
+           identity::<List<Lexeme>>(List::cons(ty_sym(identity::<List<u8>>(List::literal(b"::"))),
+                                      identity::<List<Lexeme>>(List::cons(token_name(identity::<List<u8>>(List::literal(b"panic_any"))),
+                         identity::<List<Lexeme>>(List::cons(Lexeme::Group (Delim::Round, Box::new(identity::<List<Lexeme>>(List::cons(token_name(arg.clone()),
+      identity::<List<Lexeme>>(List::nil()))))),
+            identity::<List<Lexeme>>(List::nil()))))))))))))))), ysb.clone()))
+    } else {
+        Option::<(List<Lexeme>, List<Lexeme>)>::None
+    },
+    Option::Some ((_, _)) => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+    _ => panic!("non-exhaustive match")
+},
+Option::Some ((Lexeme::Atom (LexKind::LiteralTok, _), _)) => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+Option::Some ((Lexeme::Atom (LexKind::PunctTok, _), _)) => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+Option::Some ((Lexeme::Atom (LexKind::CommentTok, _), _)) => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+Option::Some ((Lexeme::Group (_, _), _)) => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+_ => panic!("non-exhaustive match")
+                                    },
+                                    _ => panic!("non-exhaustive match")
+                                },
+                                Option::Some ((Lexeme::Atom (LexKind::PunctTok, _), _)) => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+                                Option::Some ((Lexeme::Atom (LexKind::CommentTok, _), _)) => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+                                Option::Some ((Lexeme::Group (_, _), _)) => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+                                _ => panic!("non-exhaustive match")
+                            }
+                        },
+                        Option::Some ((Lexeme::Group (Delim::Square, _), _)) => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+                        Option::Some ((Lexeme::Group (Delim::Curly, _), _)) => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+                        _ => panic!("non-exhaustive match")
+                    },
+                    _ => panic!("non-exhaustive match")
+                }
+            } else {
+                if crate::Bytes::text_equal(n.clone(), identity::<List<u8>>(List::literal(b"let"))) {
+                    match split_plain(ty_sym(identity::<List<u8>>(List::literal(b"="))), ys.clone()) {
+                        (head, xs) => match crate::Bytes::uncons(xs.clone()) {
+                            Option::<(Lexeme, List<Lexeme>)>::None => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+                            Option::Some ((y, ysa)) => Option::Some ((identity::<List<Lexeme>>(List::cons(token_name(n.clone()),
+                 append((*pat)(head.clone()), identity::<List<Lexeme>>(List::cons(y.clone(),
+                                 identity::<List<Lexeme>>(List::nil())))))), ysa.clone())),
+                            _ => panic!("non-exhaustive match")
+                        },
+                        _ => panic!("non-exhaustive match")
+                    }
+                } else {
+                    Option::<(List<Lexeme>, List<Lexeme>)>::None
+                }
+            }
+        },
+        Option::Some ((Lexeme::Atom (LexKind::LiteralTok, _), _)) => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+        Option::Some ((Lexeme::Atom (LexKind::PunctTok, _), _)) => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+        Option::Some ((Lexeme::Atom (LexKind::CommentTok, _), _)) => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+        Option::Some ((Lexeme::Group (_, _), _)) => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+        _ => panic!("non-exhaustive match")
+    }
+}
+
+pub fn generated_sequence
+    (fuel: BigInt, tab: Symtab, ts: List<Lexeme>) -> List<Lexeme> {
+    if fuel.clone() == BigInt::ZERO {
+        ts.clone()
+    } else {
+        {
+            let sub = (({
+                let tab_cap = tab.clone();
+                let fuel_cap = fuel.clone();
+                Rc::new(move |a: List<Lexeme>| -> List<Lexeme> {
+                    generated_sequence((match (fuel_cap.clone().clone(), <BigInt as One>::one().clone()) { (m, n) => if m <= n { BigInt::ZERO } else { m - n } }), tab_cap.clone(), a.clone())
+                })
+            }) as Rc<dyn Fn(List<Lexeme>) -> List<Lexeme>>);
+            match generated_step(tab.clone(), ts.clone()) {
+                Option::<(List<Lexeme>, List<Lexeme>)>::None => match crate::Bytes::uncons(ts.clone()) {
+                    Option::<(Lexeme, List<Lexeme>)>::None => identity::<List<Lexeme>>(List::nil()),
+                    Option::Some ((y, ys)) => identity::<List<Lexeme>>(List::cons(y.clone(),
+                                 (*sub)(ys.clone()))),
+                    _ => panic!("non-exhaustive match")
+                },
+                Option::Some ((prefix, more)) => append(prefix.clone(), (*sub)(more.clone())),
+                _ => panic!("non-exhaustive match")
+            }
+        }
+    }
+}
+
+pub fn generated_arms
+    (fuel: BigInt, tab: Symtab, ts: List<Lexeme>) -> List<Lexeme> {
+    if fuel.clone() == BigInt::ZERO {
+        ts.clone()
+    } else {
+        match split_plain(ty_sym(identity::<List<u8>>(List::literal(b"=>"))), ts.clone()) {
+            (lhs, xs) => match crate::Bytes::uncons(xs.clone()) {
+                Option::<(Lexeme, List<Lexeme>)>::None => ts.clone(),
+                Option::Some ((y, ys)) => match split_plain(token_name(identity::<List<u8>>(List::literal(b"if"))), lhs.clone()) {
+                    (p, guard) => {
+                        let head = append(generated_pattern_tokens(ty_fuel(p.clone()), tab.clone(), p.clone()), append(guard.clone(), identity::<List<Lexeme>>(List::cons(y.clone(),
+ identity::<List<Lexeme>>(List::nil())))));
+                        let n = expression_fuel(ys.clone());
+                        match read_statement_expr((({
+                            let tab_cap = tab.clone();
+                            let n_cap = n.clone();
+                            Rc::new(move |a: List<Lexeme>| -> Option<(Expr, List<Lexeme>)> {
+                                read_prefix(n_cap.clone(), tab_cap.clone(), true, a.clone())
+                            })
+                        }) as Rc<dyn Fn(List<Lexeme>) -> Option<(Expr, List<Lexeme>)>>), (({
+                            let tab_cap = tab.clone();
+                            let n_cap = n.clone();
+                            Rc::new(move |a: Expr, b: List<Lexeme>| -> Option<(Expr, List<Lexeme>)> {
+                                read_suffix(n_cap.clone(), tab_cap.clone(), true, BigInt::ZERO, a.clone(), b.clone())
+                            })
+                        }) as Rc<dyn Fn(Expr,
+ List<Lexeme>) -> Option<(Expr, List<Lexeme>)>>), ys.clone()) {
+                            Option::<(Expr, List<Lexeme>)>::None => ts.clone(),
+                            Option::Some ((_, tail)) => {
+                                let more = if ty_starts(ty_sym(identity::<List<u8>>(List::literal(b","))), tail.clone()) {
+                                    tl(tail.clone())
+                                } else {
+                                    tail.clone()
+                                };
+                                append(head.clone(), append(take((match (size_list(ys.clone()).clone(), size_list(more.clone()).clone()) { (m, n) => if m <= n { BigInt::ZERO } else { m - n } }), ys.clone()), generated_arms((match (fuel.clone().clone(), <BigInt as One>::one().clone()) { (m, n) => if m <= n { BigInt::ZERO } else { m - n } }), tab.clone(), more.clone())))
+                            },
+                            _ => panic!("non-exhaustive match")
+                        }
+                    },
+                    _ => panic!("non-exhaustive match")
+                },
+                _ => panic!("non-exhaustive match")
+            },
+            _ => panic!("non-exhaustive match")
+        }
+    }
+}
+
+pub fn generated_group (tab: Symtab, x1: Lexeme) -> Lexeme {
+    match (tab, x1) {
+        (_, Lexeme::Atom (kind, s)) => Lexeme::Atom (kind.clone(), s.clone()),
+        (tab, Lexeme::Group (d, p0)) => {
+            let ts = *p0;
+            {
+                let xs = mapa((({
+                    let tab_cap = tab.clone();
+                    Rc::new(move |a: Lexeme| -> Lexeme {
+                        generated_group(tab_cap.clone(), a.clone())
+                    })
+                }) as Rc<dyn Fn(Lexeme) -> Lexeme>), ts.clone());
+                Lexeme::Group (
+                    d.clone(),
+                    Box::new(if equal_delim(d.clone(), Delim::Curly) {
+                        generated_sequence(size_list(xs.clone()), tab.clone(), generated_arms(size_list(xs.clone()), tab.clone(), xs.clone()))
+                    } else {
+                        xs.clone()
+                    })
+                )
+            }
+        },
+        _ => panic!("non-exhaustive match")
+    }
+}
+
+pub fn token_source (x0: Lexeme) -> List<u8> {
+    match x0 {
+        Lexeme::Atom (_, s) => append(s.clone(), identity::<List<u8>>(List::literal(b" "))),
+        Lexeme::Group (d, p0) => {
+            let ts = *p0;
+            append(
+                match d.clone() {
+                    Delim::Round => identity::<List<u8>>(List::literal(b"(")),
+                    Delim::Square => identity::<List<u8>>(List::literal(b"[")),
+                    Delim::Curly => identity::<List<u8>>(List::literal(b"{")),
+                    _ => panic!("non-exhaustive match")
+                },
+                append(maps(((Rc::new(move |a: Lexeme| -> List<u8> {
+                    token_source(a.clone())
+                })) as Rc<dyn Fn(Lexeme) -> List<u8>>), ts.clone()), append(lx_close(d.clone()), identity::<List<u8>>(List::literal(b" "))))
+            )
+        },
+        _ => panic!("non-exhaustive match")
+    }
+}
+
+pub fn generated_tokens
+    (tab: Symtab, ts: List<Lexeme>) -> Option<List<Lexeme>> {
+    if list_ex(
+        ((Rc::new(move |s: List<u8>| -> bool {
+            crate::Bytes::text_equal(s.clone(), identity::<List<u8>>(List::literal(b"while"))) ||
+              (crate::Bytes::text_equal(s.clone(), identity::<List<u8>>(List::literal(b"let"))) ||
+                crate::Bytes::text_equal(s.clone(), identity::<List<u8>>(List::literal(b"match"))))
+        })) as Rc<dyn Fn(List<u8>) -> bool>),
+        maps(((Rc::new(move |a: Lexeme| -> List<List<u8>> {
+            token_names(a.clone())
+        })) as Rc<dyn Fn(Lexeme) -> List<List<u8>>>), ts.clone())
+    ) {
+        bind(
+            intern_tokens(tab.clone(), ts.clone()),
+            (({
+                let ts_cap = ts.clone();
+                Rc::new(move |names: Symtab| -> Option<List<Lexeme>> {
+                    {
+                        let xs = mapa((({
+                            let names_cap = names.clone();
+                            Rc::new(move |a: Lexeme| -> Lexeme {
+                                generated_group(names_cap.clone(), a.clone())
+                            })
+                        }) as Rc<dyn Fn(Lexeme) -> Lexeme>), ts_cap.clone());
+                        if <List<Lexeme> as Equal>::equal(xs.clone(), ts_cap.clone()) {
+                            Option::<List<Lexeme>>::None
+                        } else {
+                            lex_text(maps(((Rc::new(move |a: Lexeme| -> List<u8> {
+                                token_source(a.clone())
+                            })) as Rc<dyn Fn(Lexeme) -> List<u8>>), xs.clone()))
+                        }
+                    }
+                })
+            }) as Rc<dyn Fn(Symtab) -> Option<List<Lexeme>>>)
+        )
+    } else {
+        Option::<List<Lexeme>>::None
+    }
+}
+
+pub fn parse_tokens
+    (tab: Symtab, tokens: List<Lexeme>) -> Option<(Symtab, Module)> {
+    bind(
+        intern_tokens(tab.clone(), tokens.clone()),
+        (({
+            let tokens_cap = tokens.clone();
+            Rc::new(move |taba: Symtab| -> Option<(Symtab, Module)> {
+                {
+                    let fuel = suc(ty_fuel(tokens_cap.clone()));
+                    bind(
+                        read_module_items(fuel.clone(), (({
+                            let tab_cap = taba.clone();
+                            let fuel_cap = fuel.clone();
+                            Rc::new(move |a: List<Lexeme>| -> Option<(Item, List<Lexeme>)> {
+                                read_item(fuel_cap.clone(), tab_cap.clone(), a.clone())
+                            })
+                        }) as Rc<dyn Fn(List<Lexeme>) -> Option<(Item, List<Lexeme>)>>), tokens_cap.clone()),
+                        (({
+                            let tab_cap = taba.clone();
+                            Rc::new(move |items: List<Item>| -> Option<(Symtab, Module)> {
+                                Option::Some ((tab_cap.clone(), Module::Module (identity::<List<u64>>(List::nil()), items.clone())))
+                            })
+                        }) as Rc<dyn Fn(List<Item>) -> Option<(Symtab, Module)>>)
+                    )
+                }
+            })
+        }) as Rc<dyn Fn(Symtab) -> Option<(Symtab, Module)>>)
+    )
+}
+
 pub fn parse_text (tab: Symtab, source: List<u8>) -> Option<(Symtab, Module)> {
     bind(
         lex_text(source.clone()),
         (({
             let tab_cap = tab.clone();
             Rc::new(move |tokens: List<Lexeme>| -> Option<(Symtab, Module)> {
-                bind(
-                    intern_tokens(tab_cap.clone(), tokens.clone()),
-                    (({
-                        let tokens_cap = tokens.clone();
-                        Rc::new(move |taba: Symtab| -> Option<(Symtab, Module)> {
-                            {
-                                let fuel = suc(ty_fuel(tokens_cap.clone()));
-                                bind(
-                                    read_module_items(fuel.clone(), (({
-                                        let tab_capa = taba.clone();
-let fuel_cap = fuel.clone();
-Rc::new(move |a: List<Lexeme>| -> Option<(Item, List<Lexeme>)> {
-    read_item(fuel_cap.clone(), tab_capa.clone(), a.clone())
-})
-                                    }) as Rc<dyn Fn(List<Lexeme>) -> Option<(Item, List<Lexeme>)>>), tokens_cap.clone()),
-                                    (({
-                                        let tab_capa = taba.clone();
-Rc::new(move |items: List<Item>| -> Option<(Symtab, Module)> {
-    Option::Some ((tab_capa.clone(), Module::Module (identity::<List<u64>>(List::nil()), items.clone())))
-})
-                                    }) as Rc<dyn Fn(List<Item>) -> Option<(Symtab, Module)>>)
-                                )
-                            }
+                match parse_tokens(tab_cap.clone(), tokens.clone()) {
+                    Option::<(Symtab, Module)>::None => bind(generated_tokens(tab_cap.clone(), tokens.clone()), (({
+                        let tab_capa = tab_cap.clone();
+                        Rc::new(move |a: List<Lexeme>| -> Option<(Symtab, Module)> {
+                            parse_tokens(tab_capa.clone(), a.clone())
                         })
-                    }) as Rc<dyn Fn(Symtab) -> Option<(Symtab, Module)>>)
-                )
+                    }) as Rc<dyn Fn(List<Lexeme>) -> Option<(Symtab, Module)>>)),
+                    Option::Some (a) => Option::Some (a.clone()),
+                    _ => panic!("non-exhaustive match")
+                }
             })
         }) as Rc<dyn Fn(List<Lexeme>) -> Option<(Symtab, Module)>>)
     )

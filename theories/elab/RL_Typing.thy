@@ -97,7 +97,8 @@ fun instantiated_type :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightar
      | TyBox u \<Rightarrow> map_option TyBox (sub u)
      | TyRc u \<Rightarrow> map_option TyRc (sub u)
      | TyContainer p kind u \<Rightarrow> (if standard_container ge m p kind then
-           map_option (container_type kind) (sub u) else None)
+           map_option (container_type kind) (sub u)
+         else instantiated_type k ge m theta self (TyAdt (source_path p) [u]))
      | TyPhantom u \<Rightarrow> map_option TyPhantom (sub u)
      | TyArray u n \<Rightarrow> map_option (\<lambda>a. TyArray a n) (sub u)
      | TySlice u \<Rightarrow> map_option TySlice (sub u)
@@ -166,7 +167,8 @@ definition applied_ctor :: "genv \<Rightarrow> path_id \<Rightarrow> ty list \<R
      Some (fs,ts,TyAdt (PathRef adt (Some adt)) us) }"
 
 definition ctor_for :: "genv \<Rightarrow> path_id \<Rightarrow> ty \<Rightarrow> (fields \<times> ty list \<times> ty) option" where
-  "ctor_for ge p t = (case t of TyAdt _ [] \<Rightarrow> ctor_sig ge p | TyAdt _ us \<Rightarrow> applied_ctor ge p us | _ \<Rightarrow> None)"
+  "ctor_for ge p t = (case t of TyAdt _ [] \<Rightarrow> ctor_sig ge p | TyAdt _ us \<Rightarrow> applied_ctor ge p us
+     | TyPhantom _ \<Rightarrow> if p = [] then Some (FUnit,[],t) else None | _ \<Rightarrow> None)"
 
 definition global_type :: "genv \<Rightarrow> path_id \<Rightarrow> ty option" where
   "global_type ge p = (case function_context ge p of Some (defining_env,m,f) \<Rightarrow> signature_type defining_env m f
@@ -370,10 +372,11 @@ record istate =
   ivar_kinds :: "(nat \<times> ivar_kind) list"
   ivar_subst :: "(nat \<times> ty) list"
   obligations :: "obligation list"
+  instance_checks :: "(genv \<times> expr) list"
   write_checks :: "(bool \<times> local_types \<times> expr) list"
 
 definition empty_istate :: istate where
-  "empty_istate = \<lparr>next_ivar = 0, ivar_kinds = [], ivar_subst = [], obligations = [], write_checks = []\<rparr>"
+  "empty_istate = \<lparr>next_ivar = 0, ivar_kinds = [], ivar_subst = [], obligations = [], instance_checks = [], write_checks = []\<rparr>"
 
 datatype 'a infer = Infer (run_infer: "istate \<Rightarrow> ('a \<times> istate) option")
 
@@ -737,10 +740,11 @@ fun infer_node :: "inference \<Rightarrow> genv \<Rightarrow> path_id \<Rightarr
          defer_i (ObBinOp op t u t); defer_write True env x; finish (EAssignOp op x y) TyUnit }
     | _ \<Rightarrow> lift_i None)"
 
-fun infer_body_with :: "(genv \<Rightarrow> path_id \<Rightarrow> ty \<Rightarrow> ty option) \<Rightarrow> inference \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> local_types \<Rightarrow> ty \<Rightarrow> blk \<Rightarrow> ty option \<Rightarrow> (blk \<times> ty) infer" where
-  "infer_body_with norm prev ge m env ret (Body [] tail) want = (case tail of None \<Rightarrow> pure_i (Body [] None, TyUnit)
+fun infer_body_with :: "(inference \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> fn_decl \<Rightarrow> fn_decl option) \<Rightarrow>
+  (genv \<Rightarrow> path_id \<Rightarrow> ty \<Rightarrow> ty option) \<Rightarrow> inference \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> local_types \<Rightarrow> ty \<Rightarrow> blk \<Rightarrow> ty option \<Rightarrow> (blk \<times> ty) infer" where
+  "infer_body_with check_local norm prev ge m env ret (Body [] tail) want = (case tail of None \<Rightarrow> pure_i (Body [] None, TyUnit)
     | Some e \<Rightarrow> do { x \<leftarrow> infer_node_at prev ge m env ret e want; t \<leftarrow> lift_i (typeof_expr x); pure_i (Body [] (Some x),t) })"
-| "infer_body_with norm prev ge m env ret (Body (s # ss) tail) want = (let visit = infer_node_at prev ge m env ret in do {
+| "infer_body_with check_local norm prev ge m env ret (Body (s # ss) tail) want = (let visit = infer_node_at prev ge m env ret in do {
     (s',env',abrupt) \<leftarrow> (case s of SLet p ann init \<Rightarrow> do {
        expected \<leftarrow> opt_i (lift_i \<circ> norm ge m) ann;
        x \<leftarrow> opt_i (\<lambda>e. visit e expected) init;
@@ -749,13 +753,13 @@ fun infer_body_with :: "(genv \<Rightarrow> path_id \<Rightarrow> ty \<Rightarro
      | SExpr e semi \<Rightarrow> do { x \<leftarrow> visit e None; pure_i (SExpr x semi,after_assignment x env,typeof_expr x = Some TyNever) }
      | SReturn e \<Rightarrow> do { guard_i (e \<noteq> None \<or> ret = TyUnit);
          x \<leftarrow> opt_i (\<lambda>e. visit e (Some ret)) e; pure_i (SReturn x,env,True) }
-     | SLocalFn f \<Rightarrow> do { g \<leftarrow> lift_i (infer_decl_with prev ge m f); pure_i (SLocalFn g,env,False) }
+     | SLocalFn f \<Rightarrow> do { g \<leftarrow> lift_i (check_local prev ge m f); pure_i (SLocalFn g,env,False) }
      | SBreak \<Rightarrow> pure_i (SBreak,env,True)
      | SContinue \<Rightarrow> pure_i (SContinue,env,True));
     (b,u) \<leftarrow> infer_body_at prev ge m env' ret (Body ss tail) want;
     pure_i (case b of Body stmts e \<Rightarrow> (Body (s' # stmts) e, if abrupt then TyNever else u)) })"
 
-abbreviation infer_body where "infer_body \<equiv> infer_body_with decl_type"
+abbreviation infer_body where "infer_body \<equiv> infer_body_with infer_decl_with decl_type"
 
 definition inference_step :: "inference \<Rightarrow> inference" where
   "inference_step prev = \<lparr>infer_node_at = infer_node prev, infer_body_at = infer_body prev\<rparr>"

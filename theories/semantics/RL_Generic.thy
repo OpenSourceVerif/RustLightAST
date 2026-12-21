@@ -54,7 +54,7 @@ definition const_expr :: "genv \<Rightarrow> path_id \<Rightarrow> ty \<Rightarr
     let fuel = Suc (2 * size e + 2);
     (x,_) \<leftarrow> run_fresh (resolve_expr fuel (ge\<lparr>late_types := True\<rparr>) m [] e) 0;
     (y,s) \<leftarrow> run_infer (infer_node_at (instance_inference [] None fuel) ge m [] t x (Some t)) empty_istate;
-    final \<leftarrow> finish_inference ge s;
+    final \<leftarrow> finish_instance ge s;
     let z = map_expr (fill_instance final) y;
     if fold_expr (checked_node ge) z then Some z else None }"
 

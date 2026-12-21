@@ -554,18 +554,36 @@ qed
 
 lemma parsed_module_parts:
   assumes "parse_module initial_symtab src = Some (tab,m)"
-  obtains tokens items where
-    "lex_text (source_chars src) = Some tokens"
+  obtains tokens items lex_input where
+    "lex_text lex_input = Some tokens"
     "intern_tokens initial_symtab tokens = Some tab"
     "read_module_items (Suc (ty_fuel tokens)) (read_item (Suc (ty_fuel tokens)) tab) tokens = Some items"
     "m = Module [] items"
     "list_all (\<lambda>s. symbol tab s \<noteq> None) ([] # concat (map token_names tokens))"
 proof -
-  from assms obtain tokens interned items where lexed: "lex_text (source_chars src) = Some tokens"
-    and intern: "intern_tokens initial_symtab tokens = Some interned"
+  obtain raw where raw: "lex_text (source_chars src) = Some raw"
+    and result: "(case parse_tokens initial_symtab raw of Some x \<Rightarrow> Some x
+      | None \<Rightarrow> Option.bind (generated_tokens initial_symtab raw) (parse_tokens initial_symtab)) = Some (tab,m)"
+    using assms unfolding parse_module_def parse_text_def by (auto simp: Option.bind_eq_Some_conv)
+  obtain tokens lex_input where lexed: "lex_text lex_input = Some tokens"
+    and success: "parse_tokens initial_symtab tokens = Some (tab,m)"
+  proof (cases "parse_tokens initial_symtab raw")
+    case (Some x)
+    with result have "parse_tokens initial_symtab raw = Some (tab,m)" by simp
+    then show thesis using that raw by blast
+  next
+    case None
+    with result obtain ts where g: "generated_tokens initial_symtab raw = Some ts"
+      and p: "parse_tokens initial_symtab ts = Some (tab,m)" by (auto simp: Option.bind_eq_Some_conv)
+    from g obtain lex_input where "lex_text lex_input = Some ts"
+      by (auto simp: generated_tokens_def Let_def Option.bind_eq_Some_conv split: if_splits)
+    thus thesis using that p by blast
+  qed
+  from success obtain interned items where
+    intern: "intern_tokens initial_symtab tokens = Some interned"
     and parsed: "read_module_items (Suc (ty_fuel tokens)) (read_item (Suc (ty_fuel tokens)) interned) tokens = Some items"
     and out: "(tab,m) = (interned,Module [] items)"
-    unfolding parse_module_def parse_text_def Let_def Option.bind_eq_Some_conv by auto
+    unfolding parse_tokens_def Let_def Option.bind_eq_Some_conv by auto
   have known: "list_all (\<lambda>s. symbol tab s \<noteq> None) ([] # concat (map token_names tokens))"
     using intern_tokens_lookup[OF intern] out by (auto simp: list_all_iff)
   from that[OF lexed _ _ _ known] show ?thesis using intern parsed out by simp
