@@ -1,5 +1,5 @@
 theory TV_Audit
-  imports TV_Contract_Test TV_F1_Test TV_Generic_Test TV_Marker_Test
+  imports TV_Semantic_Props TV_Contract_Test TV_F1_Test TV_Generic_Test TV_Marker_Test
     TV_Mutant_Test TV_Trait_Test TV_Tree_Test TV_Scope_Test TV_Unified_Test
 begin
 
@@ -11,6 +11,18 @@ text \<open>Source fixtures are allowed to use code evaluation. Symbolic rules
 ML \<open>
 local
   val symbolic = @{thms
+    validation_batch_length validation_batch_append validation_call_witness
+    validation_definition_gate validation_library_stable
+    checked_definitions_no_assumptions checked_trait_available
+    checked_instance_evidence checked_trait_node checked_entry_prepared
+    failed_instance_stuck method_checked_dispatch method_rejection_preserves_memory
+    stack_allocation_fresh heap_allocation_fresh move_capture_uses_transfer
+    move_capture_places move_capture_lookup callable_place_read_only
+    rc_closure_target move_closure_call closure_new_slots_dead
+    move_closure_layout validation_timeout_tag validation_observation_stable
+    validation_batch_stable validation_stack_retired validation_bool_exact
+    validation_panic_exact validation_int_exact validation_row_exact
+    checked_entry_run move_expr_layout
     action_ext action_monad_laws
     eval_call_with_types_no_types instance_no_types eval_call_with_types_prepared instance_bodyI tv_prepared_one tv_var_transfer transfer_copy transfer_move
     eval_call_with_types_mono eval_call_with_types_determinate eval_call_with_types_grows eval_call_with_types_keeps_dead eval_call_with_types_keeps_heap_dead

@@ -29,3 +29,6 @@ Use only trusted inputs since the harness compiles and runs the Rust programs.
 
 A match is evidence about one RustLight execution. This harness does not run the
 HOL source function, establish input coverage, or replace Rust's borrow checker.
+
+For the two-stage generated corpus, the exported Rust interpreter and
+native execution, see [three-way semantic validation](three_way/README.md).

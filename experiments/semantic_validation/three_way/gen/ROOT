@@ -1,0 +1,6 @@
+session Validation_Export = RustLight_Semantics +
+  options [quick_and_dirty = false, timeout=600]
+  sessions "HOL-Library"
+  theories Export_Validation
+  export_files (in "../generated") [2]
+    "Validation_Export.Export_Validation:code/**"
