@@ -1,6 +1,6 @@
 use isabelle_exported::{
     Bytes::List,
-    RustLight::{Option as HOL, validate_batch},
+    RustLight::{Option as HOL, validate_closed},
 };
 use num_bigint::BigInt;
 use std::{env, fs, path::Path};
@@ -49,7 +49,7 @@ fn evaluate() {
     let mut files = vec![];
     collect(root, root, &mut files);
     let names = fs::read_to_string(root.join("names")).unwrap();
-    let result = validate_batch(
+    let result = validate_closed(
         BigInt::from(fuel),
         list(files.into_iter()),
         list(names.lines().map(|s| bytes(s.as_bytes()))),

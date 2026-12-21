@@ -48,7 +48,7 @@ proof -
   show ?thesis
     apply (rule expr_stepI, simp add: eval_expr_step_def Let_def tv_selectors lookup)
     apply (rule reaches_bind, rule reaches_weaken[OF funval], elim conjE)
-    apply (simp, rule reaches_bind)
+    apply (simp, rule reaches_bind, simp only: reaches_operands)
     using args unfolding eval_call_def by assumption
 qed
 

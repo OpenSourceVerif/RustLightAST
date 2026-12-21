@@ -89,7 +89,7 @@ lemma run_zero: "execute (eval_call 3 envN [3] []) s = (ResVal zval,s)"
 lemma run_one: "execute (eval_call 5 envN [4] []) s = (ResVal (oval s),extended s)"
   by (simp add: eval_call_def numeral_eq_Suc eval_step_def finish_call_def cleanup_from_def retire_from_def eval_call_step_def prepare_call_def run_body_def bind_args_def eval_block_step_def scoped_def
     eval_expr_step_def zexpr_def oexpr_def envN_def linked_genv_def linked_context_def eval_path_def mfn_def function_context_def ids
-    bind_v_def catch_return_def alloc_heap_def pure_v_def emit_def Let_def)
+    protect_operand_def bind_v_def catch_return_def alloc_heap_def pure_v_def emit_def Let_def)
 
 lemma method_by_run:
   assumes good: "\<And>s. execute (eval_call n ge p []) s = (ResVal (v s),t s)"

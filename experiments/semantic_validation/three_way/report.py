@@ -69,9 +69,9 @@ def result(a, b, native):
         return "native_incomplete"
     if decode(a) != native:
         return "different"
-    if a[0] == 0:
-        return "panic"
-    return "return" if a[2] == "true" else "residual"
+    if a[2] != "true":
+        return "residual"
+    return "panic" if a[0] == 0 else "return"
 
 
 def compare(name):

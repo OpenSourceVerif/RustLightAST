@@ -22,5 +22,5 @@ lemma byte_out [code_unfold]: "Byte (word_of_int x) = input_byte (integer_of_int
   by (simp add: input_byte_def)
 lemmas validate_step [code] = eval_expr_step_def[unfolded byte_out]
 
-export_code validate_batch in Rust module_name RustLight
+export_code validate_closed in Rust module_name RustLight
 end

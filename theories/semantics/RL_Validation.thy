@@ -45,4 +45,33 @@ definition library_files where
 definition validate_library_batch where
   "validate_library_batch k files names = validate_batch k (library_files files) names"
 
+text \<open>Closed, nullary, scalar observers have no incoming roots. On
+  unwind, drop remaining initialized locals in reverse slot order. This
+  boundary is explicit: ordinary calls and diagnostic executions retain
+  their original observation point. No heap sweep or forced zero counts.\<close>
+definition unwind_boundary :: "'a action \<Rightarrow> 'a action" where
+  "unwind_boundary a = Action (\<lambda>s. case execute a s of
+      (ResPanic,t) \<Rightarrow> (ResPanic,cleanup_from (length (stack_slots s)) t)
+    | other \<Rightarrow> other)"
+
+text \<open>Use the ordinary RustLight evaluator. The outer catch boundary
+  contains a closed call, exactly as in the native test driver. Retain
+  the diagnostic flag on panic from the original observer separately.\<close>
+definition observe_closed :: "nat \<Rightarrow> genv \<Rightarrow> integer list \<Rightarrow> integer \<times> integer \<times> bool" where
+  "observe_closed k ge name = (case lookup_symbol (symbols ge) (import_octets name) of
+    None \<Rightarrow> (17,0,False)
+  | Some n \<Rightarrow> (case prepare_instance ge [n] [] of None \<Rightarrow> (18,0,False)
+    | Some _ \<Rightarrow> (let
+         (out,s) = execute (unwind_boundary (eval_call_with_types (Suc k) ge [n] [] [])) empty_memory;
+         (tag,v) = observe out;
+         clean = (list_all ((=) StackDead) (stack_slots s) \<and> list_all ((=) HeapDead) (heap_cells s))
+       in (tag,v,clean))))"
+
+definition validate_closed where
+  "validate_closed k files names = do {
+     c \<leftarrow> parse_crate (map (map_prod (map import_octets) import_octets) files);
+     let ge = build_genv c;
+     if check_definitions ge then Some (map (observe_closed (nat_of_integer k) ge) names)
+     else Some (map (\<lambda>_. (18,0,False)) names) }"
+
 end

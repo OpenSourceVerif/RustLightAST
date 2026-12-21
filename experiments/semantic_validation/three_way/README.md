@@ -64,7 +64,8 @@ with its Stage 1 value-taking function on the same values.
 
 ## Execution and comparison
 
-1. Isabelle/ML uses `@{code validate_batch}` in the existing Compare theory.
+1. Isabelle/ML uses `@{code validate_closed}` in the generated copy of Compare.thy.
+   The original `validate_batch` remains available for pre-unwind diagnostics.
 2. `gen/Export_Validation.thy` exports that same definition through
    Isabelle2Rust. Code equations prove the byte rewrites. The driver
    transports file paths, bytes, names, fuel and output rows. All evaluation
@@ -78,10 +79,11 @@ All three evaluate the same nullary Rust wrappers on copies of each package.
 The native driver is appended only for native execution. Keys are the package
 and wrapper name. Splitting a large batch changes only the requested names.
 The two interpreter outputs must agree on the tag, payload and cleanup flag.
-The native comparison checks the typed scalar or panic. An ordinary return
-additionally requires all interpreter slots and heap cells to be dead.
-Panic text and unwinding are not compared. The native program's memory is
-not measured.
+The native comparison checks the typed scalar or panic. Both outcomes require all interpreter slots and cells to be dead after
+leaving the closed observer. Only panic triggers the unwind boundary. A dirty
+panic is a failure, even when both evaluators agree. The optional follow-up
+measures live allocation deltas on the native side. Neither check compares
+panic text or destructor order. See [follow-up](../followup/README.md).
 
 Start with budget 512. Retry news and tuple_values at 2048, then tuple_values
 at 8192. A regular call uses one additional call-boundary layer. Reports keep

@@ -410,4 +410,66 @@ lemma move_expr_layout:
   using assms by (simp add: eval_expr_def eval_step_def eval_expr_step_def
     ) (blast intro: move_closure_layout)
 
+section \<open>Closed validation, after catching a panic\<close>
+
+lemma closed_observation:
+  assumes raw: "observe_call k ge name = (tag,v,b)"
+  shows "\<exists>c. observe_closed k ge name = (tag,v,c) \<and> (tag \<noteq> 0 \<longrightarrow> c = b)"
+proof (cases "lookup_symbol (symbols ge) (import_octets name)")
+  case None
+  with raw show ?thesis by (rule_tac x=b in exI) (auto simp: observe_call_def observe_closed_def)
+next
+  case (Some n)
+  note sym = Some
+  show ?thesis
+  proof (cases "prepare_instance ge [n] []")
+    case None
+    with raw sym show ?thesis by (rule_tac x=b in exI) (auto simp: observe_call_def observe_closed_def)
+  next
+    case (Some entry)
+    obtain out s where run: "execute (eval_call_with_types (Suc k) ge [n] [] []) empty_memory = (out,s)"
+      by fastforce
+    obtain a d where pair: "observe out = (a,d)" by fastforce
+    have obs: "tag = a \<and> v = d \<and> b = (list_all ((=) StackDead) (stack_slots s) \<and> list_all ((=) HeapDead) (heap_cells s))"
+      using raw by (simp add: observe_call_def sym Some run pair)
+    show ?thesis
+    proof (cases "out = ResPanic")
+      case True
+      have "a = 0" using pair True by (simp add: observe_def)
+      then show ?thesis using obs True pair by (auto simp: observe_closed_def sym Some unwind_boundary_def run)
+    next
+      case False
+      have "execute (unwind_boundary (eval_call_with_types (Suc k) ge [n] [] [])) empty_memory = (out,s)"
+        by (cases out) (auto simp: unwind_boundary_def run False)
+      with obs show ?thesis by (rule_tac x=b in exI) (auto simp: observe_closed_def sym Some pair)
+    qed
+  qed
+qed
+
+
+text \<open>The caller's slot and allocation survive. The callee's live box is released.
+  An unreachable allocation stays visible to the leak detector. A pending Rc
+  drops one handle, not both. These are concrete checks on the actual store.\<close>
+
+lemma unwind_caller_box:
+  "execute (unwind_boundary (Action (\<lambda>_. (ResPanic,
+       \<lparr>stack_slots = [StackValue (VBox 0), StackValue (VBox 1)],
+        heap_cells = [BoxValue VUnit, BoxValue VUnit]\<rparr>))))
+       \<lparr>stack_slots = [StackValue (VBox 0)], heap_cells = [BoxValue VUnit]\<rparr>
+    = (ResPanic :: unit outcome,
+       \<lparr>stack_slots = [StackValue (VBox 0), StackDead], heap_cells = [BoxValue VUnit, HeapDead]\<rparr>)"
+  by eval
+
+lemma unwind_orphan_visible:
+  "execute (unwind_boundary (Action (\<lambda>_. (ResPanic,
+       \<lparr>stack_slots = [], heap_cells = [BoxValue VUnit]\<rparr>)))) empty_memory
+    = (ResPanic :: unit outcome, \<lparr>stack_slots = [], heap_cells = [BoxValue VUnit]\<rparr>)"
+  by eval
+
+lemma unwind_pending_rc:
+  "execute (protect_operand (VRc 0) (emit ResPanic))
+       \<lparr>stack_slots = [StackValue (VRc 0)], heap_cells = [RcValue 2 VUnit]\<rparr>
+    = (ResPanic :: unit outcome, \<lparr>stack_slots = [StackValue (VRc 0)], heap_cells = [RcValue 1 VUnit]\<rparr>)"
+  by eval
+
 end

@@ -11,7 +11,7 @@ text \<open>Source fixtures are allowed to use code evaluation. Symbolic rules
 ML \<open>
 local
   val symbolic = @{thms
-    validation_batch_length validation_batch_append validation_call_witness
+    closed_observation validation_batch_length validation_batch_append validation_call_witness
     validation_definition_gate validation_library_stable
     checked_definitions_no_assumptions checked_trait_available
     checked_instance_evidence checked_trait_node checked_entry_prepared
@@ -34,6 +34,7 @@ local
     drop_shape drop_no_owners drop_stack dead_heap_access release_dead
     rc_read_only clone_rc_increments clone_rc_other clone_frame_agrees clone_val_frame drop_rc_shared drop_rc_decrements last_owner_frees
     tv_assign cleanup_preserves_rep drop_frame cleanup_frame cleanup_heap_dead eval_call_keeps_heap_dead
+    protect_normal operands_normal reaches_operands protect_pending_panic unwind_boundary_panic unwind_boundary_other
     reaches_scope tv_block_cons tv_block_nil tv_stmt_let_var tv_stmt_expr tv_arm_hit
     dead_access moved_access allocation_preserves_dead retire_shape retire_before retire_after
     retired_root retired_unreadable finish_call_success finish_call_other finish_callE
@@ -54,7 +55,8 @@ local
     of_bool_total nat_implements swapped_rejected panic_rejected collapsed_cannot_refine
     reject_erased_certificate reject_vacuous_certificate
     rejects_overflow rejects_empty_input rejects_wrong_calling_convention}
-  val concrete = @{thms named_call_no_temporary named_generic_instance
+  val concrete = @{thms unwind_caller_box unwind_orphan_visible unwind_pending_rc
+    named_call_no_temporary named_generic_instance
     bump_actual keep_actual nested_actual leak_actual
     field_borrow_boundary rc_move_boundary demo_return nested_block_boundary extended_borrow_boundary
     mixed_temp_boundary extended_borrow_result overwrite_owns partial_transfer rc_in_flight discarded_box nested_early_return deep_release

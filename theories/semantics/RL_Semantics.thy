@@ -11,10 +11,10 @@ definition eval_expr_step :: "nat \<Rightarrow> evaluator \<Rightarrow> genv \<R
     | EVar (Global s p) \<Rightarrow> eval_path prev ge p []
     | EPath p ts \<Rightarrow> do { q \<leftarrow> require_v (resolved_path p); eval_path prev ge q ts }
     | EVar (Local s uid) \<Rightarrow> do { p \<leftarrow> require_v (map_of (variables fr) uid); transfer ge t p }
-    | ETuple es \<Rightarrow> do { xs \<leftarrow> list_v sub es; pure_v (VTuple xs) }
-    | ECtor p ts es \<Rightarrow> do { q \<leftarrow> require_v (resolved_path p); xs \<leftarrow> list_v sub es; make_ctor ge q xs }
+    | ETuple es \<Rightarrow> do { xs \<leftarrow> operands id sub es; pure_v (VTuple xs) }
+    | ECtor p ts es \<Rightarrow> do { q \<leftarrow> require_v (resolved_path p); xs \<leftarrow> operands id sub es; make_ctor ge q xs }
     | EStruct p ts fs \<Rightarrow> do { q \<leftarrow> require_v (resolved_path p);
-         xs \<leftarrow> list_v (\<lambda>(n,e). do { x \<leftarrow> sub e; pure_v (n,x) }) fs; pure_v (VStruct q xs) }
+         xs \<leftarrow> operands snd (\<lambda>(n,e). do { x \<leftarrow> sub e; pure_v (n,x) }) fs; pure_v (VStruct q xs) }
     | EField e fld \<Rightarrow> do { p \<leftarrow> place e; q \<leftarrow> auto_field k p fld; transfer ge t q }
     | EUnOp OpDeref e \<Rightarrow> do { v \<leftarrow> ref e; p \<leftarrow> require_v (pointer_place v); transfer ge t p }
     | EUnOp OpNeg (Expr (ELit (LInt n suffix)) _) \<Rightarrow>
@@ -30,13 +30,13 @@ definition eval_expr_step :: "nat \<Rightarrow> evaluator \<Rightarrow> genv \<R
     | EClosure mv args rt body \<Rightarrow> closure_value ge fr mv args rt body
     | ECall f [] es \<Rightarrow>
         (if item_callee ge f then do {
-           v \<leftarrow> sub f; xs \<leftarrow> list_v sub es;
+           v \<leftarrow> sub f; xs \<leftarrow> operands id sub es;
            case v of VFunction p \<Rightarrow> eval_call_at prev ge p [] xs
              | VInstance p ts \<Rightarrow> eval_call_at prev ge p ts xs | _ \<Rightarrow> emit ResStuck }
          else do {
-           a \<leftarrow> place f; (p,v) \<leftarrow> callable_place k a; xs \<leftarrow> list_v sub es;
+           a \<leftarrow> place f; (p,v) \<leftarrow> callable_place k a; xs \<leftarrow> operands id sub es;
            apply_value k prev ge p v xs })
-    | ETraitCall tr a n ts es \<Rightarrow> do { xs \<leftarrow> list_v sub es; invoke_method k prev ge tr a n ts xs }
+    | ETraitCall tr a n ts es \<Rightarrow> do { xs \<leftarrow> operands id sub es; invoke_method k prev ge tr a n ts xs }
     | EMethod e n [] [] (Some target) \<Rightarrow> (if n = SYM_CLONE \<and> target = [SYM_CLONE] then do {
           u \<leftarrow> require_v (typeof_expr e); x \<leftarrow> ref e; clone_receiver k u t x } else emit ResStuck)
     | EMethod e n [] [arg] (Some []) \<Rightarrow> do {
@@ -69,7 +69,7 @@ definition eval_expr_step :: "nat \<Rightarrow> evaluator \<Rightarrow> genv \<R
     | EWhile c b \<Rightarrow> do { test \<leftarrow> local_scope (sub c);
            case test of VBool False \<Rightarrow> pure_v VUnit
             | VBool True \<Rightarrow> run_loop_body (block b) (sub e) | _ \<Rightarrow> emit ResStuck }
-    | EArray es \<Rightarrow> do { xs \<leftarrow> list_v sub es; pure_v (VTuple xs) }
+    | EArray es \<Rightarrow> do { xs \<leftarrow> operands id sub es; pure_v (VTuple xs) }
     | EIndex base i \<Rightarrow> do { p \<leftarrow> place e; transfer ge t p }
     | EMatch e arms \<Rightarrow> do { p \<leftarrow> place e; u \<leftarrow> require_v (typeof_expr e); eval_arms_at prev ge fr p u arms }
     | EAssign e rhs \<Rightarrow> do { v \<leftarrow> sub rhs; p \<leftarrow> place e; assign_place p v; pure_v VUnit }

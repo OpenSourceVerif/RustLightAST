@@ -29,6 +29,15 @@ lemma list_v_mono[tv_struct]:
   "(\<And>x. action_mono (f x) (g x)) \<Longrightarrow> action_mono (list_v f xs) (list_v g xs)"
   by (induction xs) (auto intro!: tv_struct)
 
+lemma protect_operand_mono[tv_struct]:
+  "action_mono a b \<Longrightarrow> action_mono (protect_operand v a) (protect_operand v b)"
+  unfolding action_mono_def protect_operand_def
+  by (fastforce split: prod.splits outcome.splits)
+
+lemma operands_mono[tv_struct]:
+  "(\<And>x. action_mono (f x) (g x)) \<Longrightarrow> action_mono (operands value f xs) (operands value g xs)"
+  by (induction xs) (auto intro!: bind_v_mono protect_operand_mono action_mono_refl)
+
 lemma first_plan_mono[tv_struct]:
   "(\<And>x. action_mono (f x) (g x)) \<Longrightarrow> action_mono (first_plan f xs) (first_plan g xs)"
   by (induction xs) (auto intro!: tv_struct split: option.splits)
@@ -453,6 +462,21 @@ locale evaluator_invariant = memory_preorder M for M +
 begin
 
 lemmas [tv_struct] = primitives bind list catch first conditional alloc_heap_ok alloc_slot_ok write_ok
+
+lemma preserve_protect[tv_struct]:
+  assumes "preserves M a"
+  shows "preserves M (protect_operand v a)"
+proof (unfold preserves_def, intro allI)
+  fix s
+  obtain r t where run: "execute a s = (r,t)" by fastforce
+  have step: "M s t" using assms[unfolded preserves_def, rule_format, of s] by (simp add: run)
+  show "M s (snd (execute (protect_operand v a) s))"
+    by (cases r) (simp_all add: protect_operand_def run step trans[OF step drop_ok])
+qed
+
+lemma preserve_operands[tv_struct]:
+  "(\<And>x. preserves M (f x)) \<Longrightarrow> preserves M (operands value f xs)"
+  by (induction xs) (auto intro!: bind primitives preserve_protect)
 
 lemma preserve_finish_call[tv_struct]:
   assumes "preserves M a"

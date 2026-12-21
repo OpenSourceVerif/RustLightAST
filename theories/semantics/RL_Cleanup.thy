@@ -62,6 +62,23 @@ definition assign_place :: "place \<Rightarrow> rval \<Rightarrow> unit action" 
     then execute (do { old \<leftarrow> peek_place p; discard old; write_place p v }) s
     else (ResStuck,s))"
 
+section \<open>Pending operands\<close>
+
+text \<open>Before an aggregate or argument vector has been assembled, an
+  evaluated operand is owned by the continuation. A panic in the suffix
+  must release that operand before propagating. No ownership is assumed
+  for ordinary monadic bind. Timeouts and stuck states remain diagnostic.\<close>
+
+definition protect_operand :: "rval \<Rightarrow> 'a action \<Rightarrow> 'a action" where
+  "protect_operand v a = Action (\<lambda>s. case execute a s of
+     (ResPanic,t) \<Rightarrow> (ResPanic,drop_value v t)
+   | other \<Rightarrow> other)"
+
+fun operands :: "('b \<Rightarrow> rval) \<Rightarrow> ('a \<Rightarrow> 'b action) \<Rightarrow> 'a list \<Rightarrow> 'b list action" where
+  "operands value f [] = pure_v []"
+| "operands value f (e#es) = do {
+      v \<leftarrow> f e; vs \<leftarrow> protect_operand (value v) (operands value f es); pure_v (v#vs) }"
+
 section \<open>Drop scopes\<close>
 
 type_synonym drop_scope = "slot_id list"

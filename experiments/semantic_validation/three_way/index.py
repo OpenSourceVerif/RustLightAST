@@ -33,7 +33,7 @@ p.write_text(s)
 p = Path("gen/Export_Validation.thy")
 s = p.read_text()
 add(
-    "export_code validate_batch",
+    "export_code validate_closed",
     r"""code_printing
   constant length \<rightharpoonup> (Rust) "crate::Bytes::llen"
 | constant List.nth \<rightharpoonup> (Rust) "crate::Bytes::lread"
@@ -41,6 +41,6 @@ add(
 | constant List.append \<rightharpoonup> (Rust) "crate::Bytes::lapp"
 | constant List.take \<rightharpoonup> (Rust) "crate::Bytes::ltake"
 | constant List.drop \<rightharpoonup> (Rust) "crate::Bytes::ldrop"
-export_code validate_batch""",
+export_code validate_closed""",
 )
 p.write_text(s)

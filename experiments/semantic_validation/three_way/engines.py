@@ -82,6 +82,8 @@ def ml(i):
     src = (
         root / "RustLightAST/experiments/semantic_validation/Compare.thy"
     ).read_text()
+    assert src.count("@{code validate_batch}") == 1
+    src = src.replace("@{code validate_batch}", "@{code validate_closed}")
     assert '"suite/manifest"' in src and "run 512 files" in src
     (here / "Compare.thy").write_text(
         src.replace('"suite/manifest"', '"manifest"').replace(

@@ -1,5 +1,5 @@
 theory TV_Refine
-  imports TV_Place_Rel
+  imports TV_Place_Rel RustLight_Semantics.RL_Validation
 begin
 
 section \<open>Combining terminating executions\<close>
@@ -458,6 +458,38 @@ lemma tv_short_or:
   by (rule expr_stepI, simp add: Let_def eval_expr_step_def tv_selectors, rule reaches_bind)
      (erule reaches_weaken, elim disjE conjE, simp, simp, rule reaches_bind, erule reaches_weaken, auto)
 
+lemma bind_value_iff:
+  "execute (bind_v a f) s = (ResVal z,u) \<longleftrightarrow>
+   (\<exists>x t. execute a s = (ResVal x,t) \<and> execute (f x) t = (ResVal z,u))"
+  by (auto simp: bind_v_def split: prod.splits outcome.splits)
+
+lemma protect_normal:
+  "execute (protect_operand v a) s = (ResVal x,t) \<longleftrightarrow> execute a s = (ResVal x,t)"
+  by (auto simp: protect_operand_def split: prod.splits outcome.splits)
+
+lemma operands_normal:
+  "execute (operands value f es) s = (ResVal xs,t) \<longleftrightarrow>
+   execute (list_v f es) s = (ResVal xs,t)"
+  by (induction es arbitrary: s t xs) (simp_all only: operands.simps list_v.simps bind_value_iff protect_normal)
+
+lemma reaches_operands[simp]:
+  "reaches (\<lambda>k. operands value (f k) es) s Q \<longleftrightarrow> reaches (\<lambda>k. list_v (f k) es) s Q"
+  unfolding reaches_def runs_def by (simp only: operands_normal)
+
+lemma protect_pending_panic:
+  "execute a s = (ResPanic,t) \<Longrightarrow> execute (protect_operand v a) s = (ResPanic,drop_value v t)"
+  by (simp add: protect_operand_def)
+
+lemma unwind_boundary_panic:
+  "execute a s = (ResPanic,t) \<Longrightarrow>
+   execute (unwind_boundary a) s = (ResPanic,cleanup_from (length (stack_slots s)) t)"
+  by (simp add: unwind_boundary_def)
+
+lemma unwind_boundary_other:
+  "execute a s = (r,t) \<Longrightarrow> r \<noteq> ResPanic \<Longrightarrow> execute (unwind_boundary a) s = (r,t)"
+  by (cases r) (simp_all add: unwind_boundary_def)
+
+
 abbreviation tv_args_at where
   "tv_args_at ge fr es \<equiv> reaches (\<lambda>k. list_v (eval_expr k ge fr) es)"
 
@@ -474,13 +506,13 @@ lemma tv_ctor:
   "resolved_path p = Some q \<Longrightarrow> tv_args_at ge fr es s
     (\<lambda>vs t. reaches (\<lambda>_. make_ctor ge q vs) t Q) \<Longrightarrow>
    tv_expr_at ge fr (Expr (ECtor p [] es) (Some ty)) s Q"
-  by (rule expr_stepI, simp add: Let_def eval_expr_step_def tv_selectors del: make_ctor.simps, rule reaches_bind, assumption)
+  by (rule expr_stepI, simp add: Let_def eval_expr_step_def tv_selectors del: make_ctor.simps, rule reaches_bind, simp only: reaches_operands)
 lemma tv_call:
   "item_callee ge f \<Longrightarrow> fn_refines ge p Pre Post \<Longrightarrow> tv_expr_at ge fr f s (\<lambda>v t. v = VFunction p \<and>
     tv_args_at ge fr es t (\<lambda>xs u. Pre xs u)) \<Longrightarrow>
    (\<And>xs t v u. Pre xs t \<Longrightarrow> Post xs t v u \<Longrightarrow> Q v u) \<Longrightarrow> tv_expr_at ge fr (Expr (ECall f [] es) (Some ty)) s Q"
   apply (rule expr_stepI, simp add: Let_def eval_expr_step_def tv_selectors, rule reaches_bind)
-  apply (erule reaches_weaken, elim conjE, simp, rule reaches_bind, erule reaches_weaken)
+  apply (erule reaches_weaken, elim conjE, simp, rule reaches_bind, simp only: reaches_operands, erule reaches_weaken)
   unfolding fn_refines_def reaches_def eval_call_def by blast
 
 
