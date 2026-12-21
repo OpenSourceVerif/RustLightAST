@@ -205,7 +205,7 @@ fun checked_node :: "genv \<Rightarrow> expr \<Rightarrow> bool list \<Rightarro
               (case type_args gs us of None \<Rightarrow> False | Some theta \<Rightarrow>
                   allowed_signature scope m theta (Option.bind (resolved_path path) (inherent_self scope)) (FnSig n gs args rt ws))
           | None \<Rightarrow> True))
-    | ETraitCall tr a n us xs \<Rightarrow> method_instance ge tr a n us \<noteq> None
+    | ETraitCall tr a n us xs \<Rightarrow> method_available ge tr a n us
     | _ \<Rightarrow> True)))"
 
 type_synonym checked_body = "(pat \<times> ty) list \<times> ty \<times> blk"
@@ -239,26 +239,34 @@ fun check_resolved :: "inference \<Rightarrow> genv \<Rightarrow> path_id \<Righ
        if ground_type shape then Some (params,ret,map_blk (fill_instance final) block) else None }
      else None)"
 
-text \<open>Names in a block item are already resolved, including recursive
-  sibling references. Check closed declarations eagerly. A polymorphic item
-  retains its resolved template and is checked at each concrete invocation,
-  exactly like a module-level generic function. Delay the fresh checker
-  until we actually encounter a local function: eagerly constructing both
-  environments at every depth would take exponential time in strict SML.\<close>
-fun local_template :: "(unit \<Rightarrow> inference) \<Rightarrow> inference \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> fn_decl \<Rightarrow> fn_decl option" where
-  "local_template local_inf outer ge m (FnDecl a v (FnSig n gs args rt ws) b) =
-    (let sig = FnSig n gs args rt ws; decl = FnDecl a v sig b in
-      if formal_ids gs = [] then do {
-        (_,_,body) \<leftarrow> check_resolved (local_inf ()) ge m [] None decl;
-        Some (FnDecl a v sig body) }
-      else if distinct (formal_ids gs) then Some decl else None)"
+text \<open>Use the same inference engine for rigid definitions and concrete
+  instances. The impl parameters and method parameters share one context.
+  Nested function items get a fresh context, including fresh assumptions.\<close>
+fun check_template :: "(ty_context \<Rightarrow> ty option \<Rightarrow> inference) \<Rightarrow> genv \<Rightarrow>
+    path_id \<Rightarrow> gparam list \<Rightarrow> wpred list \<Rightarrow> ty option \<Rightarrow> fn_decl \<Rightarrow> checked_body option" where
+  "check_template engine ge m params predicates owner (FnDecl a v (FnSig n gs args rt ws) b) = do {
+     theta \<leftarrow> rigid_params ge (params @ gs);
+     self \<leftarrow> (case owner of None \<Rightarrow> Some None | Some t \<Rightarrow> map_option Some (type_at ge m theta None t));
+     scope \<leftarrow> definition_scope ge m theta self (params @ gs) (predicates @ ws);
+     check_resolved (engine theta self) scope m theta self (FnDecl a v (FnSig n gs args rt ws) b) }"
+
+text \<open>A closed local item keeps its typed body. For a generic item
+  check the body here but keep its resolved template for instantiation.
+  Delay construction of the fresh checker until a local item is encountered
+  to avoid exponential expansion in strict evaluation.\<close>
+fun local_template :: "(ty_context \<Rightarrow> ty option \<Rightarrow> inference) \<Rightarrow> inference \<Rightarrow>
+    genv \<Rightarrow> path_id \<Rightarrow> fn_decl \<Rightarrow> fn_decl option" where
+  "local_template engine outer ge m (FnDecl a v (FnSig n gs args rt ws) b) = do {
+      let sig = FnSig n gs args rt ws; let decl = FnDecl a v sig b;
+      (_,_,body) \<leftarrow> check_template engine ge m [] [] None decl;
+      Some (if formal_ids gs = [] then FnDecl a v sig body else decl) }"
 
 primrec inference_at_depth :: "nat \<Rightarrow> ty_context \<Rightarrow> ty option \<Rightarrow> inference" where
   "inference_at_depth 0 = (\<lambda>theta self. inference_fuel 0)"
 | "inference_at_depth (Suc k) = (\<lambda>theta self.
      let prev = inference_at_depth k theta self in
        \<lparr>infer_node_at = (\<lambda>ge m env ret e want. record_instance ge (instance_node theta self prev ge m env ret e want)),
-        infer_body_at = infer_body_with (local_template (\<lambda>_. inference_at_depth k [] None))
+        infer_body_at = infer_body_with (local_template (\<lambda>env owner. inference_at_depth k env owner))
             (\<lambda>ge m. type_at ge m theta self) prev\<rparr>)"
 
 abbreviation instance_inference where
@@ -275,8 +283,54 @@ fun resolve_template :: "genv \<Rightarrow> path_id \<Rightarrow> fn_decl \<Righ
          (run_fresh (resolve_function (ge\<lparr>late_types := True\<rparr>) m f) 0)
        else None)"
 
+definition template_engine :: "fn_decl \<Rightarrow> ty_context \<Rightarrow> ty option \<Rightarrow> inference" where
+  "template_engine f = (case f of FnDecl _ _ _ b \<Rightarrow> inference_at_depth (Suc (2 * size b + 2)))"
+
+definition check_definition :: "genv \<Rightarrow> path_id \<Rightarrow> gparam list \<Rightarrow> wpred list \<Rightarrow>
+    ty option \<Rightarrow> fn_decl \<Rightarrow> checked_body option" where
+  "check_definition ge m params predicates owner f = do {
+     decl \<leftarrow> resolve_template ge m f;
+     check_template (template_engine decl) ge m params predicates owner decl }"
+
+text \<open>For a generic impl, check the correspondence with the trait
+  at the rigid head, including the supertrait obligations. A signature
+  that happens to agree only at one concrete type is insufficient.\<close>
+fun check_method_definition :: "genv \<Rightarrow> path_id \<Rightarrow> gparam list \<Rightarrow>
+    wpred list \<Rightarrow> trait_id \<Rightarrow> ty \<Rightarrow> fn_decl \<Rightarrow> checked_body option" where
+  "check_method_definition ge m gs ws tr head (FnDecl a v (FnSig n ds args rt ps) b) = do {
+     let f = FnDecl a v (FnSig n ds args rt ps) b;
+     theta \<leftarrow> rigid_params ge (gs @ ds);
+     t \<leftarrow> type_at ge m theta None head;
+     scope \<leftarrow> definition_scope ge m theta (Some t) (gs @ ds) (ws @ ps);
+     ts \<leftarrow> ty_map_options (map_of theta) (formal_ids ds);
+     (q,_,g) \<leftarrow> method_instance scope tr t n ts;
+     if m = q \<and> f = g then check_definition ge m gs ws (Some head) f else None }"
+
+definition valid_impl_head :: "genv \<Rightarrow> path_id \<Rightarrow> gparam list \<Rightarrow>
+    wpred list \<Rightarrow> trait_id \<Rightarrow> ty \<Rightarrow> bool" where
+  "valid_impl_head ge m gs ws tr head = (Some True = do {
+     theta \<leftarrow> rigid_params ge gs;
+     t \<leftarrow> type_at ge m theta None head;
+     scope \<leftarrow> definition_scope ge m theta (Some t) gs ws;
+     Some (admissible scope (Some [(tr,t)])) })"
+
+fun check_impl_definitions :: "genv \<Rightarrow> (path_id \<times> item) \<Rightarrow> bool" where
+  "check_impl_definitions ge (m,IImpl _ gs (Some name) head ws fs) =
+     (case lookup_path ge (trait_table ge) m name of None \<Rightarrow> False | Some tr \<Rightarrow>
+        valid_impl_head ge m gs ws tr head \<and>
+        list_all (\<lambda>f. check_method_definition ge m gs ws tr head f \<noteq> None) fs)"
+| "check_impl_definitions ge _ = False"
+
+definition check_definitions :: "genv \<Rightarrow> bool" where
+  "check_definitions ge = (given_bounds ge = [] \<and>
+     list_all (\<lambda>(p,f). check_definition ge (fn_module ge p) [] [] (inherent_self ge p) f \<noteq> None) (fn_table ge)
+     \<and> list_all (check_impl_definitions ge) (impl_table ge))"
+
+text \<open>The concrete call path receives the original environment, not
+  the temporary assumptions or rigid types used in check_definitions.\<close>
 definition check_instance :: "genv \<Rightarrow> path_id \<Rightarrow> ty_context \<Rightarrow> ty option \<Rightarrow> fn_decl \<Rightarrow> checked_body option" where
   "check_instance original m theta self f = do {
+     _ \<leftarrow> (if given_bounds original = [] then Some () else None);
      decl \<leftarrow> resolve_template original m f;
      let fuel = (case decl of FnDecl _ _ _ b \<Rightarrow> Suc (2 * size b + 2));
      check_resolved (instance_inference theta self fuel) (original\<lparr>late_types := True\<rparr>) m theta self decl }"

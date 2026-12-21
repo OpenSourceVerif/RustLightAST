@@ -292,7 +292,7 @@ fun cloneable :: "genv \<Rightarrow> ty \<Rightarrow> bool" where
 | "cloneable ge (TyBox t) = cloneable ge t"
 | "cloneable ge (TyTuple ts) = list_all (cloneable ge) ts"
 | "cloneable ge (TyAdt p args) = (case Option.bind (resolved_path p) (map_of (adt_table ge)) of
-      None \<Rightarrow> False | Some i \<Rightarrow> derives DClone i \<and> list_all (cloneable ge) args)"
+      None \<Rightarrow> GivenClone (TyAdt p args) \<in> set (given_bounds ge) | Some i \<Rightarrow> derives DClone i \<and> list_all (cloneable ge) args)"
 | "cloneable ge (TyArray u _) = cloneable ge u"
 | "cloneable ge (TyPhantom _) = True"
 | "cloneable ge (TyDynFn _ _) = True"

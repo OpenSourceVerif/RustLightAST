@@ -69,3 +69,15 @@ pub fn nested() -> bool {
     fn sibling<T: Flag>(x: T) -> bool { <T as Flag>::get(x) }
     apply(false)
 }
+
+pub fn retained() -> (Rc<dyn Fn(bool) -> bool>, Rc<dyn Fn(bool) -> bool>) {
+    let f = Rc::new(move |x: bool| !x) as Rc<dyn Fn(bool) -> bool>;
+    let g = f.clone();
+    let h = Rc::new(move |x: bool| g(x)) as Rc<dyn Fn(bool) -> bool>;
+    (f, h)
+}
+
+pub fn direct() -> Rc<dyn Fn(bool) -> bool> {
+    let f = Rc::new(move |x: bool| !x) as Rc<dyn Fn(bool) -> bool>;
+    Rc::new(move |x: bool| f(x)) as Rc<dyn Fn(bool) -> bool>
+}

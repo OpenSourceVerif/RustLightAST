@@ -47,7 +47,7 @@ fun builtin_copy :: "genv \<Rightarrow> ty \<Rightarrow> bool" where
 | "builtin_copy ge (TyArray t _) = builtin_copy ge t"
 | "builtin_copy ge (TyPhantom _) = True"
 | "builtin_copy ge (TyAdt p ts) = (case Option.bind (resolved_path p) (map_of (adt_table ge)) of
-      None \<Rightarrow> False | Some i \<Rightarrow> derives DCopy i \<and> list_all (builtin_copy ge) ts)"
+      None \<Rightarrow> GivenCopy (TyAdt p ts) \<in> set (given_bounds ge) | Some i \<Rightarrow> derives DCopy i \<and> list_all (builtin_copy ge) ts)"
 | "builtin_copy ge _ = False"
 
 text \<open>Lifetime predicates are discharged by the trusted Rust frontend.
@@ -94,7 +94,7 @@ text \<open>A depth-first search marks a goal solved only after its prerequisite
 fun solve_traits :: "nat \<Rightarrow> genv \<Rightarrow> trait_goal list \<Rightarrow> trait_goal list \<Rightarrow> trait_goal list \<Rightarrow> trait_goal list option" where
   "solve_traits fuel ge path done todo = (case todo of [] \<Rightarrow> Some done | x # xs \<Rightarrow>
     case fuel of 0 \<Rightarrow> None | Suc k \<Rightarrow>
-      if x \<in> set done then solve_traits k ge path done xs else
+      if x \<in> set done \<or> GivenTrait (fst x) (snd x) \<in> set (given_bounds ge) then solve_traits k ge path done xs else
       if x \<in> set path then None else do {
          ys \<leftarrow> subgoals_for ge x;
          checked \<leftarrow> solve_traits k ge (x # path) done ys;
@@ -129,5 +129,56 @@ definition method_instance ::
        if a = b \<and> admissible ge (Some [(tr,t)]) \<and>
             allowed_signature ge (butlast tr) d (Some t) decl \<and> allowed_signature ge m theta (Some t) sig
        then Some (m,theta,f) else None } }"
+
+section \<open>Checking a definition under its declared bounds\<close>
+
+text \<open>The path [mark,n] denotes a rigid type parameter, distinct from
+  inference variables and from all declared ADTs. The marker is outside the
+  source symbol table. Local function addresses have three components.
+  These types are used only for checking, never for execution.\<close>
+definition rigid_params :: "genv \<Rightarrow> gparam list \<Rightarrow> ty_context option" where
+  "rigid_params ge gs = do {
+     mark \<leftarrow> block_marker (symbols ge);
+     type_args gs (map (\<lambda>n. TyAdt (PathRef [n] (Some [mark,n])) []) (formal_ids gs)) }"
+
+fun assume_bound :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> ty \<Rightarrow> bound \<Rightarrow> given_bound list option" where
+  "assume_bound fuel ge m t (BLifetime _) = Some []"
+| "assume_bound fuel ge m t (BTrait p args) = (if args \<noteq> [] then None else
+    case lookup_path_hits ge (trait_table ge) m p of
+       [tr] \<Rightarrow> (case fuel of 0 \<Rightarrow> None | Suc k \<Rightarrow> do {
+          item \<leftarrow> map_of (trait_table ge) tr;
+          case item of ITrait _ _ _ [] supers _ _ \<Rightarrow> do {
+             inherited \<leftarrow> ty_map_options (assume_bound k ge (butlast tr) t) supers;
+             Some (GivenTrait tr t # concat inherited) } | _ \<Rightarrow> None })
+     | [] \<Rightarrow> (case path_names (symbols ge) p of
+          [''Clone''] \<Rightarrow> Some [GivenClone t]
+        | [''Copy''] \<Rightarrow> Some [GivenCopy t,GivenClone t]
+        | [''Sized''] \<Rightarrow> if sized_type t then Some [] else None
+        | _ \<Rightarrow> None)
+     | _ \<Rightarrow> None)"
+
+definition definition_scope :: "genv \<Rightarrow> path_id \<Rightarrow> ty_context \<Rightarrow> ty option \<Rightarrow>
+    gparam list \<Rightarrow> wpred list \<Rightarrow> genv option" where
+  "definition_scope ge m theta self gs ws = (let
+      bounds = (\<lambda>t bs. map_option concat (ty_map_options
+        (assume_bound (length (trait_table ge)) ge m t) bs))
+    in do {
+      xs \<leftarrow> ty_map_options (\<lambda>g. case g of GPLifetime _ \<Rightarrow> Some []
+        | GPType n bs \<Rightarrow> do { t \<leftarrow> map_of theta n; bounds t bs }) gs;
+      ys \<leftarrow> ty_map_options (\<lambda>w. case w of WLifetime _ _ \<Rightarrow> Some []
+        | WType u bs \<Rightarrow> do { t \<leftarrow> type_at ge m theta self u; bounds t bs }) ws;
+      Some (ge\<lparr>given_bounds := remdups (concat (xs @ ys)), late_types := True\<rparr>) })"
+
+text \<open>An abstract receiver has a declaration, but may have no local
+  implementation. Retain the declaring trait and check its method bounds.
+  Concrete calls must still select and check a unique matching impl.\<close>
+definition method_available :: "genv \<Rightarrow> trait_id \<Rightarrow> ty \<Rightarrow> sym_id \<Rightarrow> ty list \<Rightarrow> bool" where
+  "method_available ge tr t n ts = (if GivenTrait tr t \<in> set (given_bounds ge) then
+      (case trait_signature ge tr n of Some (FnSig _ ds args rt ws) \<Rightarrow>
+         (case type_args ds ts of Some theta \<Rightarrow>
+             allowed_signature ge (butlast tr) theta (Some t) (FnSig n ds args rt ws)
+          | None \<Rightarrow> False)
+       | None \<Rightarrow> False)
+    else method_instance ge tr t n ts \<noteq> None)"
 
 end

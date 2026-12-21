@@ -4,7 +4,12 @@ begin
 
 type_synonym 'a path_table = "(path_id \<times> 'a) list"
 
+text \<open>Evidence from the signature is scoped to definition checking.
+  A program environment built for evaluation has no assumed bounds.\<close>
+datatype given_bound = GivenClone ty | GivenCopy ty | GivenTrait path_id ty
+
 record genv =
+  given_bounds :: "given_bound list"
   symbols :: symtab
   adt_table :: "item path_table"
   ctor_table :: "(path_id \<times> fields) path_table"
@@ -192,7 +197,7 @@ fun build_genv :: "crate \<Rightarrow> genv" where
        loaded = concat (map (\<lambda>md. case md of Module m xs \<Rightarrow>
          m # concat (map (\<lambda>i. inline_module_paths i m) xs)) ms)
      in foldr register_impl items (foldr register_item items
-     \<lparr>symbols = tab, adt_table = [], ctor_table = [], fn_table = [], fn_modules = [], block_functions = [], const_table = [],
+     \<lparr>given_bounds = [], symbols = tab, adt_table = [], ctor_table = [], fn_table = [], fn_modules = [], block_functions = [], const_table = [],
       alias_table = [], use_table = [], glob_imports = [], impl_table = [], trait_table = [], alias_params = [], late_types = False, bodies_elaborated = False,
       module_paths = map (\<lambda>md. case md of Module p _ \<Rightarrow> p) ms, loaded_modules = loaded\<rparr>))"
 
