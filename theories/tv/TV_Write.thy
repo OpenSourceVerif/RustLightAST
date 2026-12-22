@@ -116,10 +116,10 @@ text \<open>Writing an intact value can also initialize a moved field. The old
   value need not be readable. Any permission to read is a separate premise
   of a read-modify-write operation.\<close>
 
-lemma write_effect:
-  assumes access: "writable s p" and ok: "intact y"
+lemma raw_write_effect:
+  assumes access: "writable s p"
   obtains t where "execute (write_place p y) s = (ResVal (),t)"
-    "observes t p = ResVal y" "writes_only p s t"
+    "execute (peek_place p) t = (ResVal y,t)" "writes_only p s t"
 proof -
   obtain a ps where p: "p = Place a ps" by (cases p) auto
   have allowed: "writable_root s a" using access by (simp add: p)
@@ -130,8 +130,8 @@ proof -
     using allowed replace_root_iff[of s a u] by blast
   have wr: "execute (write_place p y) s = (ResVal (),t)"
     by (simp add: p root update store)
-  have result: "observes t p = ResVal y"
-    by (simp add: p observed_value updated_root[OF store] project_update[OF update] ok)
+  have result: "execute (peek_place p) t = (ResVal y,t)"
+    by (simp add: p updated_root[OF store] project_update[OF update] pure_v_def emit_def)
   have same: "observes t q = observes s q" if sep: "\<not> overlaps p q" for q
   proof -
     obtain b qs where q: "q = Place b qs" by (cases q) auto
@@ -148,6 +148,18 @@ proof -
   have "mem_extends s t" by (rule replace_root_extends[OF store])
   with same replace_root_count[OF store] have "writes_only p s t" unfolding writes_only_def by blast
   then show thesis by (rule that[OF wr result])
+qed
+
+lemma write_effect:
+  assumes access: "writable s p" and ok: "intact y"
+  obtains t where "execute (write_place p y) s = (ResVal (),t)"
+    "observes t p = ResVal y" "writes_only p s t"
+proof -
+  obtain t where w: "execute (write_place p y) s = (ResVal (),t)"
+    "execute (peek_place p) t = (ResVal y,t)" "writes_only p s t"
+    by (rule raw_write_effect[OF access])
+  show thesis by (rule that[OF w(1) _ w(3)])
+    (simp add: observes_def read_place_def bind_v_def w(2) ok pure_v_def emit_def)
 qed
 
 lemma retire_writes_only:

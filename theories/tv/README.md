@@ -2,9 +2,23 @@
 
 这里验证给定的 RustLight 函数对原 Isabelle/HOL 函数的实现。先固定调用范围和规格，再检查具体代码。单态入口、指定实例的验证以及泛型接口的完整验证有不同的证据要求。
 
+## 第二层的三块内容
+
+| 证明顺序 | 可复用的结论 |
+|---|---|
+| 表示关系 | [TV_Place_Rel](TV_Place_Rel.thy) 中 `R s F v x` 解释值，`rel_at R s F p x` 解释位置。[TV_Data](TV_Data.thy) 组合异构字段。[TV_Callable](TV_Callable.thy) 的 `rel_fn` 把函数项、实例或闭包关联到 HOL 函数，要求在每个满足捕获环境和实参条件的状态下正常调用并保持接收者。 |
+| 位置和资源 | [TV_Resource_Rules](TV_Resource_Rules.thy) 中 `located` 记录位置和内容，`rooted` 增加拥有根，`loan` 描述借出的视图。可变借用只把原先的独占部分转成借用，内部共享位置仍然共享。`with_resources` 和 `assemble_field` 可为不同类型的字段保留各自的资源见证。 |
+| 保持和操作 | [TV_Transfer](TV_Transfer.thy) 给出移动、分配、克隆和先丢弃后赋值的执行结果。[TV_Effects](TV_Effects.thy) 给出借用结束、调用者资源合并、取出 Box 内容、释放 Rc 句柄和作用域清理后的表示。[TV_Interface](TV_Interface.thy) 连接整次调用的输入、输出与资源效果。 |
+
+**手推示例。** 从 [TV_Peano](TV_Peano.thy) 的 `legal_iff`、`rep_exact`、`rep_frame` 读到 `clone_exact` 和 `drop_exact`，再看 [TV_Next](TV_Next.thy) 的 `finish_chain` 与 `chain_result`。[TV_Peano_Source](TV_Peano_Source.thy) 在 Base Setup 下用当前 Rust 目标生成模块，独立导入以固定自然数布局。[TV_Layer2_Test](TV_Layer2_Test.thy) 核对解析、实例准备和构造器查找，导出 `next_nat_ioe`。对每条合法输入链，长度为 n 时新增 n+1 个堆单元，旧链每个单元变成 HeapDead，其余旧单元不变。调用的三个新栈槽均失效。这个数量取决于当前函数体和求值器的临时量规则。
+
+**使用条件。** 先固定类型布局和允许的调用。数学上的相等不能推出所有权，资源集合也不统计强引用数。每次组合独占资源须证明相容，计数变化由 `clone_rc_owner` 与 `release_shared` 单独证明。借用期间要暂停冲突的权限，结束时用 `resume_owner` 恢复未变的解释，发生写入时用 `update_and_return` 取得新解释。作用域释放的保持结论要求给出对拥有边封闭的集合。借用合法性仍由 rustc 检查。
+
+**高阶实例。** [TV_Composition](TV_Composition.thy) 的 `comp_many` 对指定的捕获布局与纯布尔回调证明任意有限次调用，允许两个句柄共享目标。[TV_Layer2_Regression](TV_Layer2_Regression.thy) 另用两个生成的 Fun 模块与同一驱动做具体回归。Stage 1 克隆句柄后按值捕获，Stage 2 直接按值捕获。驱动遍历两个布尔参数的全部组合，检查连续两次调用及清理。两类证据的范围不同，符号定理没有把这两个泛型源文件的所有实例都作为结论。
+
 ## 设计与实现逐项对照
 
-2026-12-15 在 ZJULab 运行 Isabelle2025。**完整**表示本行写明的命题已有定义和机器检查，或本行规定的项目约束已经落实。**部分**表示已有可以单独使用的结果，最后一列说明余下依赖。**当前无法实现**表示在明确保留的前端或语义边界下尚无相应的执行对象。范围外的研究目标另列。
+下表沿用早期核对表的编号。第二层按上表的三块内容阅读。**完整**表示本行写明的命题已有定义和机器检查，或本行规定的项目约束已经落实。**部分**表示已有可以单独使用的结果，最后一列说明余下依赖。**当前无法实现**表示在明确保留的前端或语义边界下尚无相应的执行对象。范围外的研究目标另列。
 
 | 编号 | 已确定的要求 | 状态 | 实现和验收证据 | 适用范围、未完成的原因 |
 |---|---|---|---|---|
@@ -13,10 +27,10 @@
 | 1.3 | 带 fuel 的确定性大步语义，可按输入证明终止 | 完整 | [TV_Mem_Props](TV_Mem_Props.thy) 的 `eval_call_mono`，[TV_Recursive_Test](TV_Recursive_Test.thy) 的 `countdown_correct` | 归纳覆盖全部 u32。单次超时不能判发散，无物理栈空间或运行时长保证。 |
 | 1.4 | 保留单层 AST 与现有 parser/printer 工作 | 完整 | [TV_Entry_Test](TV_Entry_Test.thy) 经 parse、resolve、elaborate 接入。会话见 [ROOT](../ROOT) | 栈槽失效只涉及存储、求值和相应证明。保留单层 AST、elaboration 和往返证明。 |
 | 1.5 | 明确安全信任边界 | 完整 | rustc 负责借用和生命周期检查。TV 仍需证明数学表示、观察结果、资源变化、实例公理 | 以前提方式信任同一份代码通过 rustc。没有形式化 rustc，也未增加对 rustc 方法选择的默认信任。 |
-| 2.1 | 数学域、输入表示、输出表示、资源效果四项独立 | 完整 | [TV_Fn_Spec](TV_Fn_Spec.thy) 的 `fn_spec`、`fn_pre`、`fn_post`、`fn_refinement_iff` | `Post xs s v t` 同时看到实参、初态、返回值和终态。 |
+| 2.1 | 目标调用范围及输入、输出、效果 | 完整 | [TV_Interface](TV_Interface.thy) 的 `interface_iff` | 旧记录的 `fn_domain` 固定为真。输入限定在独立给定的 C 内。 |
 | 2.2 | 从目标侧固定合法调用，所有输入解释都必须正确 | 完整 | [TV_Fn_Spec](TV_Fn_Spec.thy) 的 `target_covered`、`validated_all_interpretations`、`uncovered_call` | 在给定范围内先有解释，再由同一次正常执行满足每个合法解释。范围是否完整属于 2.4。 |
 | 2.3 | 单独检查承诺支持的源输入能否构造调用 | 完整 | `source_covered`，以及 [按值与栈槽](TV_Spec_Test.thy)、[任意位置](TV_Write_Test.thy)、[Box](TV_F1_Test.thy) 的覆盖定理 | 它是独立义务，不会改变目标到源的精化方向。 |
-| 2.4 | 封闭世界中的全部 Rust 合法实例，不能先用 HOL 类约束过滤 | 部分 | [TV_Operations](TV_Operations.thy) 的 `validates_instances`、`validated_dispatch`，以及 [TV_Marker_Test](TV_Marker_Test.thy) 对两份生成物的实际检查 | 一般的实例集合还需要类型参数绑定、替换、约束求解和方法选择依据。当前单态前端无法给出完整集合。 |
+| 2.4 | 封闭世界中的合法实例与方法 | 部分 | [TV_Interface](TV_Interface.thy) 的 `checked_instance_contract` 与 [TV_Effects](TV_Effects.thy) 的 `typed_identity` | 支持显式实例集合上的类公理和被选方法体。具体项目仍须给出目标集合并逐实例证明。 |
 | 2.5 | LLM 提供的辅助规格必须推出独立固定的目标 | 完整 | [TV_Fn_Spec](TV_Fn_Spec.thy) 的 `implements_spec`、`validate_by_spec`，[TV_Contract_Test](TV_Contract_Test.thy) 的两个 `reject_*_certificate` | 前提覆盖正确方向，输出和效果都必须蕴含原要求。不能防止任务作者一开始就选错公开规格。 |
 | 3.1 | 数学值以关系表示，位置读取通过 `rel_at` | 完整 | [TV_Place_Rel](TV_Place_Rel.thy) 的 `value_rel`、`place_rel`、`rel_at`、`ref_iff` | 整数的标记与数值由 `rel_int` 联系，合法数值范围由函数域或调用范围另行约束。 |
 | 3.2 | 统一用 `place set`，区分依赖与独占、可变借用、共享 | 完整 | [TV_Resources](TV_Resources.thy) 的 `represented`、`compatible`、`resource_join`、`sibling_loans`；[TV_Contract_Test](TV_Contract_Test.thy) 的 `shared_resource_pair` | 依赖集允许冗余和共享。显式请求独占时检查前缀重叠。集合表达一次规格中的资源要求，生命周期和释放见 3.9。 |
@@ -28,17 +42,17 @@
 | 3.6b | Clone、Copy、相等与顺序分开陈述 | 完整 | [TV_Refine](TV_Refine.thy) 的 `clone_rel`、`copy_at`，[TV_Operations](TV_Operations.thy) 的 `partial_clone`、`clone_box_rc`、`copy_spec_iff`、`primitive_comparisons` | 对当前内建操作成立。Copy 依据 `copy_ty`，比较覆盖 bool 与整数。自定义方法需要单独的调用定理。 |
 | 3.7a | 实例公理独立于方法，验证已选方法及 panic 占位 | 完整 | [TV_Trait_Test](TV_Trait_Test.thy) 的 `nat_implements`、`of_bool_total`、`swapped_rejected`、`panic_rejected` | 对显式方法表和已解析的分支证明。方法表与泛型 Rust 原文的对应仍属 3.7c。 |
 | 3.7b | 真实 ZeroNeqOne 两版生成物的实例约束回归 | 完整 | [TV_Marker_Test](TV_Marker_Test.thy) 的 `parsed_candidates`、`original_violates_marker`、`fixed_passes_marker` | 只检查两个固定类型、特定 impl 头和 Collapsed 的两个 Only 方法体。Nat 用 0、1 解释。修复版通过这个必要条件，无完整函数精化结论。 |
-| 3.7c | 从泛型原文执行并证明 `no_collision` 全部合法实例 | 当前无法实现 | [当前环境登记](../elab/RL_Env.thy)、[名称解析](../elab/RL_Resolve.thy) 与 [单态子集](../syntax/RL_Syntax_Util.thy) | 缺少多态 elaboration、trait 实例选择、方法体实例化和对应证明。已决定该阶段后置，不能把人工选定的调用当成原文执行。 |
-| 3.8a | 函数值表示及重复调用 | 部分 | [TV_Call_Rules](TV_Call_Rules.thy) 的 `tv_direct_spec` 复用普通函数规格。工作区独立原型 `tv-hof-RzHty2/HOF_Probe.thy` 已证明 `item_iff`、`invoke` 和 `twice` | 已确定用代码与捕获环境表示闭包。调用须保持同一数学函数的解释。原型以应用语义为参数，尚未纳入正式会话。 |
-| 3.8b | 执行捕获闭包、`dyn Fn` 和 `Rc<dyn Fn>` | 当前无法实现 | [RL_Values](../semantics/RL_Values.thy) 的 `VFunction` 仅携带路径 | 需要接入捕获环境的构造与访问、共享句柄和动态调用。原型与原生测试均不能替代对生成代码的 RustLight 执行证明。 |
+| 3.7c | 从泛型原文执行并证明 `no_collision` 全部合法实例 | 部分 | [TV_Semantic_Props](TV_Semantic_Props.thy) 的 `method_checked_dispatch` 和 [TV_Interface](TV_Interface.thy) 的方法契约 | 已接入实际方法选择与实例检查。泛型入口的全量验证需另给该函数的调用集合、类公理及各方法证明。 |
+| 3.8a | 函数值表示及重复调用 | 完整 | [TV_Callable](TV_Callable.thy) 的 `apply_fn`、`call_shared_fn` | 调用契约要求保持接收者和环境的依赖。输入条件和其他效果由实例提供。 |
+| 3.8b | 捕获闭包与共享调用 | 完整 | [TV_Composition](TV_Composition.thy) 的 `comp_many`，两阶段实际样例见 `generated_comp` | 限 RustLight 的 Fn 调用路径。符号组合实例使用布尔参数，并要求回调保持堆和调用者栈。 |
 | 3.9a | 读写、投影、局部保持、移动、分配与克隆 | 完整 | [TV_Write](TV_Write.thy) 的 `project_other`、`write_effect`、`frame_disjoint_write`，以及 [TV_Refine](TV_Refine.thy) 的 `moved_box_contents`、`box_new_footprint` | `writes_only` 保持所有原先可读且不重叠的位置。移动内容须证明它不依赖失效的外层根及其子位置。 |
-| 3.9b | 统一资源转移与生命周期效果 | 部分 | [TV_F1_Test](TV_F1_Test.thy) 的 `make_pair_box_validated` 保证第二个 Box 来自原实参、第一个是新分配且分离的 Box | 已覆盖指定的转移、共享和写回。一般的重借用、释放与析构顺序需先确定资源效果协议。 |
+| 3.9b | 资源转移与生命周期效果 | 完整 | [TV_Transfer](TV_Transfer.thy)、[TV_Effects](TV_Effects.thy)、[TV_Interface](TV_Interface.thy) | 适用于这里的资源断言和内建清理语义。用户自定义析构不在模型内。 |
 | 4.1–4.2 | 正常调用返回时的栈槽失效 | 完整 | [RL_Stack_Props](../semantics/RL_Stack_Props.thy) 的 `new_slots_dead`、[TV_Mem_Props](TV_Mem_Props.thy) 的 `eval_call_keeps_dead`、[TV_Place_Rel](TV_Place_Rel.thy) 的 `represented_after_call` 和 `no_local_reference` | 调用者的旧栈槽保留执行后的内容。新栈槽标为 `StackDead`。块和临时量的更早失效时机见下一行。 |
-| 4.3–5 | 作用域、资源与执行语义 | 部分 | 正式会话沿用 [RL_Store](../semantics/RL_Store.thy) 与 [RL_Semantics](../semantics/RL_Semantics.thy) | 已覆盖块作用域、临时量、Rc 强引用和普通清理。尚未覆盖异常展开、用户自定义析构和分配失败。 |
+| 4.3–5 | 作用域、资源与执行语义 | 部分 | 正式会话沿用 [RL_Store](../semantics/RL_Store.thy) 与 [RL_Semantics](../semantics/RL_Semantics.thy) | 已覆盖块作用域、临时量、Rc 强引用和普通清理。已建模 panic 展开期间的清理。用户自定义析构和分配失败仍在范围外。 |
 | 6 | 组合式规则及正反验收 | 部分 | [直接结论](TV_Contract_Test.thy)、[错误程序](TV_Mutant_Test.thy)、[递归与溢出](TV_Recursive_Test.thy) | 已覆盖本文使用的语句和调用。规则集对完整 Rust 或未来的新构造没有完备性证明。 |
 | 7 | LLM 与 Isabelle 分工 | 部分 | [TV_Audit](TV_Audit.thy) 检查证明依赖，`tv_shape`、`action_structure` 与 `validate_by_spec` 承担确定性检查 | 已经能接收人工或模型提出的辅助引理。自动确定公共边界、批量产生任务和调用模型的协议尚待设计。 |
 
-完整 Rust 安全证明、外部用户自定义实例、用验证反馈改进代码生成均在本阶段范围之外。翻译器仍以 `948e329` 为基线，`21a2d14` 仅作为对照。
+完整 Rust 安全证明、外部用户自定义实例、用验证反馈改进代码生成均在本阶段范围之外。标记类回归使用历史基线 `948e329` 和对照 `21a2d14`。Peano 验证使用本次构建的相邻 Rust 会话。
 
 ## 存储的访问条件
 
@@ -71,14 +85,13 @@
 
 ## 最终命题与阅读顺序
 
-令 S 为外部固定的规格，C 为约定的 Rust 正常调用范围。证明 `validates_entry ge p C f S` 需要两个命题。
+固定目标调用范围 C 和三项约定 I、O、E。[TV_Interface](TV_Interface.thy) 证明旧入口判断在 `interface C I O E` 下恰好给出以下两项要求。
 
 ```text
-∀vs s. C vs s ⟶ (∃x. fn_domain S x ∧ input_rel S x vs s)
+∀vs s. C vs s ⟶ (∃x. I x vs s)
 
-∀x vs s. fn_domain S x ∧ input_rel S x vs s ⟶
-  (∃v t. runs (λk. eval_call k ge p vs) s v t ∧
-         output_rel S (f x) vs s v t ∧ effects S x vs s v t)
+∀vs s. C vs s ⟶ (∃v t. runs (λk. eval_call k ge p vs) s v t ∧
+    (∀x. I x vs s ⟶ O (f x) vs s v t ∧ E x vs s v t))
 ```
 
 1. 先看 [TV_Contract_Test](TV_Contract_Test.thy) 的 `inc_concrete`、`field_call` 和 `count_concrete`。加一限定在 `0 ≤ x < u32::MAX`，递归判例覆盖全部 u32。按值返回、引用写回和已有内存保持都可直接检查。
@@ -96,6 +109,6 @@ export no_proxy=localhost,127.0.0.1,::1
   -o quick_and_dirty=false -o threads=4 RustLight_TV
 ```
 
-2026-12-17 在 ZJULab 复核， [TV_Audit](TV_Audit.thy) 检查了 149 条符号事实和 28 条具体输入事实。前者要求无 oracle，后者只允许 `Code_Generator.holds_by_evaluation`。源码解析、具体方法查找和错误程序的具体执行部分使用代码求值。测试数据类型关闭了未使用的 Quickcheck 全枚举和 narrowing 生成器，避免它们自动引入带 `skip_proof` 的辅助等式。
+[TV_Audit](TV_Audit.thy) 分开检查符号事实与具体输入事实。运行 `isabelle build_log -v -M "TV proof checks" RustLight_TV` 可读取本次构建的实际数量。前者要求无 oracle，后者只允许 `Code_Generator.holds_by_evaluation`。源码解析、具体方法查找和错误程序的具体执行部分使用代码求值。测试数据类型关闭了未使用的 Quickcheck 全枚举和 narrowing 生成器，避免它们自动引入带 `skip_proof` 的辅助等式。
 
 这些结论相对于当前 RustLight 解释器、给定的对应关系和域。本轮没有证明整个解释器与 rustc 等价，也没有验证整个翻译器对所有源程序都正确。

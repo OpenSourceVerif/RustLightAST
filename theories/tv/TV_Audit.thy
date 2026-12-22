@@ -1,6 +1,7 @@
 theory TV_Audit
   imports TV_Semantic_Props TV_Contract_Test TV_F1_Test TV_Generic_Test TV_Marker_Test
     TV_Mutant_Test TV_Trait_Test TV_Tree_Test TV_Scope_Test TV_Unified_Test
+    TV_Effects TV_Layer2_Test TV_Layer2_Regression
 begin
 
 section \<open>Proof dependency regression\<close>
@@ -11,6 +12,28 @@ text \<open>Source fixtures are allowed to use code evaluation. Symbolic rules
 ML \<open>
 local
   val symbolic = @{thms
+    resume_owner rejoin_caller cleanup_keeps_resource return_resources release_shared take_box
+    transfer_param typed_identity mut_keeps_shared duplicate_box_rejected moved_value_unavailable
+    shared_cell_is_not_box peano_layout.cyclic_input_rejected peano_layout.wrong_kind_rejected
+    peano_layout.chain_result
+    raw_write_effect resource_frame represented_frame stable_represented represented_clone_frame
+    stable_fixed fixed_accessI stable_pair stable_list root_compatible located_ok located_read
+    stable_box box_accessI deps_loan loan_ok loan_compatible loan_conflict stable_ref borrow
+    end_loan reborrow wf_with_resources certified_field assemble_field assembled_fields
+    assembled_layout bytes_wf wf_rel_option unique_rel_option
+    write_agrees represented_write_frame copy_located writable_observed move_located install_value
+    move_to_slot drop_agrees assign_located allocate_box allocate_rc clone_rc_owner
+    clone_owned clone_nested_rc
+    wf_rel_fn apply_fn wf_captures closure_repI function_itemI rc_target rc_functionE
+    call_shared_fn quiet_frame bool_invoke bool_shared_invoke repeat_shared captured_call
+    bool_closureI identity_callback capture_read comp_callback comp_many
+    interface_iff caller_keeps input_loan update_and_return method_contractD checked_instance_contract
+    peano_layout.rep_wf peano_layout.rep_unique peano_layout.rep_step peano_layout.legal_iff
+    peano_layout.rep_exact peano_layout.rep_frame peano_layout.member_rank peano_layout.no_cycle
+    peano_layout.chain_length peano_layout.depth_bound peano_layout.release_exact
+    peano_layout.drop_exact peano_layout.add_successor peano_layout.all_inputs
+    peano_layout.clone_exact peano_layout.rep_clone ctor_path_call peano_layout.target_total
+    peano_layout.source_total peano_layout.finish_chain peano_layout.next_run peano_layout.next_correct
     closed_observation validation_batch_length validation_batch_append validation_call_witness
     validation_definition_gate validation_library_stable
     checked_definitions_no_assumptions checked_trait_available
@@ -55,7 +78,8 @@ local
     of_bool_total nat_implements swapped_rejected panic_rejected collapsed_cannot_refine
     reject_erased_certificate reject_vacuous_certificate
     rejects_overflow rejects_empty_input rejects_wrong_calling_convention}
-  val concrete = @{thms unwind_caller_box unwind_orphan_visible unwind_pending_rc
+  val concrete = @{thms peano_frontend next_nat_validated next_nat_ioe generated_comp
+    unwind_caller_box unwind_orphan_visible unwind_pending_rc
     named_call_no_temporary named_generic_instance
     bump_actual keep_actual nested_actual leak_actual
     field_borrow_boundary rc_move_boundary demo_return nested_block_boundary extended_borrow_boundary

@@ -14,6 +14,8 @@ session RustLight_TV in "tv" = RustLight_Semantics +
   theories
     TV_Mem_Props TV_Place_Rel TV_Data TV_Resources TV_List_Rep TV_Write
     TV_Refine TV_Execute_Props TV_Fn_Spec TV_Call_Rules TV_Operations
+    TV_Resource_Rules TV_Transfer TV_Callable TV_Composition TV_Interface TV_Effects
+    TV_Peano TV_Next TV_Peano_Source TV_Layer2_Test TV_Layer2_Regression
     TV_Spec_Test TV_Recursive_Test TV_Entry_Test TV_F1_Test
     TV_Generic_Test TV_Tree_Test TV_Trait_Test TV_Marker_Test
     TV_Write_Test TV_Lifetime_Test TV_Scope_Test TV_Contract_Test TV_Mutant_Test TV_Audit
