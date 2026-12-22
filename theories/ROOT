@@ -20,6 +20,11 @@ session RustLight_TV in "tv" = RustLight_Semantics +
     TV_Generic_Test TV_Tree_Test TV_Trait_Test TV_Marker_Test
     TV_Write_Test TV_Lifetime_Test TV_Scope_Test TV_Contract_Test TV_Mutant_Test TV_Audit
 
+session RustLight_TV_RWP in "tv/rwp" = RustLight_TV +
+  options [timeout = 600, quick_and_dirty = false]
+  theories
+    TV_Rel_WP TV_Rel_VCG TV_Rel_Peano TV_Rel_VCG_Test
+
 session RustLight_Export_Common in "frontend/export" = RustLight_Syntax +
   options [timeout = 600, quick_and_dirty = false]
   sessions "HOL-Library"
