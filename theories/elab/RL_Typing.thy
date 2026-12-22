@@ -270,10 +270,21 @@ fun comparison :: "bop \<Rightarrow> bool" where
 
 fun integer_ty :: "ty \<Rightarrow> bool" where "integer_ty (TyInt _) = True" | "integer_ty _ = False"
 
+text \<open>Only structural equality of Copy data is primitive here. Overloaded
+  equality on user types must dispatch to its actual implementation.\<close>
+fun structural_eq_ty :: "ty \<Rightarrow> bool" where
+  "structural_eq_ty TyUnit = True"
+| "structural_eq_ty TyBool = True"
+| "structural_eq_ty (TyInt _) = True"
+| "structural_eq_ty (TyArray t _) = structural_eq_ty t"
+| "structural_eq_ty (TyTuple ts) = (length ts \<le> 12 \<and> list_all structural_eq_ty ts)"
+| "structural_eq_ty _ = False"
+
 definition binary_type :: "bop \<Rightarrow> ty \<Rightarrow> ty \<Rightarrow> ty option" where
   "binary_type op a b = (if op \<in> {OpShl,OpShr} then (if integer_ty a \<and> integer_ty b then Some a else None)
     else if a \<noteq> b then None
     else if op \<in> {OpAnd,OpOr} then (if a = TyBool then Some TyBool else None)
+    else if op \<in> {OpEq,OpNe} then (if structural_eq_ty a then Some TyBool else None)
     else if comparison op then (if a = TyBool \<or> integer_ty a then Some TyBool else None)
     else if integer_ty a \<or> (a = TyBool \<and> op \<in> {OpBitAnd,OpBitOr,OpBitXor}) then Some a else None)"
 
@@ -740,16 +751,18 @@ fun infer_node :: "inference \<Rightarrow> genv \<Rightarrow> path_id \<Rightarr
          defer_i (ObBinOp op t u t); defer_write True env x; finish (EAssignOp op x y) TyUnit }
     | _ \<Rightarrow> lift_i None)"
 
-fun infer_body_with :: "(inference \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> fn_decl \<Rightarrow> fn_decl option) \<Rightarrow>
+text \<open>The printing frontend preserves source annotations. The execution
+  frontend records the resolved local type while Self is still in scope.\<close>
+fun infer_body_with :: "bool \<Rightarrow> (inference \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> fn_decl \<Rightarrow> fn_decl option) \<Rightarrow>
   (genv \<Rightarrow> path_id \<Rightarrow> ty \<Rightarrow> ty option) \<Rightarrow> inference \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> local_types \<Rightarrow> ty \<Rightarrow> blk \<Rightarrow> ty option \<Rightarrow> (blk \<times> ty) infer" where
-  "infer_body_with check_local norm prev ge m env ret (Body [] tail) want = (case tail of None \<Rightarrow> pure_i (Body [] None, TyUnit)
+  "infer_body_with typed check_local norm prev ge m env ret (Body [] tail) want = (case tail of None \<Rightarrow> pure_i (Body [] None, TyUnit)
     | Some e \<Rightarrow> do { x \<leftarrow> infer_node_at prev ge m env ret e want; t \<leftarrow> lift_i (typeof_expr x); pure_i (Body [] (Some x),t) })"
-| "infer_body_with check_local norm prev ge m env ret (Body (s # ss) tail) want = (let visit = infer_node_at prev ge m env ret in do {
+| "infer_body_with typed check_local norm prev ge m env ret (Body (s # ss) tail) want = (let visit = infer_node_at prev ge m env ret in do {
     (s',env',abrupt) \<leftarrow> (case s of SLet p ann init \<Rightarrow> do {
        expected \<leftarrow> opt_i (lift_i \<circ> norm ge m) ann;
        x \<leftarrow> opt_i (\<lambda>e. visit e expected) init;
        t \<leftarrow> lift_i (case expected of Some t \<Rightarrow> Some t | None \<Rightarrow> Option.bind x typeof_expr);
-       bs \<leftarrow> infer_pattern ge p t; pure_i (SLet p ann x,uninitialized_bindings x bs @ env,False) }
+       bs \<leftarrow> infer_pattern ge p t; pure_i (SLet p (if typed then expected else ann) x,uninitialized_bindings x bs @ env,False) }
      | SExpr e semi \<Rightarrow> do { x \<leftarrow> visit e None; pure_i (SExpr x semi,after_assignment x env,typeof_expr x = Some TyNever) }
      | SReturn e \<Rightarrow> do { guard_i (e \<noteq> None \<or> ret = TyUnit);
          x \<leftarrow> opt_i (\<lambda>e. visit e (Some ret)) e; pure_i (SReturn x,env,True) }
@@ -759,7 +772,7 @@ fun infer_body_with :: "(inference \<Rightarrow> genv \<Rightarrow> path_id \<Ri
     (b,u) \<leftarrow> infer_body_at prev ge m env' ret (Body ss tail) want;
     pure_i (case b of Body stmts e \<Rightarrow> (Body (s' # stmts) e, if abrupt then TyNever else u)) })"
 
-abbreviation infer_body where "infer_body \<equiv> infer_body_with infer_decl_with decl_type"
+abbreviation infer_body where "infer_body \<equiv> infer_body_with False infer_decl_with decl_type"
 
 definition inference_step :: "inference \<Rightarrow> inference" where
   "inference_step prev = \<lparr>infer_node_at = infer_node prev, infer_body_at = infer_body prev\<rparr>"

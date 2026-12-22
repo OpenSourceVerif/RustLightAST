@@ -47,7 +47,7 @@ fun inspect_impl :: "genv \<Rightarrow> (path_id \<times> item) \<Rightarrow> in
                   admissible ge (Some [(tr,u)])) of None \<Rightarrow> STR ''no witness''
        | Some t \<Rightarrow> (case receiver t of None \<Rightarrow> STR ''receiver'' | Some u \<Rightarrow>
           (case method_instance ge tr u n (actuals ds t) of None \<Rightarrow> STR ''method''
-           | Some (q,theta,d) \<Rightarrow> if check_instance ge q theta (Some u) d = None then STR ''body''
+           | Some (q,theta,d) \<Rightarrow> if check_method_instance ge tr u q theta d = None then STR ''body''
               else String.implode (if formal_ids gs @ formal_ids ds = [] then ''closed'' else type_text tab t)))))) fs)"
 | "inspect_impl ge _ = []"
 

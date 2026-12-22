@@ -41,6 +41,13 @@ fun int_binop :: "bop \<Rightarrow> int_ty \<Rightarrow> int \<Rightarrow> int_t
     | OpBitAnd \<Rightarrow> ResVal (VInt t (a AND b)) | OpBitOr \<Rightarrow> ResVal (VInt t (a OR b))
     | OpBitXor \<Rightarrow> ResVal (VInt t (a XOR b)) | _ \<Rightarrow> ResStuck)"
 
+fun structural_eq_value :: "rval \<Rightarrow> bool" where
+  "structural_eq_value VUnit = True"
+| "structural_eq_value (VInt _ _) = True"
+| "structural_eq_value (VBool _) = True"
+| "structural_eq_value (VTuple vs) = list_all structural_eq_value vs"
+| "structural_eq_value _ = False"
+
 fun eval_bop :: "bop \<Rightarrow> rval \<Rightarrow> rval \<Rightarrow> eval_res" where
   "eval_bop op (VInt t a) (VInt u b) = int_binop op t a u b"
 | "eval_bop op (VBool a) (VBool b) = (case op of
@@ -49,6 +56,12 @@ fun eval_bop :: "bop \<Rightarrow> rval \<Rightarrow> rval \<Rightarrow> eval_re
     | OpBitXor \<Rightarrow> ResVal (VBool (a\<noteq>b)) | OpEq \<Rightarrow> ResVal (VBool (a=b)) | OpNe \<Rightarrow> ResVal (VBool (a\<noteq>b))
     | OpLt \<Rightarrow> ResVal (VBool (\<not>a \<and> b)) | OpLe \<Rightarrow> ResVal (VBool (a\<longrightarrow>b))
     | OpGt \<Rightarrow> ResVal (VBool (a \<and> \<not>b)) | OpGe \<Rightarrow> ResVal (VBool (b\<longrightarrow>a)) | _ \<Rightarrow> ResStuck)"
+| "eval_bop op VUnit VUnit = (if op = OpEq then ResVal (VBool True)
+    else if op = OpNe then ResVal (VBool False) else ResStuck)"
+| "eval_bop op (VTuple xs) (VTuple ys) =
+    (if op \<in> {OpEq,OpNe} \<and> length xs = length ys \<and>
+        list_all structural_eq_value xs \<and> list_all structural_eq_value ys
+     then ResVal (VBool ((op = OpEq) = (xs = ys))) else ResStuck)"
 | "eval_bop _ _ _ = ResStuck"
 
 fun eval_uop :: "uop \<Rightarrow> rval \<Rightarrow> eval_res" where

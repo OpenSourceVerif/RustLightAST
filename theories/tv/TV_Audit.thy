@@ -1,5 +1,5 @@
 theory TV_Audit
-  imports TV_Semantic_Props TV_Contract_Test TV_F1_Test TV_Generic_Test TV_Marker_Test
+  imports TV_Specialization_Test TV_Semantic_Props TV_Contract_Test TV_F1_Test TV_Generic_Test TV_Marker_Test
     TV_Mutant_Test TV_Trait_Test TV_Tree_Test TV_Scope_Test TV_Unified_Test
     TV_Effects TV_Layer2_Test TV_Layer2_Regression
 begin
@@ -37,6 +37,9 @@ local
     closed_observation validation_batch_length validation_batch_append validation_call_witness
     validation_definition_gate validation_library_stable
     checked_definitions_no_assumptions checked_trait_available
+    specialize_from_template pending_assignment_panic
+    reaches_protect spec_trait_call spec_function_item spec_clone_receiver spec_closure_body
+    spec_let spec_checks_concrete specialize_generic specialization_uses_no_assumptions checked_generic_body
     checked_instance_evidence checked_trait_node checked_entry_prepared
     failed_instance_stuck method_checked_dispatch method_rejection_preserves_memory
     stack_allocation_fresh heap_allocation_fresh move_capture_uses_transfer
@@ -78,7 +81,7 @@ local
     of_bool_total nat_implements swapped_rejected panic_rejected collapsed_cannot_refine
     reject_erased_certificate reject_vacuous_certificate
     rejects_overflow rejects_empty_input rejects_wrong_calling_convention}
-  val concrete = @{thms peano_frontend next_nat_validated next_nat_ioe generated_comp
+  val concrete = @{thms specialize_examples specialization_negatives pending_assignment_tests peano_frontend next_nat_validated next_nat_ioe generated_comp
     unwind_caller_box unwind_orphan_visible unwind_pending_rc
     named_call_no_temporary named_generic_instance
     bump_actual keep_actual nested_actual leak_actual

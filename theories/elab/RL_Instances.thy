@@ -19,7 +19,7 @@ fun signature_at :: "genv \<Rightarrow> path_id \<Rightarrow> ty_context \<Right
      t \<leftarrow> norm (case_option TyUnit id ret); Some (TyDynFn ts t) }"
 
 type_synonym trait_goal = "trait_id \<times> ty"
-type_synonym impl_instance = "path_id \<times> ty_context \<times> gparam list \<times> wpred list \<times> fn_decl list"
+type_synonym impl_instance = "path_id \<times> ty_context \<times> gparam list \<times> wpred list \<times> ty \<times> fn_decl list"
 
 fun match_impl :: "genv \<Rightarrow> trait_id \<Rightarrow> ty \<Rightarrow> (path_id \<times> item) \<Rightarrow> impl_instance option" where
   "match_impl ge tr t (m,IImpl _ gs (Some name) head ws fs) =
@@ -29,7 +29,7 @@ fun match_impl :: "genv \<Rightarrow> trait_id \<Rightarrow> ty \<Rightarrow> (p
          pat \<leftarrow> lift_i (type_at ge m theta None head);
          unify_ty pat t; pure_i theta }) empty_istate;
        let theta = map (map_prod id (resolve_ivar s)) env;
-       if list_all (ground_type \<circ> snd) theta then Some (m,theta,gs,ws,fs) else None })"
+       if list_all (ground_type \<circ> snd) theta then Some (m,theta,gs,ws,head,fs) else None })"
 | "match_impl _ _ _ _ = None"
 
 definition select_impl :: "genv \<Rightarrow> trait_id \<Rightarrow> ty \<Rightarrow> impl_instance option" where
@@ -77,7 +77,7 @@ fun method_symbol :: "fn_sig \<Rightarrow> sym_id" where "method_symbol (FnSig n
 
 definition subgoals_for :: "genv \<Rightarrow> trait_goal \<Rightarrow> trait_goal list option" where
   "subgoals_for ge goal = (case goal of (tr,t) \<Rightarrow> do {
-    (m,theta,gs,ws,fs) \<leftarrow> select_impl ge tr t;
+    (m,theta,gs,ws,_,fs) \<leftarrow> select_impl ge tr t;
     item \<leftarrow> map_of (trait_table ge) tr;
     case item of ITrait _ _ _ [] supers predicates methods \<Rightarrow> do {
       let ns = map method_symbol methods; let ms = map function_name fs;
@@ -118,7 +118,7 @@ definition method_instance ::
   "genv \<Rightarrow> trait_id \<Rightarrow> ty \<Rightarrow> sym_id \<Rightarrow> ty list \<Rightarrow> (path_id \<times> ty_context \<times> fn_decl) option" where
   "method_instance ge tr t n ts = do {
      decl \<leftarrow> trait_signature ge tr n;
-     (m,base,gs,ws,fs) \<leftarrow> select_impl ge tr t;
+     (m,base,gs,ws,_,fs) \<leftarrow> select_impl ge tr t;
      f \<leftarrow> map_of (map (\<lambda>f. (function_name f,f)) fs) n;
      case (decl,f) of (FnSig _ ds _ _ _,FnDecl _ _ (FnSig _ params args ret preds) _) \<Rightarrow> do {
        let sig = FnSig n params args ret preds;
@@ -147,9 +147,14 @@ fun assume_bound :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> 
     case lookup_path_hits ge (trait_table ge) m p of
        [tr] \<Rightarrow> (case fuel of 0 \<Rightarrow> None | Suc k \<Rightarrow> do {
           item \<leftarrow> map_of (trait_table ge) tr;
-          case item of ITrait _ _ _ [] supers _ _ \<Rightarrow> do {
-             inherited \<leftarrow> ty_map_options (assume_bound k ge (butlast tr) t) supers;
-             Some (GivenTrait tr t # concat inherited) } | _ \<Rightarrow> None })
+          case item of ITrait _ _ _ [] supers predicates _ \<Rightarrow> do {
+             let m' = butlast tr;
+             inherited \<leftarrow> ty_map_options (assume_bound k ge m' t) supers;
+             implied \<leftarrow> ty_map_options (\<lambda>w. case w of WLifetime _ _ \<Rightarrow> Some []
+               | WType u bs \<Rightarrow> do {
+                   a \<leftarrow> type_at ge m' [] (Some t) u;
+                   map_option concat (ty_map_options (assume_bound k ge m' a) bs) }) predicates;
+             Some (GivenTrait tr t # concat (inherited @ implied)) } | _ \<Rightarrow> None })
      | [] \<Rightarrow> (case path_names (symbols ge) p of
           [''Clone''] \<Rightarrow> Some [GivenClone t]
         | [''Copy''] \<Rightarrow> Some [GivenCopy t,GivenClone t]

@@ -101,7 +101,7 @@ section \<open>Linking laws to the selected method body\<close>
 definition method_contract where
   "method_contract ge tr ty n ts C f I Out E \<longleftrightarrow>
    (\<exists>m theta decl ps ret b. method_instance ge tr ty n ts = Some (m,theta,decl) \<and>
-     check_instance (ge\<lparr>block_functions := []\<rparr>) m theta (Some ty) decl = Some (ps,ret,b) \<and>
+     check_method_instance (ge\<lparr>block_functions := []\<rparr>) tr ty m theta decl = Some (ps,ret,b) \<and>
      (\<forall>vs s. C vs s \<longrightarrow> (\<exists>x. I x vs s) \<and>
        reaches (\<lambda>k. run_body k (eval_fuel k) (ge\<lparr>block_functions := []\<rparr>) m theta ps b vs) s
        (\<lambda>v u. let t = cleanup_from (length (stack_slots s)) u in

@@ -41,17 +41,139 @@ lemma checked_instance_evidence:
     (\<exists>block final. body = map_blk (fill_instance final) block \<and>
       list_all (\<lambda>(scope,x). checked_node scope (fill_instance final x) []) (instance_checks final))"
 proof -
+  obtain d where resolution: "resolve_template ge m f = Some d"
+    using ok unfolding check_instance_def by (cases "resolve_template ge m f") auto
   obtain a v sig b where decl: "resolve_template ge m f = Some (FnDecl a v sig b)"
-    using ok unfolding check_instance_def by (cases "resolve_template ge m f"; auto split: fn_decl.splits)
+    using resolution by (cases d) auto
   obtain n gs args rt ws where sig: "sig = FnSig n gs args rt ws" by (cases sig) auto
   show ?thesis
     apply (rule exI[of _ a], rule exI[of _ v], rule exI[of _ sig], rule exI[of _ b])
     apply (rule conjI[OF decl])
     using ok
     unfolding check_instance_def decl sig env_def
-    apply (simp only: Option.bind.simps check_resolved.simps Let_def fn_decl.case finish_instance_def)
+    apply (simp only: Option.bind.simps check_specialization.simps Let_def fn_decl.case fn_sig.case)
     apply (elim option_step pair_step nested_pair_step decl_step sig_step if_step)
     by (auto simp only: option.inject prod.inject; blast)
+qed
+
+section \<open>Specialization changes types, not the callee or operand order\<close>
+
+lemma spec_trait_call:
+  "map_expr (spec_node rho) (Expr (ETraitCall tr t n ts es) out) =
+    Expr (ETraitCall tr (spec_ty rho t) n (map (spec_ty rho) ts)
+      (map (map_expr (spec_node rho)) es)) (map_option (spec_ty rho) out)"
+  by (simp add: Let_def)
+
+lemma spec_function_item:
+  "map_expr (spec_node rho) (Expr (EPath path ts) out) =
+    Expr (EPath path (map (spec_ty rho) ts)) (map_option (spec_ty rho) out)"
+  by (simp add: Let_def)
+
+lemma spec_clone_receiver:
+  "map_expr (spec_node rho) (Expr (EMethod e n [] [] (Some target)) (Some t)) =
+    Expr (EMethod (map_expr (spec_node rho) e) n [] [] (Some target)) (Some (spec_ty rho t))"
+  by (simp add: Let_def)
+
+lemma spec_closure_body:
+  "map_expr (spec_node rho) (Expr (EClosure mv args rt e) out) =
+    Expr (EClosure mv (map (map_prod id (map_option (spec_ty rho))) args)
+      (map_option (spec_ty rho) rt) (map_expr (spec_node rho) e)) (map_option (spec_ty rho) out)"
+  by (simp add: Let_def)
+
+lemma spec_let:
+  "spec_block rho (Body (SLet p ann init # ss) tail) =
+    (case spec_block rho (Body ss tail) of Body rest e \<Rightarrow>
+       Body (SLet p (map_option (spec_ty rho) ann) (map_option (map_expr (spec_node rho)) init) # rest) e)"
+  by (simp add: spec_block_def)
+
+lemma spec_checks_concrete:
+  "(scope,x) \<in> set (instance_checks (spec_state rho s)) \<Longrightarrow> given_bounds scope = []"
+  by (auto simp: spec_state_def split: prod.splits)
+
+text \<open>The arguments are looked up by binder identity. In particular the
+  order of the method and impl bindings in theta need not be the order of
+  declaration. The signature check is part of the result, not an axiom.\<close>
+lemma specialize_from_template:
+  fixes a v n gs args rt ws source rigid actual
+  defines "f \<equiv> FnDecl a v (FnSig n gs args rt ws) source"
+      and "rho \<equiv> zip (map snd rigid) actual"
+  assumes concrete: "theta \<noteq> []"
+      and binders: "rigid_params ge (outer @ gs) = Some rigid"
+      and types: "ty_map_options (map_of theta) (map fst rigid) = Some actual"
+      and typed: "infer_template (template_engine f) ge m outer bounds owner f =
+                    Some (params,r,template,s)"
+  shows "specialize ge m outer bounds owner theta self f =
+    (if signature_at ge m theta self (FnSig n gs args rt ws) =
+        Some (spec_ty rho (TyDynFn (map snd params) r))
+     then Some (spec_block rho template, spec_state rho s) else None)"
+  unfolding f_def rho_def
+  by (simp only: specialize.simps Let_def concrete if_False binders types typed[unfolded f_def]
+        Option.bind.simps prod.case; cases "signature_at ge m theta self (FnSig n gs args rt ws)"; simp)
+
+lemma pending_assignment_panic:
+  assumes rhs: "execute (eval_expr k ge fr e) s = (ResVal v,t)"
+    and lhs: "execute (eval_place k ge fr l) t = (ResPanic,u)"
+  shows "execute (eval_expr (Suc k) ge fr (Expr (EAssign l e) (Some TyUnit))) s =
+      (ResPanic,drop_value v u)"
+  using rhs lhs
+  by (simp add: eval_expr_def eval_place_def eval_step_def eval_expr_step_def
+        bind_v_def protect_operand_def pure_v_def emit_def Let_def)
+
+lemma specialize_generic:
+  assumes args: "theta \<noteq> []"
+    and target: "specialize ge m outer bounds owner theta self f = Some (block,st)"
+  obtains ps r template s rho where
+      "infer_template (template_engine f) ge m outer bounds owner f = Some (ps,r,template,s)"
+      "block = spec_block rho template" "st = spec_state rho s"
+proof -
+  obtain a v sig b where d: "f = FnDecl a v sig b" by (cases f) auto
+  obtain n gs xs t ws where e: "sig = FnSig n gs xs t ws" by (cases sig) auto
+  from target show thesis
+    unfolding d e specialize.simps
+    apply (simp only: Let_def args if_False)
+    apply (elim option_step pair_step if_step)
+    apply (rule that[unfolded d e])
+      by auto
+qed
+
+lemma specialization_uses_no_assumptions:
+  assumes args: "theta \<noteq> []"
+    and target: "specialize ge m outer bounds owner theta self f = Some (block,st)"
+    and use: "(scope,x) \<in> set (instance_checks st)"
+  shows "given_bounds scope = []"
+proof -
+  obtain rho s where "st = spec_state rho s"
+    by (rule specialize_generic[OF args target]) auto
+  with use show ?thesis by (auto intro: spec_checks_concrete)
+qed
+
+text \<open>The block returned to run_body comes from the checked template.
+  The witness includes the actual rechecked uses, even for local functions.
+  It does not assume that the concrete body can be inferred a second time.\<close>
+lemma checked_generic_body:
+  assumes ok: "check_specialization ge m outer bounds owner theta self f = Some (ps,r,body)"
+    and generic: "theta \<noteq> []"
+  obtains params ret template s rho where
+    "infer_template (template_engine f) ge m outer bounds owner f = Some (params,ret,template,s)"
+    "body = map_blk (fill_instance (spec_state rho s)) (spec_block rho template)"
+    "\<And>scope x. (scope,x) \<in> set (instance_checks (spec_state rho s)) \<Longrightarrow>
+       given_bounds scope = [] \<and> checked_node scope (fill_instance (spec_state rho s) x) []"
+proof -
+  obtain block final where prepared: "specialize ge m outer bounds owner theta self f = Some (block,final)"
+    and out: "body = map_blk (fill_instance final) block"
+    and checks: "list_all (\<lambda>(scope,x). checked_node scope (fill_instance final x) []) (instance_checks final)"
+    using ok
+    apply (cases f)
+    apply (simp only: check_specialization.simps Let_def)
+    apply (elim option_step pair_step if_step)
+    by auto
+  obtain params ret template s rho where
+    typed: "infer_template (template_engine f) ge m outer bounds owner f = Some (params,ret,template,s)"
+    and b: "block = spec_block rho template" and st: "final = spec_state rho s"
+    by (rule specialize_generic[OF generic prepared]) auto
+  show thesis
+    apply (rule that[OF typed out[unfolded b st]])
+    using checks[unfolded st] by (auto simp: list_all_iff intro: spec_checks_concrete)
 qed
 
 end
@@ -89,7 +211,7 @@ lemma failed_instance_stuck:
 
 lemma method_checked_dispatch:
   assumes target: "method_instance ge tr t n ts = Some (m,theta,f)"
-      and body: "check_instance (ge\<lparr>block_functions := []\<rparr>) m theta (Some t) f = Some (ps,r,b)"
+      and body: "check_method_instance (ge\<lparr>block_functions := []\<rparr>) tr t m theta f = Some (ps,r,b)"
   shows "invoke_method k ev ge tr t n ts xs =
     finish_call (run_body k ev (ge\<lparr>block_functions := []\<rparr>) m theta ps b xs)"
   by (simp add: invoke_method_def target body)
@@ -97,7 +219,7 @@ lemma method_checked_dispatch:
 lemma method_rejection_preserves_memory:
   assumes rejected: "method_instance ge tr t n ts = None \<or>
     (\<exists>m theta f. method_instance ge tr t n ts = Some (m,theta,f) \<and>
-        check_instance (ge\<lparr>block_functions := []\<rparr>) m theta (Some t) f = None)"
+        check_method_instance (ge\<lparr>block_functions := []\<rparr>) tr t m theta f = None)"
   shows "execute (invoke_method k ev ge tr t n ts xs) s = (ResStuck,s)"
   using rejected by (auto simp: invoke_method_def bind_v_def pure_v_def emit_def)
 

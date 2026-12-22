@@ -72,7 +72,7 @@ definition eval_expr_step :: "nat \<Rightarrow> evaluator \<Rightarrow> genv \<R
     | EArray es \<Rightarrow> do { xs \<leftarrow> operands id sub es; pure_v (VTuple xs) }
     | EIndex base i \<Rightarrow> do { p \<leftarrow> place e; transfer ge t p }
     | EMatch e arms \<Rightarrow> do { p \<leftarrow> place e; u \<leftarrow> require_v (typeof_expr e); eval_arms_at prev ge fr p u arms }
-    | EAssign e rhs \<Rightarrow> do { v \<leftarrow> sub rhs; p \<leftarrow> place e; assign_place p v; pure_v VUnit }
+    | EAssign e rhs \<Rightarrow> do { v \<leftarrow> sub rhs; p \<leftarrow> protect_operand v (place e); assign_place p v; pure_v VUnit }
     | EAssignOp op e rhs \<Rightarrow> do {
           b \<leftarrow> sub rhs; p \<leftarrow> place e; a \<leftarrow> read_place p;
           v \<leftarrow> emit (eval_bop op a b); write_place p v; pure_v VUnit }

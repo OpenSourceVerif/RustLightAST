@@ -38,7 +38,7 @@ def boolean(d):
 
 add("old", (here.parent / "diff_test/cases.rs").read_text())
 add("grid", signed_boundaries())
-for n in ["scope_cases", "core", "data", "flow", "ownership"]:
+for n in ["scope_cases", "core", "data", "flow", "ownership", "specialization"]:
     add(n, (fixtures / (n + ".rs")).read_text())
 for n in ["original", "fixed"]:
     text = (fixtures / (n + ".rs")).read_text()

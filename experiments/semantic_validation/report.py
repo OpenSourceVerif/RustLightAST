@@ -53,10 +53,10 @@ with (out / "report.tsv").open("w") as log:
             status = b
         elif a != b:
             status = "mismatch"
-        elif b == "panic":
-            status = "panic"
         elif c != "true":
             status = "leak"
+        elif b == "panic":
+            status = "panic"
         else:
             status = "return"
         print(
@@ -64,7 +64,7 @@ with (out / "report.tsv").open("w") as log:
             n,
             a,
             b,
-            c if status in {"return", "leak"} else "-",
+            c if status in {"return", "panic", "leak"} else "-",
             status,
             sep="\t",
             file=log,

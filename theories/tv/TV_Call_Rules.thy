@@ -8,6 +8,10 @@ text \<open>Assignment first consumes its RHS. Dropping the previous contents
   must use the state after evaluating the destination, including any holes
   caused by that consumption.\<close>
 
+lemma reaches_protect:
+  "reaches (\<lambda>k. protect_operand v (a k)) s Q \<longleftrightarrow> reaches a s Q"
+  unfolding reaches_def runs_def by (simp only: protect_normal)
+
 lemma tv_assign:
   assumes rhs: "tv_expr_at ge fr e s (\<lambda>v t. tv_place_at ge fr l t (\<lambda>p u.
     \<exists>old z. writable u p \<and> execute (peek_place p) u = (ResVal old,u) \<and>
@@ -15,7 +19,7 @@ lemma tv_assign:
   shows "tv_expr_at ge fr (Expr (EAssign l e) (Some ty)) s Q"
   apply (rule expr_stepI, simp add: eval_expr_step_def Let_def tv_selectors)
   apply (rule reaches_bind, rule reaches_weaken[OF rhs])
-  apply (rule reaches_bind, erule reaches_weaken, elim exE conjE)
+  apply (rule reaches_bind, subst reaches_protect, erule reaches_weaken, elim exE conjE)
   apply (rule reaches_bind, rule reaches_const)
   by (simp add: assign_place_def bind_v_def discard_def, simp)
 

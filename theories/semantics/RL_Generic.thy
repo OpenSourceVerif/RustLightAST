@@ -45,7 +45,7 @@ definition invoke_method ::
   "invoke_method k prev ge tr t n ts xs = do {
     (m,theta,f) \<leftarrow> require_v (method_instance ge tr t n ts);
     let scope = ge\<lparr>block_functions := []\<rparr>;
-    (ps,ret,b) \<leftarrow> require_v (check_instance scope m theta (Some t) f);
+    (ps,ret,b) \<leftarrow> require_v (check_method_instance scope tr t m theta f);
     finish_call (run_body k prev scope m theta ps b xs) }"
 
 definition const_expr :: "genv \<Rightarrow> path_id \<Rightarrow> ty \<Rightarrow> expr \<Rightarrow> expr option" where

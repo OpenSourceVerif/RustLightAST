@@ -14,9 +14,11 @@ and `<module>_stage2/src` for each of the six Base Setup modules listed in
 Use only trusted inputs since the harness compiles and runs the Rust programs.
 
 * `report.tsv` compares scalar observations from RustLight's Isabelle-generated
-  evaluator and rustc with overflow checks enabled. A successful return also
-  requires retired model allocations and no retained Rc counts. Panic is
-  observed without checking unwinding. A compiler rejection is recorded
+  evaluator and rustc with overflow checks enabled. The suite uses `validate_closed`.
+  Both a scalar return and a caught panic require all model slots and heap
+  cells to be retired. This tests the closed boundary, including pending
+  assignment operands. The separate `validate_batch` entry point is available
+  for inspection before unwinding. A compiler rejection is recorded
   separately and is never a behavioral match.
 * `controls.tsv` records evaluator-only checks. These include deliberate
   type errors, invalid Rust and a diverging loop.

@@ -3,7 +3,7 @@ theory Compare
 begin
 ML \<open>
 local
-  val run = @{code validate_batch}
+  val run = @{code validate_closed}
   val results = Path.explode "formal.tsv"
   val _ = File.write results ""
   fun row dir =

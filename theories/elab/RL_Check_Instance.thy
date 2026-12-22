@@ -188,13 +188,20 @@ definition instance_node ::
          coerce_ty u TyUnit; finish (EWhile x b') TyUnit }
     | _ \<Rightarrow> infer_node prev ge m env ret exp want))"
 
-fun fill_instance :: "istate \<Rightarrow> expr \<Rightarrow> expr" where
-  "fill_instance s (Expr node ann) = (let f = resolve_ivar s in Expr
+text \<open>Type witnesses are distinct from value-level children. This operation
+  does not perform lookup, choose a new method, or insert a new reborrow.\<close>
+fun map_use_types :: "(ty \<Rightarrow> ty) \<Rightarrow> expr \<Rightarrow> expr" where
+  "map_use_types f (Expr node ann) = Expr
     (case node of EPath p ts \<Rightarrow> EPath p (map f ts)
       | ETraitCall tr t n ts args \<Rightarrow> ETraitCall tr (f t) n (map f ts) args
       | ECtor p ts es \<Rightarrow> ECtor p (map f ts) es | EStruct p ts fs \<Rightarrow> EStruct p (map f ts) fs
+      | EIdentity p ts e \<Rightarrow> EIdentity p (map f ts) e
+      | ECast e t \<Rightarrow> ECast e (f t)
       | EClosure mv args ret e \<Rightarrow> EClosure mv (map (map_prod id (map_option f)) args) (map_option f ret) e
-      | _ \<Rightarrow> node) (map_option f ann))"
+      | _ \<Rightarrow> node) (map_option f ann)"
+
+definition fill_instance :: "istate \<Rightarrow> expr \<Rightarrow> expr" where
+  "fill_instance s = map_use_types (resolve_ivar s)"
 
 fun checked_node :: "genv \<Rightarrow> expr \<Rightarrow> bool list \<Rightarrow> bool" where
   "checked_node ge (Expr node ann) children = (list_all id children \<and>
@@ -205,7 +212,11 @@ fun checked_node :: "genv \<Rightarrow> expr \<Rightarrow> bool list \<Rightarro
               (case type_args gs us of None \<Rightarrow> False | Some theta \<Rightarrow>
                   allowed_signature scope m theta (Option.bind (resolved_path path) (inherent_self scope)) (FnSig n gs args rt ws))
           | None \<Rightarrow> True))
-    | ETraitCall tr a n us xs \<Rightarrow> method_available ge tr a n us
+    | ETraitCall tr a n us xs \<Rightarrow> ground_type a \<and> list_all ground_type us \<and> method_available ge tr a n us
+    | EIdentity _ us _ \<Rightarrow> list_all ground_type us
+    | ECtor _ us _ \<Rightarrow> list_all ground_type us
+    | EStruct _ us _ \<Rightarrow> list_all ground_type us
+    | EClosure _ args rt _ \<Rightarrow> list_all (\<lambda>(_,a). case_option False ground_type a) args \<and> case_option False ground_type rt
     | _ \<Rightarrow> True)))"
 
 type_synonym checked_body = "(pat \<times> ty) list \<times> ty \<times> blk"
@@ -224,9 +235,9 @@ definition finish_instance :: "genv \<Rightarrow> istate \<Rightarrow> istate op
      if list_all (\<lambda>(ge,x). checked_node ge (fill_instance final x) []) (instance_checks final)
      then Some final else None }"
 
-fun check_resolved :: "inference \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> ty_context \<Rightarrow>
-   ty option \<Rightarrow> fn_decl \<Rightarrow> checked_body option" where
-  "check_resolved engine ge m theta self (FnDecl attrs vis (FnSig n gs args rt ws) body) =
+fun infer_resolved :: "inference \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> ty_context \<Rightarrow>
+   ty option \<Rightarrow> fn_decl \<Rightarrow> ((pat \<times> ty) list \<times> ty \<times> blk \<times> istate) option" where
+  "infer_resolved engine ge m theta self (FnDecl attrs vis (FnSig n gs args rt ws) body) =
     (let sig = FnSig n gs args rt ws in if allowed_signature ge m theta self sig then do {
        shape \<leftarrow> signature_at ge m theta self sig;
        (ts,ret) \<leftarrow> callable_ty shape;
@@ -236,19 +247,24 @@ fun check_resolved :: "inference \<Rightarrow> genv \<Rightarrow> path_id \<Righ
           (block,t) \<leftarrow> infer_body_at engine scope m (concat env) ret body (Some ret);
           coerce_ty t ret; pure_i (block,t) }) empty_istate;
        final \<leftarrow> finish_instance scope s;
-       if ground_type shape then Some (params,ret,map_blk (fill_instance final) block) else None }
+       if ground_type shape then Some (params,ret,block,final) else None }
      else None)"
 
 text \<open>Use the same inference engine for rigid definitions and concrete
   instances. The impl parameters and method parameters share one context.
   Nested function items get a fresh context, including fresh assumptions.\<close>
-fun check_template :: "(ty_context \<Rightarrow> ty option \<Rightarrow> inference) \<Rightarrow> genv \<Rightarrow>
-    path_id \<Rightarrow> gparam list \<Rightarrow> wpred list \<Rightarrow> ty option \<Rightarrow> fn_decl \<Rightarrow> checked_body option" where
-  "check_template engine ge m params predicates owner (FnDecl a v (FnSig n gs args rt ws) b) = do {
+fun infer_template :: "(ty_context \<Rightarrow> ty option \<Rightarrow> inference) \<Rightarrow> genv \<Rightarrow>
+    path_id \<Rightarrow> gparam list \<Rightarrow> wpred list \<Rightarrow> ty option \<Rightarrow> fn_decl \<Rightarrow> ((pat \<times> ty) list \<times> ty \<times> blk \<times> istate) option" where
+  "infer_template engine ge m params predicates owner (FnDecl a v (FnSig n gs args rt ws) b) = do {
      theta \<leftarrow> rigid_params ge (params @ gs);
      self \<leftarrow> (case owner of None \<Rightarrow> Some None | Some t \<Rightarrow> map_option Some (type_at ge m theta None t));
      scope \<leftarrow> definition_scope ge m theta self (params @ gs) (predicates @ ws);
-     check_resolved (engine theta self) scope m theta self (FnDecl a v (FnSig n gs args rt ws) b) }"
+     infer_resolved (engine theta self) scope m theta self (FnDecl a v (FnSig n gs args rt ws) b) }"
+
+definition check_template where
+  "check_template engine ge m params predicates owner f = do {
+     (ps,r,b,final) \<leftarrow> infer_template engine ge m params predicates owner f;
+     Some (ps,r,map_blk (fill_instance final) b) }"
 
 text \<open>A closed local item keeps its typed body. For a generic item
   check the body here but keep its resolved template for instantiation.
@@ -266,7 +282,7 @@ primrec inference_at_depth :: "nat \<Rightarrow> ty_context \<Rightarrow> ty opt
 | "inference_at_depth (Suc k) = (\<lambda>theta self.
      let prev = inference_at_depth k theta self in
        \<lparr>infer_node_at = (\<lambda>ge m env ret e want. record_instance ge (instance_node theta self prev ge m env ret e want)),
-        infer_body_at = infer_body_with (local_template (\<lambda>env owner. inference_at_depth k env owner))
+        infer_body_at = infer_body_with True (local_template (\<lambda>env owner. inference_at_depth k env owner))
             (\<lambda>ge m. type_at ge m theta self) prev\<rparr>)"
 
 abbreviation instance_inference where
@@ -275,7 +291,7 @@ abbreviation instance_inference where
 text \<open>Resolve lexical bindings independently of any type arguments.
   This pass checks name and pattern resolution, duplicate parameters and
   the identity of captured locals. Concrete signature, trait and body
-  obligations belong to check_resolved, after selection of an instance.\<close>
+  obligations belong to check_specialization, after selection of an instance.\<close>
 fun resolve_template :: "genv \<Rightarrow> path_id \<Rightarrow> fn_decl \<Rightarrow> fn_decl option" where
   "resolve_template ge m (FnDecl attrs vis (FnSig n gs args rt ws) b) =
      (let f = FnDecl attrs vis (FnSig n gs args rt ws) b in
@@ -326,14 +342,97 @@ definition check_definitions :: "genv \<Rightarrow> bool" where
      list_all (\<lambda>(p,f). check_definition ge (fn_module ge p) [] [] (inherent_self ge p) f \<noteq> None) (fn_table ge)
      \<and> list_all (check_impl_definitions ge) (impl_table ge))"
 
-text \<open>The concrete call path receives the original environment, not
-  the temporary assumptions or rigid types used in check_definitions.\<close>
+section \<open>Demand-driven specialization of a checked definition\<close>
+
+text \<open>A rigid parameter is an unforgeable path constructed by rigid_params.
+  Substitution is simultaneous. Do not reinterpret a concrete argument in the
+  callee's namespace. Self was resolved to the impl head in infer_template.\<close>
+type_synonym type_substitution = "(ty \<times> ty) list"
+
+fun spec_ty :: "type_substitution \<Rightarrow> ty \<Rightarrow> ty" where
+  "spec_ty rho (TyAdt p []) = case_option (TyAdt p []) id (map_of rho (TyAdt p []))"
+| "spec_ty rho (TyAdt p (t#ts)) = TyAdt p (spec_ty rho t # map (spec_ty rho) ts)"
+| "spec_ty rho (TyTuple ts) = TyTuple (map (spec_ty rho) ts)"
+| "spec_ty rho (TyRef l m t) = TyRef l m (spec_ty rho t)"
+| "spec_ty rho (TyBox t) = TyBox (spec_ty rho t)"
+| "spec_ty rho (TyRc t) = TyRc (spec_ty rho t)"
+| "spec_ty rho (TySlice t) = TySlice (spec_ty rho t)"
+| "spec_ty rho (TyArray t n) = TyArray (spec_ty rho t) n"
+| "spec_ty rho (TyPhantom t) = TyPhantom (spec_ty rho t)"
+| "spec_ty rho (TyDynFn ts t) = TyDynFn (map (spec_ty rho) ts) (spec_ty rho t)"
+| "spec_ty rho t = t"
+
+text \<open>map_blk visits expressions but leaves statement annotations intact.
+  Each block therefore maps its own let headers exactly once. Nested generic
+  items are still source templates (no enclosing rigid paths); a local item
+  cannot capture its parent's type variables.\<close>
+fun spec_headers :: "type_substitution \<Rightarrow> blk \<Rightarrow> blk" where
+  "spec_headers rho (Body ss e) = Body (map (\<lambda>s. case s of
+      SLet p a x \<Rightarrow> SLet p (map_option (spec_ty rho) a) x | _ \<Rightarrow> s) ss) e"
+
+fun spec_node :: "type_substitution \<Rightarrow> expr \<Rightarrow> expr" where
+  "spec_node rho (Expr node ann) = (let h = spec_headers rho in
+    map_use_types (spec_ty rho) (Expr (case node of
+       EBlock b \<Rightarrow> EBlock (h b)
+     | EIf c b e \<Rightarrow> EIf c (h b) e
+     | EIfLet p x b e \<Rightarrow> EIfLet p x (h b) e
+     | EIfLetChain cs b e \<Rightarrow> EIfLetChain cs (h b) e
+     | ELoop b \<Rightarrow> ELoop (h b)
+     | EWhile x b \<Rightarrow> EWhile x (h b)
+     | _ \<Rightarrow> node) ann))"
+
+definition spec_block where
+  "spec_block rho b = map_blk (spec_node rho) (spec_headers rho b)"
+
+text \<open>The typed template stores the inference substitution separately.
+  Specialize both halves before filling the annotations. Check each use in
+  its original lexical scope without the abstract definition assumptions.\<close>
+definition spec_state where
+  "spec_state rho s = s\<lparr>
+     ivar_subst := map (map_prod id (spec_ty rho)) (ivar_subst s),
+     instance_checks := map (\<lambda>(scope,x). (scope\<lparr>given_bounds := []\<rparr>,spec_node rho x))
+        (instance_checks s)\<rparr>"
+
+fun specialize :: "genv \<Rightarrow> path_id \<Rightarrow> gparam list \<Rightarrow> wpred list \<Rightarrow> ty option \<Rightarrow>
+    ty_context \<Rightarrow> ty option \<Rightarrow> fn_decl \<Rightarrow> (blk \<times> istate) option" where
+  "specialize ge m outer bounds owner theta self (FnDecl a v (FnSig n gs args rt ws) b) =
+    (let f = FnDecl a v (FnSig n gs args rt ws) b in
+       if theta = [] then do {
+         (_,_,block,s) \<leftarrow> infer_resolved (template_engine f [] self) ge m [] self f;
+         Some (block,s) }
+       else do {
+         rigid \<leftarrow> rigid_params ge (outer @ gs);
+         actual \<leftarrow> ty_map_options (map_of theta) (map fst rigid);
+         let rho = zip (map snd rigid) actual;
+         (ps,r,block,s) \<leftarrow> infer_template (template_engine f) ge m outer bounds owner f;
+         shape \<leftarrow> signature_at ge m theta self (FnSig n gs args rt ws);
+         if shape = spec_ty rho (TyDynFn (map snd ps) r)
+         then Some (spec_block rho block,spec_state rho s) else None })"
+
+fun check_specialization :: "genv \<Rightarrow> path_id \<Rightarrow> gparam list \<Rightarrow> wpred list \<Rightarrow> ty option \<Rightarrow>
+    ty_context \<Rightarrow> ty option \<Rightarrow> fn_decl \<Rightarrow> checked_body option" where
+  "check_specialization ge m outer bounds owner theta self (FnDecl a v sig b) =
+     (if given_bounds ge = [] \<and> allowed_signature ge m theta self sig then do {
+       shape \<leftarrow> signature_at ge m theta self sig;
+       (ts,r) \<leftarrow> callable_ty shape;
+       (block,final) \<leftarrow> specialize ge m outer bounds owner theta self (FnDecl a v sig b);
+       let args = (case sig of FnSig _ _ args _ _ \<Rightarrow> args);
+       if ground_type shape \<and> list_all (\<lambda>(scope,x). checked_node scope (fill_instance final x) []) (instance_checks final)
+       then Some (zip (map fst args) ts,r,map_blk (fill_instance final) block) else None }
+      else None)"
+
 definition check_instance :: "genv \<Rightarrow> path_id \<Rightarrow> ty_context \<Rightarrow> ty option \<Rightarrow> fn_decl \<Rightarrow> checked_body option" where
   "check_instance original m theta self f = do {
-     _ \<leftarrow> (if given_bounds original = [] then Some () else None);
      decl \<leftarrow> resolve_template original m f;
-     let fuel = (case decl of FnDecl _ _ _ b \<Rightarrow> Suc (2 * size b + 2));
-     check_resolved (instance_inference theta self fuel) (original\<lparr>late_types := True\<rparr>) m theta self decl }"
+     check_specialization (original\<lparr>late_types := True\<rparr>) m [] [] self theta self decl }"
+
+definition check_method_instance where
+  "check_method_instance ge tr t m theta f = do {
+     (q,base,gs,ws,head,fs) \<leftarrow> select_impl ge tr t;
+     decl \<leftarrow> resolve_template ge m f;
+     if q = m \<and> list_all (\<lambda>(i,u). map_of theta i = Some u) base
+     then check_specialization (ge\<lparr>late_types := True\<rparr>) m gs ws (Some head) theta (Some t) decl
+     else None }"
 
 definition prepare_instance ::
   "genv \<Rightarrow> path_id \<Rightarrow> ty list \<Rightarrow> (genv \<times> path_id \<times> ty_context \<times> checked_body) option" where
@@ -345,7 +444,7 @@ definition prepare_instance ::
             shape \<leftarrow> signature_at scope m theta None sig; (us,ret) \<leftarrow> callable_ty shape;
             let args = (case sig of FnSig _ _ args _ _ \<Rightarrow> args);
             Some (zip (map fst args) us,ret,b) }
-          else check_resolved (instance_inference theta None (Suc (2 * size b + 2))) scope m theta None f)
+          else check_specialization scope m [] [] None theta None f)
          else check_instance scope m theta (inherent_self scope p) f);
        Some (scope,m,theta,body) } }"
 
