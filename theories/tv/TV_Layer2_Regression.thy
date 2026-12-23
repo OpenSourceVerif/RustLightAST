@@ -16,10 +16,10 @@ lemma duplicate_box_rejected:
 lemma moved_value_unavailable:
   assumes wf: "wf_rel R" "stable_resources A" and r: "located R A s p W v x"
     and priv: "\<not> shared_root s p"
-    and run: "execute (move_place p) s = (ResVal v,t)"
+    and run: "run (move_place p) s = (ResVal v,t)"
   shows "\<not> (\<exists>F y. rel_at R t F p y)"
 proof -
-  obtain u where "execute (move_place p) s = (ResVal v,u)" "\<not> readable u p"
+  obtain u where "run (move_place p) s = (ResVal v,u)" "\<not> readable u p"
     by (rule move_located[OF wf r priv]) assumption+
   with run show ?thesis by (auto simp: rel_at_def readable_iff observes_read)
 qed
@@ -75,7 +75,7 @@ definition comp_check where
   "comp_check src = (case parse_crate [([],source_bytes src)] of None \<Rightarrow> False | Some c \<Rightarrow>
     (let ge = build_genv c in case lookup_symbol (symbols ge) (source_bytes ''check_comp'') of
        None \<Rightarrow> False | Some p \<Rightarrow> list_all (\<lambda>(b,d).
-         let (r,t) = execute (eval_call_with_types 256 ge [p] [] [VBool b,VBool d]) empty_memory
+         let (r,t) = run (eval_call_with_types 256 ge [p] [] [VBool b,VBool d]) empty_memory
          in r = ResVal (VTuple [VBool (\<not> (d \<or> b)),VBool (\<not> (d \<or> \<not> b))]) \<and>
             list_all (\<lambda>slot. slot = StackDead) (stack_slots t) \<and>
             heap_cells t = [HeapDead,HeapDead,HeapDead])

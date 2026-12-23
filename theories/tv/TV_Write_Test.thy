@@ -6,7 +6,7 @@ section \<open>Mutable references to readable and writable u32 places\<close>
 
 definition place_calls :: "(int \<Rightarrow> bool) \<Rightarrow> call_scope" where
   "place_calls D vs s \<longleftrightarrow> (\<exists>q a. vs = [VRef Mut q] \<and> D a \<and>
-    writable s q \<and> execute (read_place q) s = (ResVal (uint a),s))"
+    writable s q \<and> run (read_place q) s = (ResVal (uint a),s))"
 
 definition place_spec :: "(int \<Rightarrow> bool) \<Rightarrow> (int,int) fn_spec" where
   "place_spec D = \<lparr>fn_domain = D,
@@ -18,7 +18,7 @@ text \<open>Readable stack and Box places satisfy the write permission.
   An Rc payload is readable but cannot serve as a mutable argument.\<close>
 
 lemma read_write_iff:
-  assumes "execute (read_place q) s = (ResVal x,s)"
+  assumes "run (read_place q) s = (ResVal x,s)"
   shows "writable s q \<longleftrightarrow> \<not> shared_root s q"
 proof -
   obtain a ps where q: "q = Place a ps" by (cases q) auto
@@ -28,7 +28,7 @@ qed
 
 lemma place_calls_iff:
   "place_calls D vs s \<longleftrightarrow> (\<exists>q a. vs = [VRef Mut q] \<and> D a \<and>
-    \<not> shared_root s q \<and> execute (read_place q) s = (ResVal (uint a),s))"
+    \<not> shared_root s q \<and> run (read_place q) s = (ResVal (uint a),s))"
   unfolding place_calls_def using read_write_iff by blast
 
 lemma rc_not_mutable:
@@ -104,9 +104,9 @@ proof (rule validates_entryI[OF place_coverage(1)], rule fn_refinementI)
     using dom by (intro checked_succ) (simp_all add: place_spec_def)
   let ?m = "parameter_memory ge mty (VRef Mut q) s"
   have seen: "observes ?m q = ResVal (uint a)" by (rule parameter_observation[OF cell])
-  have before: "execute (read_place q) ?m = (ResVal (uint a),?m)" using seen by (simp add: observes_read)
+  have before: "run (read_place q) ?m = (ResVal (uint a),?m)" using seen by (simp add: observes_read)
   have allowed: "writable ?m q" by (rule parameter_writable[OF can_write])
-  obtain t where wr: "execute (write_place q (uint (successor a))) ?m = (ResVal (),t)"
+  obtain t where wr: "run (write_place q (uint (successor a))) ?m = (ResVal (),t)"
     and result: "observes t q = ResVal (uint (successor a))" and eff: "writes_only q ?m t"
     by (rule write_effect[OF allowed, where y="uint (successor a)"]) simp
   have shape: "length (stack_slots t) = length (stack_slots ?m) \<and>

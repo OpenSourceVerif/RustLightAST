@@ -59,7 +59,7 @@ text \<open>The RHS has already been evaluated. A move may have left the old
   The primitive write used to implement a transfer does not drop its source.\<close>
 definition assign_place :: "place \<Rightarrow> rval \<Rightarrow> unit action" where
   "assign_place p v = Action (\<lambda>s. if writable s p
-    then execute (do { old \<leftarrow> peek_place p; discard old; write_place p v }) s
+    then run (do { old \<leftarrow> peek_place p; discard old; write_place p v }) s
     else (ResStuck,s))"
 
 section \<open>Pending operands\<close>
@@ -70,7 +70,7 @@ text \<open>Before an aggregate or argument vector has been assembled, an
   for ordinary monadic bind. Timeouts and stuck states remain diagnostic.\<close>
 
 definition protect_operand :: "rval \<Rightarrow> 'a action \<Rightarrow> 'a action" where
-  "protect_operand v a = Action (\<lambda>s. case execute a s of
+  "protect_operand v a = Action (\<lambda>s. case run a s of
      (ResPanic,t) \<Rightarrow> (ResPanic,drop_value v t)
    | other \<Rightarrow> other)"
 
@@ -149,7 +149,7 @@ definition end_let :: "bool \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> me
 
 definition scoped :: "(nat \<Rightarrow> 'a \<Rightarrow> memory \<Rightarrow> memory) \<Rightarrow> 'a action \<Rightarrow> 'a action" where
   "scoped close a = Action (\<lambda>s. let n = length (stack_slots s) in
-    case execute a s of (ResVal x,t) \<Rightarrow> (ResVal x,close n x t)
+    case run a s of (ResVal x,t) \<Rightarrow> (ResVal x,close n x t)
       | (ResReturn v,t) \<Rightarrow> (ResReturn v,cleanup_from n t)
       | (ResBreak,t) \<Rightarrow> (ResBreak,cleanup_from n t)
       | (ResContinue,t) \<Rightarrow> (ResContinue,cleanup_from n t)

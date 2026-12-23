@@ -57,7 +57,7 @@ fun method supplied ctxt =
   fun atomic label fuel i =
     tagged label (fn j => EVERY (replicate fuel (rule @{thm reaches_shift} j))
       THEN rule @{thm all_exec} j THEN SOLVED' (asm_full_simp_tac calc) j) i
-  val use_run = tagged "contract" (resolve_tac ctxt (specialize @{thm reaches_from_run}))
+  val use_exec = tagged "contract" (resolve_tac ctxt (specialize @{thm reaches_from_exec}))
   val contract = tagged "rel_contract" (fn i =>
     (rule @{thm wp_spec} i THEN resolve_tac ctxt local_rules i THEN side i))
   val local_rule = tagged "primitive_spec" (resolve_tac ctxt local_rules)
@@ -74,7 +74,7 @@ fun method supplied ctxt =
        "rel_hoare" => node @{thm rel_intro} 0
      | "rwp" => node @{thm wp_sound} 0
      | "eval_call" => if entry then FIRST' [node @{thm tv_prepared_one} 2,
-             node @{thm wp_many} 1] else FIRST' [contract,use_run,local_rule]
+             node @{thm wp_many} 1] else FIRST' [contract,use_exec,local_rule]
      | "eval_block" => tagged "enter_block" (CHANGED o simp_tac block)
      | "eval_block_at" => FIRST' [node @{thm tv_block_nil(1)} 0,
             node @{thm tv_block_nil(2)} 0, node @{thm tv_block_cons} 0]
@@ -90,7 +90,7 @@ fun method supplied ctxt =
      | "bind_args" => atomic "args" 1
      | "as_bool" => CHANGED o simp_tac (put_simpset HOL_basic_ss ctxt addsimps @{thms as_bool.simps})
      | "choose_wp" => node @{thm chooseI} 0
-     | "clone_val" => FIRST' [contract,local_rule,use_run, atomic "simple_clone" 3, red]
+     | "clone_val" => FIRST' [contract,local_rule,use_exec, atomic "simple_clone" 3, red]
      | _ => red) i)
   (* Expand just the entry. A recursive call needs a contract or an
      induction hypothesis, so expansion cannot justify itself. *)

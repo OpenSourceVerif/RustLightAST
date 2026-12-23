@@ -1,5 +1,5 @@
 theory TV_Unified_Test
-  imports TV_Execute_Props
+  imports TV_Run_Props
 begin
 
 text \<open>Exercise the actual frontend boundaries. Comparing full memories
@@ -12,8 +12,8 @@ definition direct_observations where
     p \<leftarrow> lookup_symbol (symbols ge) (source_bytes ''g'');
     r \<leftarrow> resolve_crate ge c;
     t \<leftarrow> elaborate_crate ge r;
-    Some (execute (eval_call_with_types k ge [p] [] []) empty_memory,
-          execute (eval_call k (linked_genv t) [p] []) empty_memory) })"
+    Some (run (eval_call_with_types k ge [p] [] []) empty_memory,
+          run (eval_call k (linked_genv t) [p] []) empty_memory) })"
 
 lemma named_call_no_temporary:
   "direct_observations 40 =
@@ -28,7 +28,7 @@ definition instance_observations where
     c \<leftarrow> parse_crate [([],source_bytes ''fn id<A>(x:A)->A { x }'')];
     let ge = build_genv c;
     p \<leftarrow> lookup_symbol (symbols ge) (source_bytes ''id'');
-    let call = (\<lambda>ts. execute (eval_call_with_types k ge [p] ts [VBool True]) empty_memory);
+    let call = (\<lambda>ts. run (eval_call_with_types k ge [p] ts [VBool True]) empty_memory);
     Some (call [TyBool], call []) })"
 
 lemma named_generic_instance:

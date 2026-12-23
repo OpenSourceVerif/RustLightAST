@@ -1,5 +1,5 @@
 theory TV_Semantic_Props
-  imports TV_Execute_Props RustLight_Semantics.RL_Validation
+  imports TV_Run_Props RustLight_Semantics.RL_Validation
 begin
 
 section \<open>What successful instance checking guarantees\<close>
@@ -111,9 +111,9 @@ lemma specialize_from_template:
         Option.bind.simps prod.case; cases "signature_at ge m theta self (FnSig n gs args rt ws)"; simp)
 
 lemma pending_assignment_panic:
-  assumes rhs: "execute (eval_expr k ge fr e) s = (ResVal v,t)"
-    and lhs: "execute (eval_place k ge fr l) t = (ResPanic,u)"
-  shows "execute (eval_expr (Suc k) ge fr (Expr (EAssign l e) (Some TyUnit))) s =
+  assumes rhs: "run (eval_expr k ge fr e) s = (ResVal v,t)"
+    and lhs: "run (eval_place k ge fr l) t = (ResPanic,u)"
+  shows "run (eval_expr (Suc k) ge fr (Expr (EAssign l e) (Some TyUnit))) s =
       (ResPanic,drop_value v u)"
   using rhs lhs
   by (simp add: eval_expr_def eval_place_def eval_step_def eval_expr_step_def
@@ -205,7 +205,7 @@ lemma checked_entry_prepared:
 lemma failed_instance_stuck:
   assumes raw: "\<not> bodies_elaborated ge" and found: "function_context ge p \<noteq> None"
       and fail: "prepare_instance ge p ts = None"
-  shows "execute (eval_call_with_types (Suc k) ge p ts xs) s = (ResStuck,s)"
+  shows "run (eval_call_with_types (Suc k) ge p ts xs) s = (ResStuck,s)"
   by (simp add: eval_call_with_types_def eval_step_def eval_call_step_def
         prepare_call_def linked_context_def raw found fail finish_call_def emit_def)
 
@@ -220,13 +220,13 @@ lemma method_rejection_preserves_memory:
   assumes rejected: "method_instance ge tr t n ts = None \<or>
     (\<exists>m theta f. method_instance ge tr t n ts = Some (m,theta,f) \<and>
         check_method_instance (ge\<lparr>block_functions := []\<rparr>) tr t m theta f = None)"
-  shows "execute (invoke_method k ev ge tr t n ts xs) s = (ResStuck,s)"
+  shows "run (invoke_method k ev ge tr t n ts xs) s = (ResStuck,s)"
   using rejected by (auto simp: invoke_method_def bind_v_def pure_v_def emit_def)
 
 section \<open>Fresh allocations and shared closure calls\<close>
 
 lemma stack_allocation_fresh:
-  assumes "execute (alloc_slot x) s = (ResVal p,t)"
+  assumes "run (alloc_slot x) s = (ResVal p,t)"
   shows "p = Place (StackSlot (length (stack_slots s))) [] \<and>
     at_nat (stack_slots t) (length (stack_slots s)) = Some x \<and>
     take (length (stack_slots s)) (stack_slots t) = stack_slots s \<and>
@@ -234,7 +234,7 @@ lemma stack_allocation_fresh:
   using assms by (auto simp: alloc_slot_def)
 
 lemma heap_allocation_fresh:
-  assumes "execute (alloc_heap c) s = (ResVal h,t)"
+  assumes "run (alloc_heap c) s = (ResVal h,t)"
   shows "at_nat (heap_cells s) h = None \<and> at_nat (heap_cells t) h = Some c \<and>
     take h (heap_cells t) = heap_cells s \<and> stack_slots t = stack_slots s"
   using assms by (auto simp: alloc_heap_def)
@@ -255,21 +255,21 @@ lemma move_capture_lookup:
   using assms by (induction fs) (auto split: prod.splits if_splits)
 
 lemma callable_place_read_only:
-  "snd (execute (callable_place k p) s) = s"
+  "snd (run (callable_place k p) s) = s"
 proof (induction k arbitrary: p)
   case 0 then show ?case by (simp add: emit_def)
 next
   case (Suc k)
-  obtain a where rd: "execute (read_place p) s = (a,s)"
+  obtain a where rd: "run (read_place p) s = (a,s)"
     by (metis read_place_state prod.collapse)
   show ?case using Suc.IH
     by (cases a) (auto simp: rd bind_v_def pure_v_def emit_def split: option.splits)
 qed
 
 lemma rc_closure_target:
-  assumes ptr: "execute (read_place p) s = (ResVal (VRc h),s)"
-      and obj: "execute (read_place (Place (HeapCell h) [])) s = (ResVal (VClosure d fs),s)"
-  shows "execute (callable_place (Suc (Suc k)) p) s =
+  assumes ptr: "run (read_place p) s = (ResVal (VRc h),s)"
+      and obj: "run (read_place (Place (HeapCell h) [])) s = (ResVal (VClosure d fs),s)"
+  shows "run (callable_place (Suc (Suc k)) p) s =
      (ResVal (Place (HeapCell h) [],VClosure d fs),s)"
   by (simp add: ptr obj bind_v_def pure_v_def emit_def)
 
@@ -283,7 +283,7 @@ lemma move_closure_call:
   by (simp add: apply_value_def move_capture_places)
 
 lemma closure_new_slots_dead:
-  assumes call: "execute (apply_value k prev ge p (VClosure d fs) xs) s = (ResVal v,t)"
+  assumes call: "run (apply_value k prev ge p (VClosure d fs) xs) s = (ResVal v,t)"
       and start: "length (stack_slots s) \<le> i" and stop: "i < length (stack_slots t)"
   shows "at_nat (stack_slots t) i = Some StackDead"
 proof -
@@ -302,7 +302,7 @@ context
 begin
 
 private definition outputs where
-  "outputs P a \<longleftrightarrow> (\<forall>s v t. execute a s = (ResVal v,t) \<longrightarrow> P v)"
+  "outputs P a \<longleftrightarrow> (\<forall>s v t. run a s = (ResVal v,t) \<longrightarrow> P v)"
 
 private lemma out_seq:
   "outputs Q a \<Longrightarrow> (\<And>x. Q x \<Longrightarrow> outputs P (f x)) \<Longrightarrow> outputs P (bind_v a f)"
@@ -334,7 +334,7 @@ private lemma no_borrow_ids:
   by (induction xs) (auto split: prod.splits)
 
 lemma move_closure_layout:
-  assumes created: "execute (closure_value ge fr True args rt body) s = (ResVal v,t)"
+  assumes created: "run (closure_value ge fr True args rt body) s = (ResVal v,t)"
   shows "\<exists>cp ps b fs. v = VClosure (ClosureCode (lexical_module fr) (tenv fr) [] cp ps b) fs"
 proof -
   let ?P = "\<lambda>v. \<exists>cp ps b fs. v = VClosure (ClosureCode (lexical_module fr) (tenv fr) [] cp ps b) fs"
@@ -376,11 +376,11 @@ next
     case None then show ?thesis by (simp add: observe_call_def sym)
   next
     case (Some data)
-    obtain r s where run: "execute (eval_call_with_types (Suc k) ge [n] [] []) empty_memory = (r,s)"
-      by (cases "execute (eval_call_with_types (Suc k) ge [n] [] []) empty_memory") auto
+    obtain r s where run: "run (eval_call_with_types (Suc k) ge [n] [] []) empty_memory = (r,s)"
+      by (cases "run (eval_call_with_types (Suc k) ge [n] [] []) empty_memory") auto
     have completed: "r \<noteq> ResTimeout"
       using complete by (auto simp: observe_call_def sym Some run observe_def split: prod.splits)
-    have later: "execute (eval_call_with_types (Suc l) ge [n] [] []) empty_memory = (r,s)"
+    have later: "run (eval_call_with_types (Suc l) ge [n] [] []) empty_memory = (r,s)"
       using eval_call_with_types_mono[OF Suc_le_mono[THEN iffD2, OF more]] run completed
       unfolding action_mono_def by blast
     show ?thesis by (simp add: observe_call_def sym Some run later)
@@ -425,7 +425,7 @@ lemma validation_definition_gate:
   using assms by (cases "check_definitions (build_genv c)") (auto simp: validate_batch_def Let_def)
 
 lemma validation_stack_retired:
-  assumes call: "execute (eval_call_with_types k ge p ts xs) empty_memory = (ResVal v,t)"
+  assumes call: "run (eval_call_with_types k ge p ts xs) empty_memory = (ResVal v,t)"
   shows "list_all ((=) StackDead) (stack_slots t)"
 proof -
   have empty: "length (stack_slots empty_memory) = 0" by (simp add: empty_memory_def)
@@ -452,11 +452,11 @@ lemma validation_row_exact:
       and prepared: "prepare_instance ge [n] [] = Some data"
       and obs: "\<And>out. (observe out = (tag,value)) = (out = expected)"
   shows "observe_call k ge name = (tag,value,clean) \<longleftrightarrow>
-     (\<exists>s. execute (eval_call_with_types (Suc k) ge [n] [] []) empty_memory = (expected,s) \<and>
+     (\<exists>s. run (eval_call_with_types (Suc k) ge [n] [] []) empty_memory = (expected,s) \<and>
           clean = (list_all ((=) StackDead) (stack_slots s) \<and> list_all ((=) HeapDead) (heap_cells s)))"
 proof -
-  obtain r s where run: "execute (eval_call_with_types (Suc k) ge [n] [] []) empty_memory = (r,s)"
-    by (cases "execute (eval_call_with_types (Suc k) ge [n] [] []) empty_memory") auto
+  obtain r s where run: "run (eval_call_with_types (Suc k) ge [n] [] []) empty_memory = (r,s)"
+    by (cases "run (eval_call_with_types (Suc k) ge [n] [] []) empty_memory") auto
   obtain a b where ob: "observe r = (a,b)" by (cases "observe r") auto
   have eq: "(a = tag \<and> b = value) = (r = expected)" using obs[of r] ob by simp
   show ?thesis by (auto simp: observe_call_def sym prepared run ob; use eq in blast)
@@ -490,7 +490,7 @@ lemma validation_call_witness:
     "check_definitions (build_genv c)"
     "lookup_symbol (symbols (build_genv c)) (import_octets (names ! i)) = Some n"
     "prepare_instance (build_genv c) [n] [] = Some data"
-    "execute (eval_call_with_types (Suc (nat_of_integer k)) (build_genv c) [n] [] [])
+    "run (eval_call_with_types (Suc (nat_of_integer k)) (build_genv c) [n] [] [])
         empty_memory = (expected,s)"
     "clean = (list_all ((=) StackDead) (stack_slots s) \<and> list_all ((=) HeapDead) (heap_cells s))"
 proof -
@@ -511,7 +511,7 @@ proof -
     using at different by (cases "prepare_instance ?ge [n] []")
       (auto simp: observe_call_def sym)
   from validation_row_exact[OF sym prep decode, THEN iffD1, OF at] obtain s where
-    run: "execute (eval_call_with_types (Suc (nat_of_integer k)) ?ge [n] [] [])
+    run: "run (eval_call_with_types (Suc (nat_of_integer k)) ?ge [n] [] [])
       empty_memory = (expected,s)"
       and clean: "clean = (list_all ((=) StackDead) (stack_slots s) \<and> list_all ((=) HeapDead) (heap_cells s))"
     by blast
@@ -526,7 +526,7 @@ lemma checked_entry_run:
   by (rule eval_call_with_types_prepared[OF checked_entry_prepared[OF raw prepared]])
 
 lemma move_expr_layout:
-  assumes "execute (eval_expr (Suc k) ge fr (Expr (EClosure True args rt body) (Some T))) s =
+  assumes "run (eval_expr (Suc k) ge fr (Expr (EClosure True args rt body) (Some T))) s =
              (ResVal v,t)"
   shows "\<exists>cp ps b fs. v = VClosure (ClosureCode (lexical_module fr) (tenv fr) [] cp ps b) fs"
   using assms by (simp add: eval_expr_def eval_step_def eval_expr_step_def
@@ -549,7 +549,7 @@ next
     with raw sym show ?thesis by (rule_tac x=b in exI) (auto simp: observe_call_def observe_closed_def)
   next
     case (Some entry)
-    obtain out s where run: "execute (eval_call_with_types (Suc k) ge [n] [] []) empty_memory = (out,s)"
+    obtain out s where run: "run (eval_call_with_types (Suc k) ge [n] [] []) empty_memory = (out,s)"
       by fastforce
     obtain a d where pair: "observe out = (a,d)" by fastforce
     have obs: "tag = a \<and> v = d \<and> b = (list_all ((=) StackDead) (stack_slots s) \<and> list_all ((=) HeapDead) (heap_cells s))"
@@ -561,7 +561,7 @@ next
       then show ?thesis using obs True pair by (auto simp: observe_closed_def sym Some unwind_boundary_def run)
     next
       case False
-      have "execute (unwind_boundary (eval_call_with_types (Suc k) ge [n] [] [])) empty_memory = (out,s)"
+      have "run (unwind_boundary (eval_call_with_types (Suc k) ge [n] [] [])) empty_memory = (out,s)"
         by (cases out) (auto simp: unwind_boundary_def run False)
       with obs show ?thesis by (rule_tac x=b in exI) (auto simp: observe_closed_def sym Some pair)
     qed
@@ -574,7 +574,7 @@ text \<open>The caller's slot and allocation survive. The callee's live box is r
   drops one handle, not both. These are concrete checks on the actual store.\<close>
 
 lemma unwind_caller_box:
-  "execute (unwind_boundary (Action (\<lambda>_. (ResPanic,
+  "run (unwind_boundary (Action (\<lambda>_. (ResPanic,
        \<lparr>stack_slots = [StackValue (VBox 0), StackValue (VBox 1)],
         heap_cells = [BoxValue VUnit, BoxValue VUnit]\<rparr>))))
        \<lparr>stack_slots = [StackValue (VBox 0)], heap_cells = [BoxValue VUnit]\<rparr>
@@ -583,13 +583,13 @@ lemma unwind_caller_box:
   by eval
 
 lemma unwind_orphan_visible:
-  "execute (unwind_boundary (Action (\<lambda>_. (ResPanic,
+  "run (unwind_boundary (Action (\<lambda>_. (ResPanic,
        \<lparr>stack_slots = [], heap_cells = [BoxValue VUnit]\<rparr>)))) empty_memory
     = (ResPanic :: unit outcome, \<lparr>stack_slots = [], heap_cells = [BoxValue VUnit]\<rparr>)"
   by eval
 
 lemma unwind_pending_rc:
-  "execute (protect_operand (VRc 0) (emit ResPanic))
+  "run (protect_operand (VRc 0) (emit ResPanic))
        \<lparr>stack_slots = [StackValue (VRc 0)], heap_cells = [RcValue 2 VUnit]\<rparr>
     = (ResPanic :: unit outcome, \<lparr>stack_slots = [StackValue (VRc 0)], heap_cells = [RcValue 1 VUnit]\<rparr>)"
   by eval

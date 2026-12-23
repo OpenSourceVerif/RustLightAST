@@ -95,7 +95,7 @@ lemma located_ok:
   by (intro resource_join) (auto simp: root_compatible resource_ok_def exclusive_def separated_def)
 
 lemma located_read:
-  "located R A s p W v x \<Longrightarrow> execute (read_place p) s = (ResVal v,s) \<and>
+  "located R A s p W v x \<Longrightarrow> run (read_place p) s = (ResVal v,s) \<and>
    rel_at R s (dependencies (rooted p W)) p x \<and> represented R A s W v x"
   by (auto simp: located_def represented_def rel_at_def observes_read[symmetric])
 
@@ -154,7 +154,7 @@ lemma borrow:
 lemma end_loan:
   assumes "represented (rel_ref m R) (ref_access m R A) s U (VRef m p) x"
   obtains W v where "U = loan m p W" "located R A s p W v x"
-    "resource_ok s (rooted p W)" "execute (read_place p) s = (ResVal v,s)"
+    "resource_ok s (rooted p W)" "run (read_place p) s = (ResVal v,s)"
     "m = Mut \<Longrightarrow> \<not> shared_root s p"
 proof -
   from assms obtain W v where e: "U = loan m p W" "located R A s p W v x"
@@ -237,7 +237,7 @@ lemma bytes_wf: "wf_rel rel_bytes" "unique_rel rel_bytes" "clone_rel rel_bytes f
   apply (intro allI impI)
   subgoal for s F v x
     apply (rule exI[of _ "VStr x"], rule exI[of _ s], rule exI[of _ "{}"])
-    by (elim conjE, hypsubst, rule conjI, rule runs_shift) (simp_all add: pure_v_def emit_def)
+    by (elim conjE, hypsubst, rule conjI, rule exec_shift) (simp_all add: pure_v_def emit_def)
   done
 
 fun option_shape where

@@ -22,7 +22,7 @@ lemma represented_write_frame:
 
 lemma copy_located:
   assumes r: "located R A s p W v x" and cp: "copy_ty ge ty" and share: "exclusive W = {}"
-  shows "execute (read_or_move ge ty p) s = (ResVal v,s) \<and> located R A s p W v x \<and>
+  shows "run (read_or_move ge ty p) s = (ResVal v,s) \<and> located R A s p W v x \<and>
          represented R A s W v x \<and> compatible W (rooted p W)"
   using located_read[OF r] r cp share
   by (auto simp: read_or_move_def compatible_def rooted_def join_resources_def
@@ -33,22 +33,22 @@ lemma writable_observed:
   by (cases p; case_tac x1) (auto simp: observed_value option_success simp del: root_value.simps)
 
 lemma require_success:
-  "execute (require_v a) s = (ResVal v,s) \<longleftrightarrow> a = Some v"
+  "run (require_v a) s = (ResVal v,s) \<longleftrightarrow> a = Some v"
   by (cases a) (auto simp: emit_def pure_v_def)
 
 lemma move_located:
   assumes wf: "wf_rel R" "stable_resources A"
     and r: "located R A s p W v x" and mode: "\<not> shared_root s p"
-  obtains t where "execute (move_place p) s = (ResVal v,t)"
+  obtains t where "run (move_place p) s = (ResVal v,t)"
     "\<not> readable t p" "writable t p" "writes_only p s t" "represented R A t W v x"
 proof -
   have obs: "observes s p = ResVal v" and sep: "separated {p} (dependencies W)"
     and rep: "represented R A s W v x" using r by (auto simp: located_def)
-  obtain t where w: "execute (write_place p VHole) s = (ResVal (),t)"
-    "execute (peek_place p) t = (ResVal VHole,t)" "writes_only p s t"
+  obtain t where w: "run (write_place p VHole) s = (ResVal (),t)"
+    "run (peek_place p) t = (ResVal VHole,t)" "writes_only p s t"
     by (rule raw_write_effect[OF writable_observed[OF obs mode]])
-  have rd: "execute (read_place p) s = (ResVal v,s)" using obs by (simp add: observes_read)
-  have mv: "execute (move_place p) s = (ResVal v,t)"
+  have rd: "run (read_place p) s = (ResVal v,s)" using obs by (simp add: observes_read)
+  have mv: "run (move_place p) s = (ResVal v,t)"
     by (simp add: move_place_def bind_v_def rd w(1) pure_v_def emit_def)
   have no: "\<not> readable t p" by (simp add: readable_iff read_place_def bind_v_def w(2) emit_def)
   have wr: "writable t p" using w(2,3) mode
@@ -61,11 +61,11 @@ lemma install_value:
   assumes wf: "wf_rel R" "stable_resources A"
     and a: "represented R A s W v x" and wr: "writable s p"
     and sep: "separated {p} (dependencies W)"
-  obtains t where "execute (write_place p v) s = (ResVal (),t)"
+  obtains t where "run (write_place p v) s = (ResVal (),t)"
     "located R A t p W v x" "writes_only p s t"
 proof -
   have ok: "intact v" using a by (auto simp: represented_def intro: wf_intact[OF wf(1)])
-  obtain t where w: "execute (write_place p v) s = (ResVal (),t)"
+  obtain t where w: "run (write_place p v) s = (ResVal (),t)"
     "observes t p = ResVal v" "writes_only p s t" by (rule write_effect[OF wr ok])
   show thesis by (rule that[OF w(1) _ w(3)])
     (simp add: located_def w(2) represented_write_frame[OF wf a w(3) sep] sep)
@@ -75,10 +75,10 @@ lemma move_to_slot:
   assumes wf: "wf_rel R" "stable_resources A"
     and r: "located R A s p W v x" and mode: "\<not> shared_root s p"
   obtains t q where
-    "execute (do { y \<leftarrow> move_place p; alloc_slot (StackValue y) }) s = (ResVal q,t)"
+    "run (do { y \<leftarrow> move_place p; alloc_slot (StackValue y) }) s = (ResVal q,t)"
     "\<not> readable t p" "located R A t q W v x" "\<not> overlaps p q"
 proof -
-  obtain u where mv: "execute (move_place p) s = (ResVal v,u)" and no: "\<not> readable u p"
+  obtain u where mv: "run (move_place p) s = (ResVal v,u)" and no: "\<not> readable u p"
     and wr: "writable u p" and rep: "represented R A u W v x" by (rule move_located[OF wf r mode])
   let ?q = "Place (StackSlot (length (stack_slots u))) []"
   let ?t = "u\<lparr>stack_slots := stack_slots u @ [StackValue v]\<rparr>"
@@ -127,20 +127,20 @@ lemma assign_located:
     and mode: "\<not> shared_root s p" and rhs: "represented R A s W v x"
     and sep: "separated {p} (dependencies W)"
     and keep: "agrees_on (insert p (dependencies W)) s (drop_value z s)"
-  obtains t where "execute (assign_place p v) s = (ResVal (),t)"
+  obtains t where "run (assign_place p v) s = (ResVal (),t)"
     "located R A t p W v x" "writes_only p (drop_value z s) t"
     "represented (rel_mut_ref R) (ref_access Mut R A) t (loan Mut p W) (VRef Mut p) x"
 proof -
   let ?u = "drop_value z s"
-  have peek: "execute (peek_place p) s = (ResVal z,s)"
+  have peek: "run (peek_place p) s = (ResVal z,s)"
     using old by (cases p) (auto simp: observed_value pure_v_def emit_def)
   have access: "writable s p" by (rule writable_observed[OF old mode])
   have before: "writable ?u p" using keep old mode by (auto intro: writable_observed)
   have rep: "represented R A ?u W v x"
     by (rule represented_frame[OF wf rhs]) (use keep in \<open>auto simp: mem_extends_def\<close>)
-  obtain t where w: "execute (write_place p v) ?u = (ResVal (),t)"
+  obtain t where w: "run (write_place p v) ?u = (ResVal (),t)"
     "located R A t p W v x" "writes_only p ?u t" by (rule install_value[OF wf rep before sep])
-  have result: "execute (assign_place p v) s = (ResVal (),t)"
+  have result: "run (assign_place p v) s = (ResVal (),t)"
     by (simp add: assign_place_def access bind_v_def peek discard_def w)
   have eq: "shared_root t p = shared_root ?u p" using w(3)
     by (cases p; case_tac x1) (auto simp: writes_only_def)
@@ -154,11 +154,11 @@ section \<open>New and cloned owners\<close>
 lemma allocate_box:
   assumes wf: "wf_rel R" "stable_resources A" and r: "represented R A s W v x"
   defines "h \<equiv> length (heap_cells s)" and "t \<equiv> s\<lparr>heap_cells := heap_cells s @ [BoxValue v]\<rparr>"
-  shows "execute (alloc_heap (BoxValue v)) s = (ResVal h,t)"
+  shows "run (alloc_heap (BoxValue v)) s = (ResVal h,t)"
     "represented (rel_box R) (box_access R A) t (rooted (heap_root h) W) (VBox h) x"
     "separated {heap_root h} (dependencies W)" "clone_frame s t"
 proof -
-  show "execute (alloc_heap (BoxValue v)) s = (ResVal h,t)" by (simp add: h_def t_def alloc_heap_def)
+  show "run (alloc_heap (BoxValue v)) s = (ResVal h,t)" by (simp add: h_def t_def alloc_heap_def)
   show cf: "clone_frame s t" by (auto simp: clone_frame_def t_def nth_append)
   have a: "R s (dependencies W) v x" using r by (simp add: represented_def)
   show sep: "separated {heap_root h} (dependencies W)"
@@ -172,12 +172,12 @@ qed
 lemma allocate_rc:
   assumes wf: "wf_rel R" and r: "R s F v x"
   defines "h \<equiv> length (heap_cells s)" and "t \<equiv> s\<lparr>heap_cells := heap_cells s @ [RcValue 1 v]\<rparr>"
-  shows "execute (alloc_heap (RcValue 1 v)) s = (ResVal h,t)"
+  shows "run (alloc_heap (RcValue 1 v)) s = (ResVal h,t)"
     "represented (rel_rc R) (shared_value (rel_rc R)) t
        (shared_places (insert (heap_root h) F)) (VRc h) x"
     "separated {heap_root h} F" "strong_count t h = 1" "clone_frame s t"
 proof -
-  show "execute (alloc_heap (RcValue 1 v)) s = (ResVal h,t)" "strong_count t h = 1"
+  show "run (alloc_heap (RcValue 1 v)) s = (ResVal h,t)" "strong_count t h = 1"
     by (simp_all add: h_def t_def alloc_heap_def strong_count_def)
   show cf: "clone_frame s t" by (auto simp: clone_frame_def t_def nth_append)
   have "rel_rc R t (insert (heap_root h) F) (VRc h) x"
@@ -192,7 +192,7 @@ qed
 
 lemma clone_rc_owner:
   assumes wf: "wf_rel R" and rep: "rel_rc R s F (VRc h) x"
-  obtains t where "runs (\<lambda>k. clone_val k (VRc h)) s (VRc h) t"
+  obtains t where "exec (\<lambda>k. clone_val k (VRc h)) s (VRc h) t"
     "strong_count t h = Suc (strong_count s h)" "drop_value (VRc h) t = s"
     "represented (rel_rc R) (shared_value (rel_rc R)) t (shared_places F) (VRc h) x"
     "compatible (shared_places F) (shared_places F)" "clone_frame s t"
@@ -203,11 +203,11 @@ proof -
   have lt: "h < length (heap_cells s)" and nth: "heap_cells s ! h = RcValue (Suc n) v"
     using cell by (auto split: if_splits)
   let ?t = "s\<lparr>heap_cells := (heap_cells s)[h := RcValue (Suc (Suc n)) v]\<rparr>"
-  have run: "runs (\<lambda>k. clone_val k (VRc h)) s (VRc h) ?t"
-    by (rule runs_shift) (simp add: retain_rc_def cell del: at_nat.simps)
+  have run: "exec (\<lambda>k. clone_val k (VRc h)) s (VRc h) ?t"
+    by (rule exec_shift) (simp add: retain_rc_def cell del: at_nat.simps)
   have new: "at_nat (heap_cells ?t) h = Some (RcValue (Suc (Suc n)) v)" by (simp add: lt)
   have drop: "drop_value (VRc h) ?t = s" by (simp add: drop_rc_shared[OF new] nth[symmetric])
-  have cf: "clone_frame s ?t" by (rule runs_clone_frame[OF run])
+  have cf: "clone_frame s ?t" by (rule exec_clone_frame[OF run])
   have r: "rel_rc R ?t F (VRc h) x" by (rule clone_transport[OF wf_rel_pointer[OF wf] rep cf])
   show thesis by (rule that[OF run _ drop fixed_accessI(2)[OF wf_rel_pointer[OF wf] r]
       sharing_is_allowed cf]) (simp_all add: strong_count_def lt nth)
@@ -215,14 +215,14 @@ qed
 
 theorem clone_owned:
   assumes wf: "wf_rel R" and cl: "clone_rel R fresh_clone" and r: "R s F v x"
-  obtains w t G where "runs (\<lambda>k. clone_val k v) s w t"
+  obtains w t G where "exec (\<lambda>k. clone_val k v) s w t"
     "represented R (owned_value R) t (own_places F) v x"
     "represented R (owned_value R) t (own_places G) w x"
     "compatible (own_places F) (own_places G)" "G \<subseteq> fresh_heap s" "clone_frame s t"
 proof -
-  obtain w t G where run: "runs (\<lambda>k. clone_val k v) s w t" and out: "R t G w x"
+  obtain w t G where run: "exec (\<lambda>k. clone_val k v) s w t" and out: "R t G w x"
     and fresh: "G \<subseteq> fresh_heap s" by (rule clone_relD[OF cl r]) (simp add: fresh_clone_def)
-  have cf: "clone_frame s t" by (rule runs_clone_frame[OF run])
+  have cf: "clone_frame s t" by (rule exec_clone_frame[OF run])
   have sep: "separated G F" by (rule fresh_separated[OF fresh wf_valid[OF wf r]])
   show thesis by (rule that[OF run fixed_accessI(1)[OF wf clone_transport[OF wf r cf]]
         fixed_accessI(1)[OF wf out] _ fresh cf])
@@ -234,7 +234,7 @@ theorem clone_nested_rc:
     and cell: "at_nat (heap_cells s) b = Some (BoxValue (VRc h))"
     and sep: "separated {heap_root b} F"
   defines "j \<equiv> length (heap_cells s)"
-  obtains u where "runs (\<lambda>k. clone_val k (VBox b)) s (VBox j) u"
+  obtains u where "exec (\<lambda>k. clone_val k (VBox b)) s (VBox j) u"
     "represented (rel_box (rel_rc R)) (box_access (rel_rc R) (shared_value (rel_rc R)))
         u (rooted (heap_root b) (shared_places F)) (VBox b) x"
     "represented (rel_box (rel_rc R)) (box_access (rel_rc R) (shared_value (rel_rc R)))
@@ -243,23 +243,23 @@ theorem clone_nested_rc:
     "b \<noteq> j" "strong_count u h = Suc (strong_count s h)"
 proof -
   have wf': "wf_rel (rel_rc R)" by (rule wf_rel_pointer[OF wf])
-  obtain t where run: "runs (\<lambda>k. clone_val k (VRc h)) s (VRc h) t"
+  obtain t where run: "exec (\<lambda>k. clone_val k (VRc h)) s (VRc h) t"
     and count: "strong_count t h = Suc (strong_count s h)"
     and inner: "represented (rel_rc R) (shared_value (rel_rc R)) t (shared_places F) (VRc h) x"
     and len: "length (heap_cells t) = length (heap_cells s)"
     by (rule clone_rc_owner[OF wf r]) assumption+
   let ?u = "t\<lparr>heap_cells := heap_cells t @ [BoxValue (VRc h)]\<rparr>"
-  have read: "runs (\<lambda>_. read_place (heap_root b)) s (VRc h) s"
-    by (simp only: runs_const, rule read_heap_root[OF cell], simp)
-  have alloc: "runs (\<lambda>_. alloc_heap (BoxValue (VRc h))) t j ?u" by (simp add: alloc_heap_def len j_def)
-  have cloned: "runs (\<lambda>k. clone_val k (VBox b)) s (VBox j) ?u"
-    apply (rule runs_shift) unfolding clone_val.simps rval.case
-    by (rule runs_bind[OF read], rule runs_bind[OF run], rule runs_bind[OF alloc], rule runs_pure)
+  have read: "exec (\<lambda>_. read_place (heap_root b)) s (VRc h) s"
+    by (simp only: exec_const, rule read_heap_root[OF cell], simp)
+  have alloc: "exec (\<lambda>_. alloc_heap (BoxValue (VRc h))) t j ?u" by (simp add: alloc_heap_def len j_def)
+  have cloned: "exec (\<lambda>k. clone_val k (VBox b)) s (VBox j) ?u"
+    apply (rule exec_shift) unfolding clone_val.simps rval.case
+    by (rule exec_bind[OF read], rule exec_bind[OF run], rule exec_bind[OF alloc], rule exec_pure)
   have before: "located (rel_rc R) (shared_value (rel_rc R)) s (heap_root b) (shared_places F) (VRc h) x"
     by (simp add: located_def sep fixed_accessI(2)[OF wf' r] observes_heap_root cell del: at_nat.simps)
   have mode: "strong_count s b = 0" by (simp add: strong_count_def cell del: at_nat.simps)
   note orig = represented_clone_frame[OF wf_rel_pointer[OF wf'] stable_box[OF wf' stable_fixed[OF wf']]
-     box_accessI[OF before mode] runs_clone_frame[OF cloned]]
+     box_accessI[OF before mode] exec_clone_frame[OF cloned]]
   note fresh = allocate_box[OF wf' stable_fixed[OF wf'] inner, unfolded len j_def[symmetric]]
   have bh: "b \<noteq> j" using cell by (auto simp: j_def split: if_splits)
   have hh: "h < length (heap_cells t)" using r by (auto simp: rc_iff len split: if_splits)

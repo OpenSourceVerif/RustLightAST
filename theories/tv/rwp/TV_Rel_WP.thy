@@ -7,7 +7,7 @@ text \<open>e is the value of the open HOL term. The initial store is frozen at 
 definition total_wp where "total_wp A Q s \<longleftrightarrow> reaches A s Q"
 definition rwp where "rwp e A Q s \<longleftrightarrow> total_wp A (Q s e) s"
 definition rel_hoare where
- "rel_hoare P e A Q \<longleftrightarrow> (\<forall>s. P s \<longrightarrow> (\<exists>v t. runs A s v t \<and> Q s e v t))"
+ "rel_hoare P e A Q \<longleftrightarrow> (\<forall>s. P s \<longrightarrow> (\<exists>v t. exec A s v t \<and> Q s e v t))"
 
 lemma rel_iff: "rel_hoare P e A Q \<longleftrightarrow> (\<forall>s. P s \<longrightarrow> rwp e A Q s)"
  unfolding rel_hoare_def rwp_def total_wp_def reaches_def by simp
@@ -119,6 +119,6 @@ proof -
     using args unfolding eval_call_def by assumption
 qed
 lemma all_exec:
-  "(\<And>k. execute (A k) s = (ResVal v,t)) \<Longrightarrow> Q v t \<Longrightarrow> reaches A s Q"
-  unfolding reaches_def runs_def by blast
+  "(\<And>k. run (A k) s = (ResVal v,t)) \<Longrightarrow> Q v t \<Longrightarrow> reaches A s Q"
+  unfolding reaches_def exec_def by blast
 end

@@ -8,7 +8,7 @@ text \<open>Use the three concrete theorems to obtain explicit, quantifier-free
 lemma inc_concrete:
   assumes "0 \<le> a" "a < high_int U32"
   obtains t where
-    "runs (\<lambda>k. eval_call k entry_env [entry_id ''inc''] [VInt U32 a]) s (VInt U32 (a + 1)) t"
+    "exec (\<lambda>k. eval_call k entry_env [entry_id ''inc''] [VInt U32 a]) s (VInt U32 (a + 1)) t"
     "heap_cells t = heap_cells s" "stack_agrees_on {..<length (stack_slots s)} s t"
 proof -
   have ref: "fn_refinement entry_env [entry_id ''inc''] successor (value_spec succ_domain)"
@@ -22,7 +22,7 @@ qed
 lemma bump_concrete:
   assumes "0 \<le> a" "a < high_int U32" "i < length (stack_slots s)" "stack_slots s ! i = StackValue (VInt U32 a)"
   obtains t where
-    "runs (\<lambda>k. eval_call k entry_env [entry_id ''bump''] [VRef Mut (Place (StackSlot i) [])]) s VUnit t"
+    "exec (\<lambda>k. eval_call k entry_env [entry_id ''bump''] [VRef Mut (Place (StackSlot i) [])]) s VUnit t"
     "stack_slots t ! i = StackValue (VInt U32 (a+1))" "i < length (stack_slots t)"
     "heap_cells t = heap_cells s" "stack_agrees_on ({..<length (stack_slots s)} - {i}) s t"
 proof -
@@ -38,7 +38,7 @@ qed
 lemma count_concrete:
   assumes "0 \<le> a" "a \<le> high_int U32"
   obtains t where
-    "runs (\<lambda>k. eval_call k entry_env [entry_id ''count''] [VInt U32 a]) s (VInt U32 1) t"
+    "exec (\<lambda>k. eval_call k entry_env [entry_id ''count''] [VInt U32 a]) s (VInt U32 1) t"
     "heap_cells t = heap_cells s" "stack_agrees_on {..<length (stack_slots s)} s t"
 proof -
   have ref: "fn_refinement entry_env [entry_id ''count''] (\<lambda>_. 1) (value_spec u32_domain)"
@@ -157,7 +157,7 @@ lemma shared_resource_pair:
 lemma field_call:
   assumes "observes s p = ResVal (uint x)" "succ_domain x"
     "\<not> overlaps p q" "observes s q = ResVal w" "writable s p"
-  obtains t where "runs (\<lambda>k. eval_call k entry_env [entry_id ''bump''] [VRef Mut p]) s VUnit t"
+  obtains t where "exec (\<lambda>k. eval_call k entry_env [entry_id ''bump''] [VRef Mut p]) s VUnit t"
     "observes t p = ResVal (uint (x+1))" "observes t q = ResVal w"
 proof -
   have ref: "fn_refinement entry_env [entry_id ''bump''] successor (place_spec succ_domain)"
@@ -166,7 +166,7 @@ proof -
     using assms(1,2,5) by (auto simp: place_calls_def observes_read[symmetric])
   have pre: "fn_pre (place_spec succ_domain) x [VRef Mut p] s"
     using call assms by (auto simp: place_calls_def fn_pre_def place_spec_def)
-  obtain v t where run: "runs (\<lambda>k. eval_call k entry_env [entry_id ''bump''] [VRef Mut p]) s v t"
+  obtain v t where run: "exec (\<lambda>k. eval_call k entry_env [entry_id ''bump''] [VRef Mut p]) s v t"
     and post: "fn_post (place_spec succ_domain) x (successor x) [VRef Mut p] s v t"
     using fn_refinementD[OF ref pre] unfolding reaches_def by blast
   have out: "v = VUnit" "observes t p = ResVal (uint (x+1))" "writes_only p s t"

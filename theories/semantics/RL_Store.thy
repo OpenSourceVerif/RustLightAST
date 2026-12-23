@@ -28,7 +28,7 @@ record memory =
 definition empty_memory :: memory where
   "empty_memory = \<lparr>stack_slots = [], heap_cells = []\<rparr>"
 
-datatype 'a action = Action (execute: "memory \<Rightarrow> ('a outcome \<times> memory)")
+datatype 'a action = Action (run: "memory \<Rightarrow> ('a outcome \<times> memory)")
 
 definition emit :: "'a outcome \<Rightarrow> 'a action" where "emit r = Action (Pair r)"
 definition pure_v :: "'a \<Rightarrow> 'a action" where "pure_v x = emit (ResVal x)"
@@ -36,8 +36,8 @@ fun require_v :: "'a option \<Rightarrow> 'a action" where
   "require_v None = emit ResStuck" | "require_v (Some v) = pure_v v"
 
 definition bind_v :: "'a action \<Rightarrow> ('a \<Rightarrow> 'b action) \<Rightarrow> 'b action" where
-  "bind_v a f = Action (\<lambda>s. case execute a s of (r,s') \<Rightarrow>
-    (case r of ResVal x \<Rightarrow> execute (f x) s' | ResReturn v \<Rightarrow> (ResReturn v,s')
+  "bind_v a f = Action (\<lambda>s. case run a s of (r,s') \<Rightarrow>
+    (case r of ResVal x \<Rightarrow> run (f x) s' | ResReturn v \<Rightarrow> (ResReturn v,s')
      | ResBreak \<Rightarrow> (ResBreak,s') | ResContinue \<Rightarrow> (ResContinue,s')
      | ResPanic \<Rightarrow> (ResPanic,s') | ResStuck \<Rightarrow> (ResStuck,s') | ResTimeout \<Rightarrow> (ResTimeout,s')))"
 
@@ -151,7 +151,7 @@ fun writable :: "memory \<Rightarrow> place \<Rightarrow> bool" where
     (writable_root s a \<and> Option.bind (root_value s a) (project_value ps) \<noteq> None)"
 
 fun peek_place :: "place \<Rightarrow> rval action" where
-  "peek_place (Place a path) = Action (\<lambda>s. execute (require_v
+  "peek_place (Place a path) = Action (\<lambda>s. run (require_v
       (Option.bind (root_value s a) (project_value path))) s)"
 
 definition read_place :: "place \<Rightarrow> rval action" where
@@ -201,7 +201,7 @@ text \<open>Equality of actions observes both the outcome and the final memory,
   including executions that leave a computation early.\<close>
 
 lemma action_ext:
-  assumes "\<And>s. execute a s = execute b s"
+  assumes "\<And>s. run a s = run b s"
   shows "a = b"
   using assms by (cases a; cases b) (simp add: fun_eq_iff)
 

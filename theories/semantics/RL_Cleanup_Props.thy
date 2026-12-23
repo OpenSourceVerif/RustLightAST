@@ -75,32 +75,32 @@ lemma moved_cleanup:
 
 lemma dead_heap_access:
   assumes d: "at_nat (heap_cells s) h = Some HeapDead"
-  shows "execute (read_place (Place (HeapCell h) fs)) s = (ResStuck,s)"
-    "execute (write_place (Place (HeapCell h) fs) x) s = (ResStuck,s)"
-    "execute (move_place (Place (HeapCell h) fs)) s = (ResStuck,s)"
-    "execute (clone_val (Suc k) (VRc h)) s = (ResStuck,s)"
+  shows "run (read_place (Place (HeapCell h) fs)) s = (ResStuck,s)"
+    "run (write_place (Place (HeapCell h) fs) x) s = (ResStuck,s)"
+    "run (move_place (Place (HeapCell h) fs)) s = (ResStuck,s)"
+    "run (clone_val (Suc k) (VRc h)) s = (ResStuck,s)"
   by (simp_all add: d read_place_def move_place_def bind_v_def emit_def retain_rc_def del: at_nat.simps)
 
 lemma rc_read_only:
   assumes cell: "at_nat (heap_cells s) h = Some (RcValue n v)"
   shows "\<not> writable s (Place (HeapCell h) fs)"
-    "execute (write_place (Place (HeapCell h) fs) x) s = (ResStuck,s)"
-    "execute (assign_place (Place (HeapCell h) fs) x) s = (ResStuck,s)"
-    "execute (move_place (Place (HeapCell h) fs)) s = (ResStuck,s)"
+    "run (write_place (Place (HeapCell h) fs) x) s = (ResStuck,s)"
+    "run (assign_place (Place (HeapCell h) fs) x) s = (ResStuck,s)"
+    "run (move_place (Place (HeapCell h) fs)) s = (ResStuck,s)"
 proof -
   have no: "\<not> writable s (Place (HeapCell h) fs)"
     by (cases n) (simp_all add: cell strong_count_def del: at_nat.simps)
   show "\<not> writable s (Place (HeapCell h) fs)" by (rule no)
-  show "execute (write_place (Place (HeapCell h) fs) x) s = (ResStuck,s)" by (rule write_denied[OF no])
-  show "execute (assign_place (Place (HeapCell h) fs) x) s = (ResStuck,s)"
+  show "run (write_place (Place (HeapCell h) fs) x) s = (ResStuck,s)" by (rule write_denied[OF no])
+  show "run (assign_place (Place (HeapCell h) fs) x) s = (ResStuck,s)"
     by (simp only: assign_place_def action.sel no if_False)
-  show "execute (move_place (Place (HeapCell h) fs)) s = (ResStuck,s)"
+  show "run (move_place (Place (HeapCell h) fs)) s = (ResStuck,s)"
     by (rule move_denied[OF disjI2[OF no]])
 qed
 
 lemma clone_rc_increments:
   assumes cell: "at_nat (heap_cells s) h = Some (RcValue (Suc n) v)"
-      and run: "execute (clone_val (Suc k) (VRc h)) s = (ResVal w,t)"
+      and run: "run (clone_val (Suc k) (VRc h)) s = (ResVal w,t)"
   shows "w = VRc h \<and> stack_slots t = stack_slots s \<and>
     heap_cells t = (heap_cells s)[h := RcValue (Suc (Suc n)) v] \<and>
     root_value t (HeapCell h) = root_value s (HeapCell h) \<and>
@@ -154,7 +154,7 @@ lemma cleanup_retired[simp]:
     min_def del: fold_replicate)
 
 lemma cleanup_returned:
-  "execute (eval_call k ge p xs) s = (ResVal v,t) \<Longrightarrow>
+  "run (eval_call k ge p xs) s = (ResVal v,t) \<Longrightarrow>
     cleanup_from (length (stack_slots s)) t = t"
   by (auto dest!: successful_call)
 
@@ -314,7 +314,7 @@ lemma drop_frame:
   by (simp add: c)
 
 lemma move_then_cleanup:
-  assumes "execute (move_place (Place (StackSlot i) [])) s = (ResVal v,t)"
+  assumes "run (move_place (Place (StackSlot i) [])) s = (ResVal v,t)"
   shows "cleanup_slot i t = retire_slot i t \<and> heap_cells (cleanup_slot i t) = heap_cells s"
 proof (cases "at_nat (stack_slots s) i")
   case None with assms show ?thesis

@@ -82,7 +82,7 @@ fun make_ctor :: "genv \<Rightarrow> path_id \<Rightarrow> rval list \<Rightarro
      if length xs = length (field_types fs) then pure_v (VCtor adt (last p) xs) else emit ResStuck | _ \<Rightarrow> emit ResStuck)"
 
 definition catch_return :: "rval action \<Rightarrow> rval action" where
-  "catch_return a = Action (\<lambda>s. case execute a s of (ResReturn v,s') \<Rightarrow> (ResVal v,s')
+  "catch_return a = Action (\<lambda>s. case run a s of (ResReturn v,s') \<Rightarrow> (ResVal v,s')
                                           | (ResBreak,t) \<Rightarrow> (ResStuck,t)
                                           | (ResContinue,t) \<Rightarrow> (ResStuck,t)
                                           | other \<Rightarrow> other)"
@@ -93,7 +93,7 @@ text \<open>Normal return retains the final contents of caller slots, including
   timeout and stuck do not model unwinding.\<close>
 
 definition finish_call :: "rval action \<Rightarrow> rval action" where
-  "finish_call a = Action (\<lambda>s. case execute a s of
+  "finish_call a = Action (\<lambda>s. case run a s of
        (ResVal v,t) \<Rightarrow> (ResVal v,cleanup_from (length (stack_slots s)) t)
      | other \<Rightarrow> other)"
 
@@ -142,10 +142,10 @@ definition eval_arms_step :: "nat \<Rightarrow> evaluator \<Rightarrow> genv \<R
          | _ \<Rightarrow> emit ResStuck } }))"
 
 definition run_loop_body :: "rval action \<Rightarrow> rval action \<Rightarrow> rval action" where
-  "run_loop_body body again = Action (\<lambda>s. case execute body s of
+  "run_loop_body body again = Action (\<lambda>s. case run body s of
        (ResBreak,t) \<Rightarrow> (ResVal VUnit,t)
-     | (ResContinue,t) \<Rightarrow> execute again t
-     | (ResVal VUnit,t) \<Rightarrow> execute again t
+     | (ResContinue,t) \<Rightarrow> run again t
+     | (ResVal VUnit,t) \<Rightarrow> run again t
      | (ResVal _,t) \<Rightarrow> (ResStuck,t)
      | other \<Rightarrow> other)"
 

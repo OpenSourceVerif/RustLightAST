@@ -34,7 +34,7 @@ definition diff_results :: "integer list \<Rightarrow> integer list list \<Right
      typed \<leftarrow> elaborate_crate ge resolved;
      let runtime = linked_genv typed;
      ty_map_options (\<lambda>name. do { n \<leftarrow> lookup_symbol (symbols runtime) (import_octets name);
-       Some (observe (fst (execute (eval_call 2048 runtime [n] []) empty_memory))) }) names }"
+       Some (observe (fst (run (eval_call 2048 runtime [n] []) empty_memory))) }) names }"
 
 text \<open>The white-box interface reports expression types in source preorder,
   alongside let binders and explicit function boundaries.\<close>

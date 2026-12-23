@@ -39,13 +39,13 @@ lemma wf_rel_fn: "wf_rel (rel_fn ge R T P E)"
 lemma apply_fn:
   assumes rep: "rel_fn ge R T P E s F v f" and ptr: "observes s p = ResVal v"
     and arg: "R s G w x" and pre: "P s F p G w x"
-  obtains y t H where "runs (apply_at ge p v w) s y t"
+  obtains y t H where "exec (apply_at ge p v w) s y t"
     "T t H y (f x)" "E s G w t H y" "mem_extends s t"
     "agrees_on (insert p F) s t" "rel_fn ge R T P E t F v f"
 proof -
   obtain B where b: "B s F v" and call: "fn_body ge R T P E B F v f"
     using rep by (auto simp: rel_fn_def)
-  obtain y t H where run: "runs (apply_at ge p v w) s y t" and ext: "mem_extends s t"
+  obtain y t H where run: "exec (apply_at ge p v w) s y t" and ext: "mem_extends s t"
     and agr: "agrees_on (insert p F) s t" and out: "T t H y (f x)" "E s G w t H y"
     using call b ptr arg pre unfolding fn_body_def reaches_def by blast
   show thesis apply (rule that[OF run out ext agr])
@@ -110,12 +110,12 @@ abbreviation through where
 lemma rc_target:
   assumes ptr: "observes s q = ResVal (VRc h)" and obj: "observes s (heap_root h) = ResVal v"
     and fn: "is_function v"
-  shows "runs (\<lambda>k. callable_place k q) s (heap_root h,v) s"
+  shows "exec (\<lambda>k. callable_place k q) s (heap_root h,v) s"
 proof -
   have none: "pointer_place v = None" using fn by (cases v) auto
   show ?thesis
-    by (rule runs_shift, rule runs_shift)
-       (simp add: runs_def bind_v_def pure_v_def emit_def none
+    by (rule exec_shift, rule exec_shift)
+       (simp add: exec_def bind_v_def pure_v_def emit_def none
          ptr[unfolded observes_read] obj[unfolded observes_read])
 qed
 
@@ -129,20 +129,20 @@ lemma call_shared_fn:
   assumes r: "rel_rc (rel_fn ge R T P E) s K (VRc h) f"
     and ptr: "observes s q = ResVal (VRc h)" and arg: "R s G w x"
     and pre: "\<And>F. K = insert (heap_root h) F \<Longrightarrow> P s F (heap_root h) G w x"
-  obtains y t H where "runs (through ge q w) s y t"
+  obtains y t H where "exec (through ge q w) s y t"
     "T t H y (f x)" "E s G w t H y" "mem_extends s t"
     "agrees_on K s t" "rel_rc (rel_fn ge R T P E) t K (VRc h) f"
 proof -
   obtain F v where k: "K = insert (heap_root h) F" and obj: "observes s (heap_root h) = ResVal v"
     and fn: "rel_fn ge R T P E s F v f" by (rule rc_functionE[OF r]) assumption+
-  have get: "runs (\<lambda>k. callable_place k q) s (heap_root h,v) s"
+  have get: "exec (\<lambda>k. callable_place k q) s (heap_root h,v) s"
     by (rule rc_target[OF ptr obj]) (use fn in \<open>simp add: rel_fn_def\<close>)
-  obtain y t H where run: "runs (apply_at ge (heap_root h) v w) s y t"
+  obtain y t H where run: "exec (apply_at ge (heap_root h) v w) s y t"
     and out: "T t H y (f x)" "E s G w t H y" and ext: "mem_extends s t"
     and agr: "agrees_on K s t" unfolding k by (rule apply_fn[OF fn obj arg pre[OF k]]) assumption+
   show thesis
     apply (rule that[OF _ out ext agr])
-     apply (rule runs_bind[OF get], simp only: fst_conv snd_conv run)
+     apply (rule exec_bind[OF get], simp only: fst_conv snd_conv run)
     apply (rule wf_frame[OF wf_rel_pointer[OF wf_rel_fn]])
       apply (rule r)
      apply (rule agr)

@@ -28,11 +28,11 @@ lemma reject_failures:
  "\<not> rwp e (\<lambda>_. emit ResStuck) Q s"
  by (simp_all add: rwp_def total_wp_def reaches_def emit_def)
 lemma rwp_unique:
- "runs A s v t \<Longrightarrow> runs A s w u \<Longrightarrow> v=w \<and> t=u"
+ "exec A s v t \<Longrightarrow> exec A s w u \<Longrightarrow> v=w \<and> t=u"
 proof -
- assume a: "runs A s v t" and b: "runs A s w u"
- obtain m n where f: "\<forall>k\<ge>m. execute (A k) s = (ResVal v,t)"
-    and g: "\<forall>k\<ge>n. execute (A k) s = (ResVal w,u)" using a b unfolding runs_def by blast
+ assume a: "exec A s v t" and b: "exec A s w u"
+ obtain m n where f: "\<forall>k\<ge>m. run (A k) s = (ResVal v,t)"
+    and g: "\<forall>k\<ge>n. run (A k) s = (ResVal w,u)" using a b unfolding exec_def by blast
  show ?thesis using spec[OF f, of "max m n"] spec[OF g, of "max m n"] by simp
 qed
 lemma reject_swapped:
@@ -42,12 +42,12 @@ proof -
  have good: "rwp (if b then x else y) (\<lambda>k. eval_expr k ge fr (branch_b b x y)) post_b s"
    by (rule weakest[OF if_rel]) simp
  let ?A = "\<lambda>k. eval_expr k ge fr (branch_b b x y)"
- have g: "runs ?A s (VBool (if b then x else y)) s"
+ have g: "exec ?A s (VBool (if b then x else y)) s"
    using good by (simp add: rwp_def total_wp_def reaches_def)
  show ?thesis
  proof
    assume bad: "rwp (if b then y else x) ?A post_b s"
-   have h: "runs ?A s (VBool (if b then y else x)) s"
+   have h: "exec ?A s (VBool (if b then y else x)) s"
      using bad by (simp add: rwp_def total_wp_def reaches_def)
    show False using rwp_unique[OF g h] assms by (cases b) auto
  qed

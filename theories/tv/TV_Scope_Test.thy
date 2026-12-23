@@ -26,7 +26,7 @@ definition stmt_prefix where
     n \<leftarrow> lookup_symbol (symbols g) (source_bytes ''demo'');
     ctx \<leftarrow> linked_context g [n];
     case ctx of (env,m,FnDecl _ _ _ (Body ss tail)) \<Rightarrow>
-      Some (execute (foldl (\<lambda>acc st. do { fr \<leftarrow> acc; eval_stmt 64 env fr st })
+      Some (run (foldl (\<lambda>acc st. do { fr \<leftarrow> acc; eval_stmt 64 env fr st })
          (pure_v empty_frame) (take k ss)) empty_memory) })"
 
 lemma field_borrow_boundary:

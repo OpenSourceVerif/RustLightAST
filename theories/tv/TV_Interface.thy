@@ -15,12 +15,12 @@ definition interface where
 theorem interface_iff:
   "validates_entry ge p C f (interface C I Out E) \<longleftrightarrow>
    (\<forall>vs s. C vs s \<longrightarrow> (\<exists>x. I x vs s)) \<and>
-   (\<forall>vs s. C vs s \<longrightarrow> (\<exists>v t. runs (\<lambda>k. eval_call k ge p vs) s v t \<and>
+   (\<forall>vs s. C vs s \<longrightarrow> (\<exists>v t. exec (\<lambda>k. eval_call k ge p vs) s v t \<and>
       (\<forall>x. I x vs s \<longrightarrow> Out (f x) vs s v t \<and> E x vs s v t)))"
 proof
   assume a: "validates_entry ge p C f (interface C I Out E)"
   show "(\<forall>vs s. C vs s \<longrightarrow> (\<exists>x. I x vs s)) \<and>
-   (\<forall>vs s. C vs s \<longrightarrow> (\<exists>v t. runs (\<lambda>k. eval_call k ge p vs) s v t \<and>
+   (\<forall>vs s. C vs s \<longrightarrow> (\<exists>v t. exec (\<lambda>k. eval_call k ge p vs) s v t \<and>
       (\<forall>x. I x vs s \<longrightarrow> Out (f x) vs s v t \<and> E x vs s v t)))"
   proof (intro conjI allI impI)
     fix vs s assume c: "C vs s"
@@ -28,7 +28,7 @@ proof
       by (auto simp: fn_pre_def interface_def)
   next
     fix vs s assume c: "C vs s"
-    show "\<exists>v t. runs (\<lambda>k. eval_call k ge p vs) s v t \<and>
+    show "\<exists>v t. exec (\<lambda>k. eval_call k ge p vs) s v t \<and>
       (\<forall>x. I x vs s \<longrightarrow> Out (f x) vs s v t \<and> E x vs s v t)"
       apply (rule validated_all_interpretations[OF a c])
       subgoal for v t by (rule exI[of _ v], rule exI[of _ t]) (auto simp: fn_pre_def interface_def c)
@@ -36,7 +36,7 @@ proof
   qed
 next
   show "(\<forall>vs s. C vs s \<longrightarrow> (\<exists>x. I x vs s)) \<and>
-   (\<forall>vs s. C vs s \<longrightarrow> (\<exists>v t. runs (\<lambda>k. eval_call k ge p vs) s v t \<and>
+   (\<forall>vs s. C vs s \<longrightarrow> (\<exists>v t. exec (\<lambda>k. eval_call k ge p vs) s v t \<and>
       (\<forall>x. I x vs s \<longrightarrow> Out (f x) vs s v t \<and> E x vs s v t))) \<Longrightarrow>
    validates_entry ge p C f (interface C I Out E)"
     unfolding validates_entry_def target_covered_def fn_pre_def fn_refinement_def
@@ -73,7 +73,7 @@ theorem update_and_return:
     and sep: "separated {p} (dependencies W)" "separated {p} (dependencies Z)"
     and frame: "resource_ok s Z"
     and avoid: "\<And>h fs. Place (HeapCell h) fs \<in> insert p (dependencies W \<union> dependencies Z) \<Longrightarrow> h \<notin> U"
-  obtains t where "execute (assign_place p v) s = (ResVal (),t)"
+  obtains t where "run (assign_place p v) s = (ResVal (),t)"
     "writeback R A y [VRef Mut p] s VUnit t" "preserved Z s t"
     "located R A t p W v y" "resource_ok t (rooted p W)"
 proof -
@@ -81,7 +81,7 @@ proof -
   have all: "agrees_on (insert p (dependencies W \<union> dependencies Z)) s (drop_value z s)"
     by (rule drop_agrees[OF own avoid])
   have keep: "agrees_on (insert p (dependencies W)) s (drop_value z s)" using all by simp
-  obtain t where wr: "execute (assign_place p v) s = (ResVal (),t)"
+  obtain t where wr: "run (assign_place p v) s = (ResVal (),t)"
     and r: "located R A t p W v y" and eff: "writes_only p (drop_value z s) t"
     by (rule assign_located[OF wf old mode rhs sep(1) keep]) assumption+
   have valid: "resource_ok (drop_value z s) Z" by (rule resource_frame[OF frame]) (use all in simp)
@@ -126,7 +126,7 @@ theorem checked_instance_contract:
      (\<lambda>ty a. method_contract ge tr ty n ts (C ty) (f a) (I ty a) (Out ty a) (E ty a))"
     and inst: "ty \<in> D" and c: "C ty vs s"
   obtains a v t where "represents ty a" "laws a" "\<exists>x. I ty a x vs s"
-    "runs (\<lambda>k. invoke_method k (eval_fuel k) ge tr ty n ts vs) s v t"
+    "exec (\<lambda>k. invoke_method k (eval_fuel k) ge tr ty n ts vs) s v t"
     "\<And>x. I ty a x vs s \<Longrightarrow> Out ty a (f a x) vs s v t \<and> E ty a x vs s v t"
 proof -
   obtain a where a: "represents ty a" "laws a"

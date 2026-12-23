@@ -7,7 +7,7 @@ section \<open>Capabilities for a particular representation\<close>
 definition copy_spec where
   "copy_spec ge ty R \<longleftrightarrow> copy_ty ge ty \<and>
     (\<forall>s F p a. rel_at R s F p a \<longrightarrow> (\<exists>v G.
-      execute (read_or_move ge ty p) s = (ResVal v,s) \<and> R s G v a \<and> F = insert p G))"
+      run (read_or_move ge ty p) s = (ResVal v,s) \<and> R s G v a \<and> F = insert p G))"
 
 lemma copy_spec_iff: "copy_spec ge ty R \<longleftrightarrow> copy_ty ge ty"
   unfolding copy_spec_def by (meson copy_at)
@@ -30,7 +30,7 @@ lemma primitive_comparisons:
 
 definition partial_clone where
   "partial_clone R E \<longleftrightarrow> (\<forall>s F v a k r t. R s F v a \<longrightarrow>
-     execute (clone_val k v) s = (r,t) \<longrightarrow>
+     run (clone_val k v) s = (r,t) \<longrightarrow>
      safe_outcome (\<lambda>w u. \<exists>G. R u G w a \<and> E s F G) r t)"
 
 lemma total_clone_partial:
@@ -78,7 +78,7 @@ theorem validated_dispatch:
     and inst: "i \<in> I" and call: "C i vs s"
   obtains a p x v t where "represents i a" "laws a" "select i = Some p"
     "function_context ge p \<noteq> None" "fn_pre (S i a) x vs s"
-    "runs (\<lambda>k. eval_call k ge p vs) s v t"
+    "exec (\<lambda>k. eval_call k ge p vs) s v t"
     "output_rel (S i a) (f a x) vs s v t" "effects (S i a) x vs s v t"
 proof -
   obtain a p where facts: "represents i a" "laws a" "select i = Some p"

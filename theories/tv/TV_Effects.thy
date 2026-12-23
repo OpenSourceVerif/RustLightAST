@@ -42,10 +42,10 @@ proof -
 qed
 
 lemma return_resources:
-  assumes call: "runs (\<lambda>k. eval_call k ge name xs) s v t"
+  assumes call: "exec (\<lambda>k. eval_call k ge name xs) s v t"
     and rep: "represented R A t W v x"
   shows "no_new_stack_dependency s (dependencies W)"
-  using call rep unfolding represented_def resource_ok_def by (blast dest: runsE intro: call_dependencies)
+  using call rep unfolding represented_def resource_ok_def by (blast dest: execE intro: call_dependencies)
 
 section \<open>Release of a retained handle and release of a moved-out Box\<close>
 
@@ -73,13 +73,13 @@ theorem take_box:
   assumes wf: "wf_rel R" "stable_resources A"
     and r: "represented (rel_box R) (box_access R A) s U (VBox h) x"
   obtains t W v where "U = rooted (heap_root h) W"
-    "execute (do { y \<leftarrow> move_place (heap_root h); discard (VBox h); pure_v y }) s = (ResVal v,t)"
+    "run (do { y \<leftarrow> move_place (heap_root h); discard (VBox h); pure_v y }) s = (ResVal v,t)"
     "at_nat (heap_cells t) h = Some HeapDead" "represented R A t W v x"
 proof -
   obtain W v where root: "U = rooted (heap_root h) W" and mode: "\<not> shared_root s (heap_root h)"
     and a: "located R A s (heap_root h) W v x"
     using r by (auto simp: represented_def box_access_def)
-  obtain u where mv: "execute (move_place (heap_root h)) s = (ResVal v,u)"
+  obtain u where mv: "run (move_place (heap_root h)) s = (ResVal v,u)"
     and out: "represented R A u W v x" by (rule move_located[OF wf a mode]) assumption+
   have cell: "at_nat (heap_cells s) h = Some (BoxValue v)" and intact: "intact v"
     using a mode by (auto simp: located_def observes_heap_root strong_count_def simp del: at_nat.simps)
@@ -108,7 +108,7 @@ abbreviation transferred_arg where
 
 lemma transfer_param:
   assumes ok: "intact x"
-  shows "execute (transfer g ty (arg_place s)) (parameter_memory g ty x s) =
+  shows "run (transfer g ty (arg_place s)) (parameter_memory g ty x s) =
      (ResVal x, transferred_arg g ty x s)"
   using ok by (cases ty; simp add: parameter_memory_def read_or_move_def move_place_def
     read_place_def bind_v_def emit_def pure_v_def nth_append list_update_append split: if_splits)
@@ -137,7 +137,7 @@ proof -
        (use r in \<open>simp add: represented_def resource_ok_def\<close>)
   show ?thesis
     apply (rule instance_bodyI[OF prepared], unfold run_body_def)
-    apply (rule reaches_catch, rule reaches_bind, rule reaches_from_run, rule var_parameter[OF ok])
+    apply (rule reaches_catch, rule reaches_bind, rule reaches_from_exec, rule var_parameter[OF ok])
     apply (simp only: Let_def enter_block.simps list.map concat.simps if_True simp_thms)
     apply (rule tv_block_nil, rule tv_var_transfer[where p="arg_place s"])
      apply simp

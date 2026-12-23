@@ -78,9 +78,9 @@ proof
     using inc_validated unfolding validates_entry_def by blast
   have bad: "fn_refinement entry_env ?p id ?S"
     using wrong unfolding validates_entry_def by blast
-  obtain k v t where run: "execute (eval_call k entry_env ?p [uint 0]) empty_memory = (ResVal v,t)"
+  obtain k v t where run: "run (eval_call k entry_env ?p [uint 0]) empty_memory = (ResVal v,t)"
     and post: "fn_post ?S 0 0 [uint 0] empty_memory v t"
-    using fn_refinementD[OF bad pre] unfolding reaches_def by (auto dest: runsE)
+    using fn_refinementD[OF bad pre] unfolding reaches_def by (auto dest: execE)
   from fn_refinement_observation[OF ref pre run] post show False
     by (simp add: fn_post_def value_spec_def successor_def)
 qed

@@ -4,59 +4,59 @@ begin
 
 section \<open>Combining terminating executions\<close>
 
-text \<open>A stable witness records the exact intermediate memory. Two sequential
-  witnesses can therefore use the larger of their two fuel thresholds.\<close>
+text \<open>run applies one action to memory. exec requires a normal value and
+  final memory that are stable for all sufficiently large fuel.\<close>
 
-definition runs where
-  "runs A s v t \<longleftrightarrow> (\<exists>n::nat. \<forall>k\<ge>n. execute (A k) s = (ResVal v,t))"
+definition exec where
+  "exec A s v t \<longleftrightarrow> (\<exists>n::nat. \<forall>k\<ge>n. run (A k) s = (ResVal v,t))"
 definition reaches where
-  "reaches A s Q \<longleftrightarrow> (\<exists>v t. runs A s v t \<and> Q v t)"
+  "reaches A s Q \<longleftrightarrow> (\<exists>v t. exec A s v t \<and> Q v t)"
 
-lemma runs_monoI:
-  assumes "execute (A n) s = (ResVal v,t)" "\<And>k. n \<le> k \<Longrightarrow> action_mono (A n) (A k)"
-  shows "runs A s v t"
-  using assms unfolding runs_def action_mono_def by (metis outcome.distinct)
-lemma runsE: "runs A s v t \<Longrightarrow> \<exists>k. execute (A k) s = (ResVal v,t)"
-  unfolding runs_def by blast
-lemma runs_const[simp]: "runs (\<lambda>_. a) s v t \<longleftrightarrow> execute a s = (ResVal v,t)"
-  unfolding runs_def by auto
-lemma runs_shift: "runs (\<lambda>k. A (Suc k)) s v t \<Longrightarrow> runs A s v t"
-  unfolding runs_def by (metis Suc_le_D Suc_le_mono)
-lemma runs_bind:
-  assumes "runs A s x t" "runs (\<lambda>k. f k x) t v u"
-  shows "runs (\<lambda>k. bind_v (A k) (f k)) s v u"
+lemma exec_monoI:
+  assumes "run (A n) s = (ResVal v,t)" "\<And>k. n \<le> k \<Longrightarrow> action_mono (A n) (A k)"
+  shows "exec A s v t"
+  using assms unfolding exec_def action_mono_def by (metis outcome.distinct)
+lemma execE: "exec A s v t \<Longrightarrow> \<exists>k. run (A k) s = (ResVal v,t)"
+  unfolding exec_def by blast
+lemma exec_const[simp]: "exec (\<lambda>_. a) s v t \<longleftrightarrow> run a s = (ResVal v,t)"
+  unfolding exec_def by auto
+lemma exec_shift: "exec (\<lambda>k. A (Suc k)) s v t \<Longrightarrow> exec A s v t"
+  unfolding exec_def by (metis Suc_le_D Suc_le_mono)
+lemma exec_bind:
+  assumes "exec A s x t" "exec (\<lambda>k. f k x) t v u"
+  shows "exec (\<lambda>k. bind_v (A k) (f k)) s v u"
 proof -
-  obtain m n where m: "\<And>k. m \<le> k \<Longrightarrow> execute (A k) s = (ResVal x,t)"
-    and n: "\<And>k. n \<le> k \<Longrightarrow> execute (f k x) t = (ResVal v,u)"
-    using assms unfolding runs_def by blast
-  show ?thesis unfolding runs_def
+  obtain m n where m: "\<And>k. m \<le> k \<Longrightarrow> run (A k) s = (ResVal x,t)"
+    and n: "\<And>k. n \<le> k \<Longrightarrow> run (f k x) t = (ResVal v,u)"
+    using assms unfolding exec_def by blast
+  show ?thesis unfolding exec_def
     by (intro exI[of _ "max m n"] allI impI) (simp add: bind_v_def m n le_max_iff_disj max.bounded_iff)
 qed
 
 lemma reaches_bind:
   "reaches A s (\<lambda>x t. reaches (\<lambda>k. f k x) t Q) \<Longrightarrow> reaches (\<lambda>k. bind_v (A k) (f k)) s Q"
-  unfolding reaches_def by (blast intro: runs_bind)
+  unfolding reaches_def by (blast intro: exec_bind)
 lemma reaches_shift: "reaches (\<lambda>k. A (Suc k)) s Q \<Longrightarrow> reaches A s Q"
-  unfolding reaches_def by (blast intro: runs_shift)
-lemma reaches_const: "execute act s = (ResVal v,t) \<Longrightarrow> Q v t \<Longrightarrow> reaches (\<lambda>_. act) s Q"
+  unfolding reaches_def by (blast intro: exec_shift)
+lemma reaches_const: "run act s = (ResVal v,t) \<Longrightarrow> Q v t \<Longrightarrow> reaches (\<lambda>_. act) s Q"
   unfolding reaches_def by auto
 lemma reaches_pure[simp]: "reaches (\<lambda>_. pure_v x) s Q \<longleftrightarrow> Q x s"
   by (simp add: reaches_def pure_v_def emit_def)
 lemma reaches_emit[simp]: "reaches (\<lambda>_. emit (ResVal x)) s Q \<longleftrightarrow> Q x s"
   by (simp add: reaches_def emit_def)
-lemma reaches_from_run: "runs A s v t \<Longrightarrow> Q v t \<Longrightarrow> reaches A s Q"
+lemma reaches_from_exec: "exec A s v t \<Longrightarrow> Q v t \<Longrightarrow> reaches A s Q"
   unfolding reaches_def by blast
 lemma reaches_weaken:
   "reaches A s P \<Longrightarrow> (\<And>x t. P x t \<Longrightarrow> Q x t) \<Longrightarrow> reaches A s Q"
   unfolding reaches_def by blast
 
-lemma runs_pure: "runs (\<lambda>_. pure_v v) s v s" by (simp add: pure_v_def emit_def)
-lemma runs_list_cons:
-  "runs (\<lambda>k. f k x) s v t \<Longrightarrow> runs (\<lambda>k. list_v (f k) xs) t vs u \<Longrightarrow>
-   runs (\<lambda>k. list_v (f k) (x#xs)) s (v#vs) u"
-  by (simp only: list_v.simps, erule runs_bind, erule runs_bind, rule runs_pure)
-lemma runs_clone_frame: "runs (\<lambda>k. clone_val k v) s w t \<Longrightarrow> clone_frame s t"
-  using clone_val_frame unfolding runs_def preserves_def by (metis order_refl snd_conv)
+lemma exec_pure: "exec (\<lambda>_. pure_v v) s v s" by (simp add: pure_v_def emit_def)
+lemma exec_list_cons:
+  "exec (\<lambda>k. f k x) s v t \<Longrightarrow> exec (\<lambda>k. list_v (f k) xs) t vs u \<Longrightarrow>
+   exec (\<lambda>k. list_v (f k) (x#xs)) s (v#vs) u"
+  by (simp only: list_v.simps, erule exec_bind, erule exec_bind, rule exec_pure)
+lemma exec_clone_frame: "exec (\<lambda>k. clone_val k v) s w t \<Longrightarrow> clone_frame s t"
+  using clone_val_frame unfolding exec_def preserves_def by (metis order_refl snd_conv)
 lemma clone_transport:
   "wf_rel R \<Longrightarrow> R s F v a \<Longrightarrow> clone_frame s t \<Longrightarrow> R t F v a"
   by (meson clone_agrees_places wf_frame wf_valid clone_frame_agrees valid_heap_def empty_iff)
@@ -71,7 +71,7 @@ type_synonym clone_effect = "memory \<Rightarrow> footprint \<Rightarrow> footpr
 
 definition clone_rel :: "'a value_rel \<Rightarrow> clone_effect \<Rightarrow> bool" where
   "clone_rel R E \<longleftrightarrow> (\<forall>s F v a. R s F v a \<longrightarrow> (\<exists>w t G.
-    runs (\<lambda>k. clone_val k v) s w t \<and> R t G w a \<and> E s F G))"
+    exec (\<lambda>k. clone_val k v) s w t \<and> R t G w a \<and> E s F G))"
 
 definition fresh_clone :: clone_effect where
   "fresh_clone s F G \<longleftrightarrow> G \<subseteq> fresh_heap s"
@@ -81,20 +81,20 @@ definition sharing_clone :: clone_effect where
 
 lemma clone_relD:
   assumes "clone_rel R E" "R s F v a"
-  obtains w t G where "runs (\<lambda>k. clone_val k v) s w t" "R t G w a" "E s F G"
+  obtains w t G where "exec (\<lambda>k. clone_val k v) s w t" "R t G w a" "E s F G"
   using assms unfolding clone_rel_def by blast
 
-lemma scalar_runs:
-  "runs (\<lambda>k. clone_val k VUnit) s VUnit s"
-  "runs (\<lambda>k. clone_val k (VBool a)) s (VBool a) s"
-  "runs (\<lambda>k. clone_val k (VInt tag b)) s (VInt tag b) s"
-  "runs (\<lambda>k. clone_val k (VRef Shared p)) s (VRef Shared p) s"
-  by (rule runs_shift, simp add: pure_v_def emit_def)+
+lemma scalar_exec:
+  "exec (\<lambda>k. clone_val k VUnit) s VUnit s"
+  "exec (\<lambda>k. clone_val k (VBool a)) s (VBool a) s"
+  "exec (\<lambda>k. clone_val k (VInt tag b)) s (VInt tag b) s"
+  "exec (\<lambda>k. clone_val k (VRef Shared p)) s (VRef Shared p) s"
+  by (rule exec_shift, simp add: pure_v_def emit_def)+
 
 lemma clone_scalars: "clone_rel rel_unit fresh_clone" "clone_rel rel_bool fresh_clone"
   "clone_rel (rel_int tag) fresh_clone"
   unfolding clone_rel_def rel_scalar_def fresh_clone_def
-  by (auto intro: scalar_runs)
+  by (auto intro: scalar_exec)
 
 lemma clone_rc_rel:
   assumes wf: "wf_rel R"
@@ -104,11 +104,11 @@ proof (unfold clone_rel_def, intro allI impI)
   then obtain h n x where v: "v = VRc h" and cell: "at_nat (heap_cells s) h = Some (RcValue (Suc n) x)"
     unfolding rc_iff by blast
   let ?t = "s\<lparr>heap_cells := (heap_cells s)[h := RcValue (Suc (Suc n)) x]\<rparr>"
-  have run: "runs (\<lambda>k. clone_val k v) s v ?t"
-    by (rule runs_shift) (simp add: v retain_rc_def cell del: at_nat.simps)
+  have run: "exec (\<lambda>k. clone_val k v) s v ?t"
+    by (rule exec_shift) (simp add: v retain_rc_def cell del: at_nat.simps)
   have "rel_rc R ?t F v a"
-    by (rule clone_transport[OF wf_rel_pointer[OF wf] rep runs_clone_frame[OF run]])
-  with run show "\<exists>w t G. runs (\<lambda>k. clone_val k v) s w t \<and> rel_rc R t G w a \<and> sharing_clone s F G"
+    by (rule clone_transport[OF wf_rel_pointer[OF wf] rep exec_clone_frame[OF run]])
+  with run show "\<exists>w t G. exec (\<lambda>k. clone_val k v) s w t \<and> rel_rc R t G w a \<and> sharing_clone s F G"
     unfolding sharing_clone_def by blast
 qed
 
@@ -116,11 +116,11 @@ lemma clone_shared:
   "wf_rel R \<Longrightarrow> clone_rel (rel_rc R) sharing_clone"
   "clone_rel (rel_shared_ref R) sharing_clone"
   apply (rule clone_rc_rel, assumption)
-  unfolding clone_rel_def sharing_clone_def rel_pointer_def by (blast intro: scalar_runs)
+  unfolding clone_rel_def sharing_clone_def rel_pointer_def by (blast intro: scalar_exec)
 
 lemma read_heap_root:
   "at_nat (heap_cells s) h = Some (BoxValue v) \<Longrightarrow> intact v \<Longrightarrow>
-   execute (read_place (heap_root h)) s = (ResVal v,s)"
+   run (read_place (heap_root h)) s = (ResVal v,s)"
   by (simp add: observes_read[symmetric] observes_heap_root)
 
 lemma clone_box_with:
@@ -133,22 +133,22 @@ proof (unfold clone_rel_def, intro allI impI)
   then obtain h x F where v: "v = VBox h" and H: "H = insert (heap_root h) F"
     and cell: "observes s (heap_root h) = ResVal x" and x: "R s F x a"
     unfolding box_iff by blast
-  obtain y t G where run: "runs (\<lambda>k. clone_val k x) s y t" and y: "R t G y a"
+  obtain y t G where run: "exec (\<lambda>k. clone_val k x) s y t" and y: "R t G y a"
     and effect: "E s F G" by (rule clone_relD[OF cl x])
   let ?j = "length (heap_cells t)"
   let ?u = "t\<lparr>heap_cells := heap_cells t @ [BoxValue y]\<rparr>"
-  have alloc: "runs (\<lambda>_. alloc_heap (BoxValue y)) t ?j ?u" by (simp add: alloc_heap_def)
-  have read: "runs (\<lambda>_. read_place (heap_root h)) s x s"
+  have alloc: "exec (\<lambda>_. alloc_heap (BoxValue y)) t ?j ?u" by (simp add: alloc_heap_def)
+  have read: "exec (\<lambda>_. read_place (heap_root h)) s x s"
     using cell by (simp add: observes_read)
-  have cloned: "runs (\<lambda>k. clone_val k v) s (VBox ?j) ?u"
-    apply (rule runs_shift) unfolding v clone_val.simps rval.case
-    by (rule runs_bind[OF read], rule runs_bind[OF run], rule runs_bind[OF alloc], rule runs_pure)
+  have cloned: "exec (\<lambda>k. clone_val k v) s (VBox ?j) ?u"
+    apply (rule exec_shift) unfolding v clone_val.simps rval.case
+    by (rule exec_bind[OF read], rule exec_bind[OF run], rule exec_bind[OF alloc], rule exec_pure)
   have y': "R ?u G y a" by (rule clone_transport[OF wf y]) (auto simp: clone_frame_def nth_append)
   have box: "rel_box R ?u (insert (heap_root ?j) G) (VBox ?j) a"
     unfolding box_iff using y' wf_intact[OF wf y] by (auto simp: observes_heap_root strong_count_def)
-  have "?j \<ge> length (heap_cells s)" using runs_clone_frame[OF run] by (auto simp: clone_frame_def nth_append)
+  have "?j \<ge> length (heap_cells s)" using exec_clone_frame[OF run] by (auto simp: clone_frame_def nth_append)
   then have "D s H (insert (heap_root ?j) G)" unfolding H by (rule lift[OF effect])
-  with cloned box show "\<exists>w t J. runs (\<lambda>k. clone_val k v) s w t \<and> rel_box R t J w a \<and> D s H J" by blast
+  with cloned box show "\<exists>w t J. exec (\<lambda>k. clone_val k v) s w t \<and> rel_box R t J w a \<and> D s H J" by blast
 qed
 
 lemma clone_box:
@@ -163,22 +163,22 @@ proof (unfold clone_rel_def, intro allI impI)
   fix s H v a assume "rel_pair R T s H v a"
   then obtain I J x y where v: "v = VTuple [x,y]" and H: "H = I \<union> J"
     and x: "R s I x (fst a)" and y: "T s J y (snd a)" unfolding rel_pair_def by blast
-  obtain x' t K where rx: "runs (\<lambda>k. clone_val k x) s x' t" and x': "R t K x' (fst a)"
+  obtain x' t K where rx: "exec (\<lambda>k. clone_val k x) s x' t" and x': "R t K x' (fst a)"
     and fx: "E s I K" by (rule clone_relD[OF cl(1) x])
-  have yt: "T t J y (snd a)" by (rule clone_transport[OF wf(2) y runs_clone_frame[OF rx]])
-  obtain y' u L where ry: "runs (\<lambda>k. clone_val k y) t y' u" and y': "T u L y' (snd a)"
+  have yt: "T t J y (snd a)" by (rule clone_transport[OF wf(2) y exec_clone_frame[OF rx]])
+  obtain y' u L where ry: "exec (\<lambda>k. clone_val k y) t y' u" and y': "T u L y' (snd a)"
     and fy: "D t J L" by (rule clone_relD[OF cl(2) yt])
-  have xu: "R u K x' (fst a)" by (rule clone_transport[OF wf(1) x' runs_clone_frame[OF ry]])
-  have effect: "B s H (K \<union> L)" unfolding H by (rule lift[OF fx runs_clone_frame[OF rx] fy])
+  have xu: "R u K x' (fst a)" by (rule clone_transport[OF wf(1) x' exec_clone_frame[OF ry]])
+  have effect: "B s H (K \<union> L)" unfolding H by (rule lift[OF fx exec_clone_frame[OF rx] fy])
   have tup: "rel_pair R T u (K \<union> L) (VTuple [x',y']) a"
     unfolding rel_pair_def using xu y' by blast
-  have run: "runs (\<lambda>k. clone_val k v) s (VTuple [x',y']) u"
-    apply (rule runs_shift) unfolding v clone_val.simps rval.case
-    apply (rule runs_bind)
-     apply (rule runs_list_cons[where f=clone_val, OF rx], rule runs_list_cons[where f=clone_val, OF ry])
-     apply (simp only: list_v.simps, rule runs_pure)
-    by (rule runs_pure)
-  from run effect tup show "\<exists>w t J. runs (\<lambda>k. clone_val k v) s w t \<and> rel_pair R T t J w a \<and> B s H J" by blast
+  have run: "exec (\<lambda>k. clone_val k v) s (VTuple [x',y']) u"
+    apply (rule exec_shift) unfolding v clone_val.simps rval.case
+    apply (rule exec_bind)
+     apply (rule exec_list_cons[where f=clone_val, OF rx], rule exec_list_cons[where f=clone_val, OF ry])
+     apply (simp only: list_v.simps, rule exec_pure)
+    by (rule exec_pure)
+  from run effect tup show "\<exists>w t J. exec (\<lambda>k. clone_val k v) s w t \<and> rel_pair R T t J w a \<and> B s H J" by blast
 qed
 
 lemma clone_pair:
@@ -189,19 +189,19 @@ lemma clone_pair:
 
 theorem clone_val_refines:
   assumes "wf_rel R" "clone_rel R E" "R s F v a"
-  obtains w t G where "runs (\<lambda>k. clone_val k v) s w t" "R t G w a" "R t F v a"
+  obtains w t G where "exec (\<lambda>k. clone_val k v) s w t" "R t G w a" "R t F v a"
     "clone_frame s t" "agrees_on F s t" "E s F G"
 proof -
-  obtain w t G where run: "runs (\<lambda>k. clone_val k v) s w t" and post: "R t G w a" "E s F G"
+  obtain w t G where run: "exec (\<lambda>k. clone_val k v) s w t" and post: "R t G w a" "E s F G"
     by (rule clone_relD[OF assms(2,3)])
-  have frame: "clone_frame s t" by (rule runs_clone_frame[OF run])
+  have frame: "clone_frame s t" by (rule exec_clone_frame[OF run])
   show thesis by (rule that[OF run post(1) clone_transport[OF assms(1,3) frame] frame
     clone_agrees_places[OF frame wf_valid[OF assms(1,3)]] post(2)])
 qed
 
 lemma copy_at:
   assumes read: "rel_at R s F p a" and copy: "copy_ty ge ty"
-  obtains v G where "execute (read_or_move ge ty p) s = (ResVal v,s)"
+  obtains v G where "run (read_or_move ge ty p) s = (ResVal v,s)"
     "R s G v a" "F = insert p G"
   using assms that unfolding rel_at_def read_or_move_def observes_read by auto
 
@@ -247,29 +247,29 @@ fun safe_outcome where
 | "safe_outcome Q ResStuck s = False"
 
 definition tv_safe where
-  "tv_safe ge fr P e Q \<longleftrightarrow> (\<forall>s k r t. P s \<longrightarrow> execute (eval_expr k ge fr e) s = (r,t) \<longrightarrow> safe_outcome Q r t)"
+  "tv_safe ge fr P e Q \<longleftrightarrow> (\<forall>s k r t. P s \<longrightarrow> run (eval_expr k ge fr e) s = (r,t) \<longrightarrow> safe_outcome Q r t)"
 definition fn_refines_safe where
-  "fn_refines_safe ge path Pre Post \<longleftrightarrow> (\<forall>xs s k r t. Pre xs s \<longrightarrow> execute (eval_call k ge path xs) s = (r,t) \<longrightarrow> safe_outcome (Post xs s) r t)"
+  "fn_refines_safe ge path Pre Post \<longleftrightarrow> (\<forall>xs s k r t. Pre xs s \<longrightarrow> run (eval_call k ge path xs) s = (r,t) \<longrightarrow> safe_outcome (Post xs s) r t)"
 
 lemma reaches_iff_ex:
   assumes "\<And>k l. k \<le> l \<Longrightarrow> action_mono (A k) (A l)"
-  shows "reaches A s Q \<longleftrightarrow> (\<exists>k v t. execute (A k) s = (ResVal v,t) \<and> Q v t)"
-  unfolding reaches_def by (meson assms runsE runs_monoI)
+  shows "reaches A s Q \<longleftrightarrow> (\<exists>k v t. run (A k) s = (ResVal v,t) \<and> Q v t)"
+  unfolding reaches_def by (meson assms execE exec_monoI)
 
 lemma tv_ok_iff:
-  "tv_ok ge fr P e Q \<longleftrightarrow> (\<forall>s. P s \<longrightarrow> (\<exists>k v t. execute (eval_expr k ge fr e) s = (ResVal v,t) \<and> Q v t))"
+  "tv_ok ge fr P e Q \<longleftrightarrow> (\<forall>s. P s \<longrightarrow> (\<exists>k v t. run (eval_expr k ge fr e) s = (ResVal v,t) \<and> Q v t))"
   by (simp only: tv_ok_def reaches_iff_ex[OF eval_expr_mono])
 
 lemma tv_block_ok_iff:
-  "tv_block_ok ge fr P b Q \<longleftrightarrow> (\<forall>s. P s \<longrightarrow> (\<exists>k v t. execute (eval_block k ge fr b) s = (ResVal v,t) \<and> Q v t))"
+  "tv_block_ok ge fr P b Q \<longleftrightarrow> (\<forall>s. P s \<longrightarrow> (\<exists>k v t. run (eval_block k ge fr b) s = (ResVal v,t) \<and> Q v t))"
   by (simp only: tv_block_ok_def reaches_iff_ex[OF eval_block_mono])
 
 lemma tv_stmt_ok_iff:
-  "tv_stmt_ok ge fr P st Q \<longleftrightarrow> (\<forall>s. P s \<longrightarrow> (\<exists>k v t. execute (eval_stmt k ge fr st) s = (ResVal v,t) \<and> Q v t))"
+  "tv_stmt_ok ge fr P st Q \<longleftrightarrow> (\<forall>s. P s \<longrightarrow> (\<exists>k v t. run (eval_stmt k ge fr st) s = (ResVal v,t) \<and> Q v t))"
   by (simp only: tv_stmt_ok_def reaches_iff_ex[OF eval_stmt_mono])
 
 lemma fn_refines_iff:
-  "fn_refines ge p Pre Post \<longleftrightarrow> (\<forall>xs s. Pre xs s \<longrightarrow> (\<exists>k v t. execute (eval_call k ge p xs) s = (ResVal v,t) \<and> Post xs s v t))"
+  "fn_refines ge p Pre Post \<longleftrightarrow> (\<forall>xs s. Pre xs s \<longrightarrow> (\<exists>k v t. run (eval_call k ge p xs) s = (ResVal v,t) \<and> Post xs s v t))"
   by (simp only: fn_refines_def reaches_iff_ex[OF eval_call_mono])
 
 lemma tv_okI: "(\<And>s. P s \<Longrightarrow> tv_expr_at ge fr e s Q) \<Longrightarrow> tv_ok ge fr P e Q"
@@ -325,24 +325,24 @@ lemma arms_stepI:
 text \<open>The body witnesses an intermediate memory. The caller's
   postcondition observes the same return value after stack retirement.\<close>
 
-lemma runs_call_stack:
-  assumes run: "runs (\<lambda>k. eval_call k ge p vs) s v t"
+lemma exec_call_stack:
+  assumes run: "exec (\<lambda>k. eval_call k ge p vs) s v t"
   shows "keeps_dead s t"
     "\<And>i. length (stack_slots s) \<le> i \<Longrightarrow> i < length (stack_slots t) \<Longrightarrow>
         at_nat (stack_slots t) i = Some StackDead"
-  using runsE[OF run] unfolding keeps_dead_def
+  using execE[OF run] unfolding keeps_dead_def
   by (blast intro: eval_call_keeps_dead new_slots_dead)+
 
-corollary runs_represented_after_call:
-  assumes run: "runs (\<lambda>k. eval_call k ge p vs) s v t"
+corollary exec_represented_after_call:
+  assumes run: "exec (\<lambda>k. eval_call k ge p vs) s v t"
       and wf: "wf_rel R" and rep: "R t F w x"
   shows "no_new_stack_dependency s F"
-  using runsE[OF run] wf rep by (blast intro: represented_after_call)
+  using execE[OF run] wf rep by (blast intro: represented_after_call)
 
 lemma reaches_finish_call:
   "reaches A s (\<lambda>v t. Q v (cleanup_from (length (stack_slots s)) t)) \<Longrightarrow>
    reaches (\<lambda>k. finish_call (A k)) s Q"
-  unfolding reaches_def runs_def by (blast intro: finish_call_success)
+  unfolding reaches_def exec_def by (blast intro: finish_call_success)
 
 lemma call_stepI:
   "reaches (\<lambda>k. eval_call_step k (eval_fuel k) ge p [] xs) s
@@ -355,7 +355,7 @@ lemmas tv_selectors = eval_expr_def[symmetric] eval_place_def[symmetric] eval_st
   eval_arms_def[symmetric] eval_call_def[symmetric]
 
 lemma reaches_bind_const:
-  "execute a s = (ResVal x,t) \<Longrightarrow> reaches (\<lambda>k. f k x) t Q \<Longrightarrow> reaches (\<lambda>k. bind_v a (f k)) s Q"
+  "run a s = (ResVal x,t) \<Longrightarrow> reaches (\<lambda>k. f k x) t Q \<Longrightarrow> reaches (\<lambda>k. bind_v a (f k)) s Q"
   by (rule reaches_bind, erule reaches_const, assumption)
 
 lemma tv_lit:
@@ -383,11 +383,11 @@ lemma transfer_move:
   by (cases t) (simp_all add: read_or_move_def)
 
 lemma tv_var_copy:
-  "map_of (variables fr) uid = Some p \<Longrightarrow> copy_ty ge t \<Longrightarrow> execute (read_place p) s = (ResVal x,s) \<Longrightarrow>
+  "map_of (variables fr) uid = Some p \<Longrightarrow> copy_ty ge t \<Longrightarrow> run (read_place p) s = (ResVal x,s) \<Longrightarrow>
    Q x s \<Longrightarrow> tv_expr_at ge fr (Expr (EVar (Local n uid)) (Some t)) s Q"
   by (rule tv_var_transfer, assumption) (simp add: transfer_copy reaches_def)
 lemma tv_var_move:
-  "map_of (variables fr) uid = Some p \<Longrightarrow> moves_by_type ge t \<Longrightarrow> execute (move_place p) s = (ResVal x,u) \<Longrightarrow>
+  "map_of (variables fr) uid = Some p \<Longrightarrow> moves_by_type ge t \<Longrightarrow> run (move_place p) s = (ResVal x,u) \<Longrightarrow>
    Q x u \<Longrightarrow> tv_expr_at ge fr (Expr (EVar (Local n uid)) (Some t)) s Q"
   by (rule tv_var_transfer, assumption) (auto simp: transfer_move reaches_def)
 
@@ -400,11 +400,11 @@ lemma tv_block:
 lemma reaches_scope:
   "reaches A s (\<lambda>v t. Q v (close (length (stack_slots s)) v t)) \<Longrightarrow>
    reaches (\<lambda>k. scoped close (A k)) s Q"
-  unfolding reaches_def runs_def
+  unfolding reaches_def exec_def
 proof (elim exE conjE)
-  fix v t n assume run: "\<forall>k\<ge>n. execute (A k) s = (ResVal v,t)"
+  fix v t n assume run: "\<forall>k\<ge>n. run (A k) s = (ResVal v,t)"
     and post: "Q v (close (length (stack_slots s)) v t)"
-  show "\<exists>v t. (\<exists>n. \<forall>k\<ge>n. execute (scoped close (A k)) s = (ResVal v,t)) \<and> Q v t"
+  show "\<exists>v t. (\<exists>n. \<forall>k\<ge>n. run (scoped close (A k)) s = (ResVal v,t)) \<and> Q v t"
     by (intro exI[of _ v] exI[of _ "close (length (stack_slots s)) v t"] conjI,
       rule exI[of _ n], simp add: scoped_def Let_def run, rule post)
 qed
@@ -459,34 +459,34 @@ lemma tv_short_or:
      (erule reaches_weaken, elim disjE conjE, simp, simp, rule reaches_bind, erule reaches_weaken, auto)
 
 lemma bind_value_iff:
-  "execute (bind_v a f) s = (ResVal z,u) \<longleftrightarrow>
-   (\<exists>x t. execute a s = (ResVal x,t) \<and> execute (f x) t = (ResVal z,u))"
+  "run (bind_v a f) s = (ResVal z,u) \<longleftrightarrow>
+   (\<exists>x t. run a s = (ResVal x,t) \<and> run (f x) t = (ResVal z,u))"
   by (auto simp: bind_v_def split: prod.splits outcome.splits)
 
 lemma protect_normal:
-  "execute (protect_operand v a) s = (ResVal x,t) \<longleftrightarrow> execute a s = (ResVal x,t)"
+  "run (protect_operand v a) s = (ResVal x,t) \<longleftrightarrow> run a s = (ResVal x,t)"
   by (auto simp: protect_operand_def split: prod.splits outcome.splits)
 
 lemma operands_normal:
-  "execute (operands value f es) s = (ResVal xs,t) \<longleftrightarrow>
-   execute (list_v f es) s = (ResVal xs,t)"
+  "run (operands value f es) s = (ResVal xs,t) \<longleftrightarrow>
+   run (list_v f es) s = (ResVal xs,t)"
   by (induction es arbitrary: s t xs) (simp_all only: operands.simps list_v.simps bind_value_iff protect_normal)
 
 lemma reaches_operands[simp]:
   "reaches (\<lambda>k. operands value (f k) es) s Q \<longleftrightarrow> reaches (\<lambda>k. list_v (f k) es) s Q"
-  unfolding reaches_def runs_def by (simp only: operands_normal)
+  unfolding reaches_def exec_def by (simp only: operands_normal)
 
 lemma protect_pending_panic:
-  "execute a s = (ResPanic,t) \<Longrightarrow> execute (protect_operand v a) s = (ResPanic,drop_value v t)"
+  "run a s = (ResPanic,t) \<Longrightarrow> run (protect_operand v a) s = (ResPanic,drop_value v t)"
   by (simp add: protect_operand_def)
 
 lemma unwind_boundary_panic:
-  "execute a s = (ResPanic,t) \<Longrightarrow>
-   execute (unwind_boundary a) s = (ResPanic,cleanup_from (length (stack_slots s)) t)"
+  "run a s = (ResPanic,t) \<Longrightarrow>
+   run (unwind_boundary a) s = (ResPanic,cleanup_from (length (stack_slots s)) t)"
   by (simp add: unwind_boundary_def)
 
 lemma unwind_boundary_other:
-  "execute a s = (r,t) \<Longrightarrow> r \<noteq> ResPanic \<Longrightarrow> execute (unwind_boundary a) s = (r,t)"
+  "run a s = (r,t) \<Longrightarrow> r \<noteq> ResPanic \<Longrightarrow> run (unwind_boundary a) s = (r,t)"
   by (cases r) (simp_all add: unwind_boundary_def)
 
 
@@ -535,7 +535,7 @@ proof -
 qed
 
 lemma tv_place_deref:
-  "tv_place_at ge fr e s (\<lambda>p t. \<exists>v q. execute (read_place p) t = (ResVal v,t) \<and> pointer_place v = Some q \<and> Q q t) \<Longrightarrow>
+  "tv_place_at ge fr e s (\<lambda>p t. \<exists>v q. run (read_place p) t = (ResVal v,t) \<and> pointer_place v = Some q \<and> Q q t) \<Longrightarrow>
    tv_place_at ge fr (Expr (EUnOp OpDeref e) ann) s Q"
   by (rule place_stepI, simp add: eval_place_step_def tv_selectors, rule reaches_bind,
       erule reaches_weaken, elim exE conjE, erule reaches_bind_const, simp)
@@ -544,7 +544,7 @@ lemma tv_borrow_var:
    tv_expr_at ge fr (Expr (EBorrow mode (Expr (EVar (Local n uid)) ann)) (Some ty)) s Q"
   by (rule expr_stepI, simp add: Let_def eval_expr_step_def tv_selectors, rule reaches_bind, rule tv_place_var, simp_all)
 lemma tv_deref:
-  "tv_place_at ge fr e s (\<lambda>p t. \<exists>v q. execute (read_place p) t = (ResVal v,t) \<and> pointer_place v = Some q \<and>
+  "tv_place_at ge fr e s (\<lambda>p t. \<exists>v q. run (read_place p) t = (ResVal v,t) \<and> pointer_place v = Some q \<and>
     reaches (\<lambda>_. transfer ge ty q) t Q) \<Longrightarrow>
    tv_expr_at ge fr (Expr (EUnOp OpDeref e) (Some ty)) s Q"
   apply (rule expr_stepI, simp add: Let_def eval_expr_step_def tv_selectors, rule reaches_bind, rule reaches_bind)
@@ -552,7 +552,7 @@ lemma tv_deref:
   done
 
 lemma tv_deref_box_copy:
-  "copy_ty ge ty \<Longrightarrow> tv_place_at ge fr e s (\<lambda>p t. \<exists>h x. execute (read_place p) t = (ResVal (VBox h),t) \<and>
+  "copy_ty ge ty \<Longrightarrow> tv_place_at ge fr e s (\<lambda>p t. \<exists>h x. run (read_place p) t = (ResVal (VBox h),t) \<and>
     at_nat (heap_cells t) h = Some (BoxValue x) \<and> intact x \<and> Q x t) \<Longrightarrow>
    tv_expr_at ge fr (Expr (EUnOp OpDeref e) (Some ty)) s Q"
   apply (rule tv_deref, erule reaches_weaken)
@@ -560,11 +560,11 @@ lemma tv_deref_box_copy:
 
 lemma move_heap_root:
   "at_nat (heap_cells s) h = Some (BoxValue x) \<Longrightarrow> intact x \<Longrightarrow>
-   execute (move_place (Place (HeapCell h) [])) s =
+   run (move_place (Place (HeapCell h) [])) s =
     (ResVal x,s\<lparr>heap_cells := (heap_cells s)[h := BoxMoved]\<rparr>)"
   by (simp add: move_place_def bind_v_def read_heap_root strong_count_def pure_v_def emit_def del: at_nat.simps)
 lemma tv_deref_box_move:
-  "moves_by_type ge ty \<Longrightarrow> tv_place_at ge fr e s (\<lambda>p t. \<exists>h x. execute (read_place p) t = (ResVal (VBox h),t) \<and>
+  "moves_by_type ge ty \<Longrightarrow> tv_place_at ge fr e s (\<lambda>p t. \<exists>h x. run (read_place p) t = (ResVal (VBox h),t) \<and>
     at_nat (heap_cells t) h = Some (BoxValue x) \<and> intact x \<and> Q x (t\<lparr>heap_cells := (heap_cells t)[h := BoxMoved]\<rparr>)) \<Longrightarrow>
    tv_expr_at ge fr (Expr (EUnOp OpDeref e) (Some ty)) s Q"
   apply (rule tv_deref, erule reaches_weaken)
@@ -576,7 +576,7 @@ text \<open>Moving the contents invalidates the root. Keep only dependencies
 lemma moved_box_contents:
   assumes wf: "wf_rel R" and cell: "observes s (heap_root h) = ResVal x"
     and inner: "R s F x a" and sep: "separated {heap_root h} F"
-    and move: "execute (move_place (heap_root h)) s = (ResVal x,t)"
+    and move: "run (move_place (heap_root h)) s = (ResVal x,t)"
   shows "R t F x a" "observes t (heap_root h) = ResStuck"
 proof -
   have eq: "t = s\<lparr>heap_cells := (heap_cells s)[h := BoxMoved]\<rparr>"
@@ -596,19 +596,19 @@ proof -
 qed
 
 lemma tv_deref_ref_copy:
-  "copy_ty ge ty \<Longrightarrow> tv_place_at ge fr e s (\<lambda>p t. \<exists>q x. execute (read_place p) t = (ResVal (VRef mode q),t) \<and>
-    execute (read_place q) t = (ResVal x,t) \<and> Q x t) \<Longrightarrow>
+  "copy_ty ge ty \<Longrightarrow> tv_place_at ge fr e s (\<lambda>p t. \<exists>q x. run (read_place p) t = (ResVal (VRef mode q),t) \<and>
+    run (read_place q) t = (ResVal x,t) \<and> Q x t) \<Longrightarrow>
    tv_expr_at ge fr (Expr (EUnOp OpDeref e) (Some ty)) s Q"
   apply (rule tv_deref, erule reaches_weaken)
   by (fastforce simp: transfer_copy transfer_move intro: reaches_const)
 
 lemma tv_clone_var:
-  assumes lookup: "map_of (variables fr) uid = Some p" and read: "execute (read_place p) s = (ResVal v,s)"
+  assumes lookup: "map_of (variables fr) uid = Some p" and read: "run (read_place p) s = (ResVal v,s)"
     and rel: "wf_rel R" "clone_rel R E" "R s F v a"
     and post: "\<And>w t G. R t G w a \<Longrightarrow> R t F v a \<Longrightarrow> clone_frame s t \<Longrightarrow> E s F G \<Longrightarrow> Q w t"
   shows "tv_expr_at ge fr (Expr (EMethod (Expr (EVar (Local n uid)) (Some ty)) SYM_CLONE [] [] (Some [SYM_CLONE])) (Some ty)) s Q"
 proof -
-  obtain w t G where run: "runs (\<lambda>k. clone_val k v) s w t"
+  obtain w t G where run: "exec (\<lambda>k. clone_val k v) s w t"
     and facts: "R t G w a" "R t F v a" "clone_frame s t" "E s F G" using clone_val_refines[OF rel] by blast
   have same: "clone_receiver k ty ty v = clone_val k v" for k by (cases k) simp_all
   have q: "Q w t" by (rule post[OF facts])
@@ -690,7 +690,7 @@ lemma tv_arm_hit:
 
 lemma reaches_catch:
   "reaches A s Q \<Longrightarrow> reaches (\<lambda>k. catch_return (A k)) s Q"
-  unfolding reaches_def runs_def catch_return_def by (fastforce split: prod.splits outcome.splits)
+  unfolding reaches_def exec_def catch_return_def by (fastforce split: prod.splits outcome.splits)
 
 fun copies_value where
   "copies_value ge (TyDynFn _ _) x = callable_copy x"
@@ -705,10 +705,10 @@ definition parameter_frame where
 
 lemma var_parameter:
   assumes "intact x"
-  shows "runs (\<lambda>k. bind_args k ge [(PVar mode (Local n uid),t)] [x]) s
+  shows "exec (\<lambda>k. bind_args k ge [(PVar mode (Local n uid),t)] [x]) s
     [(uid,Place (StackSlot (Suc (length (stack_slots s)))) [])] (parameter_memory ge t x s)"
-  apply (rule runs_shift)
-  using assms by (cases t; simp add: runs_def bind_args_def bind_value_def commit_bindings_def read_or_move_def
+  apply (rule exec_shift)
+  using assms by (cases t; simp add: exec_def bind_args_def bind_value_def commit_bindings_def read_or_move_def
     move_place_def read_place_def alloc_slot_def bind_v_def pure_v_def emit_def parameter_memory_def
     list_update_append split: if_splits)
 
@@ -720,7 +720,7 @@ lemma tv_prepared_one:
   shows "tv_call_at ge path [x] s Q"
   apply (rule call_stepI, simp only: eval_call_step_def ctx option.case prod.case run_body_def)
   apply (rule reaches_catch, rule reaches_bind)
-  apply (rule reaches_from_run)
+  apply (rule reaches_from_exec)
    apply (rule var_parameter[OF arg])
   using body unfolding eval_block_def parameter_frame_def
   by (simp add: empty_frame_def)
@@ -736,25 +736,25 @@ lemma tv_fn_one:
 lemma mono_safe_witness:
   fixes A :: "nat \<Rightarrow> 'a action"
   assumes mono: "\<And>i j. i \<le> j \<Longrightarrow> action_mono (A i) (A j)"
-    and witness: "execute (A k) s = (r,t)" "r \<noteq> ResTimeout" "safe_outcome Q r t"
-    and obs: "execute (A l) s = (r',t')"
+    and witness: "run (A k) s = (r,t)" "r \<noteq> ResTimeout" "safe_outcome Q r t"
+    and obs: "run (A l) s = (r',t')"
   shows "safe_outcome Q r' t'"
 proof (cases "r' = ResTimeout")
   case False
-  have "execute (A (max k l)) s = (r,t)"
+  have "run (A (max k l)) s = (r,t)"
     using mono[of k "max k l", OF max.cobounded1] witness unfolding action_mono_def by blast
-  moreover have "execute (A (max k l)) s = (r',t')"
+  moreover have "run (A (max k l)) s = (r',t')"
     using mono[of l "max k l", OF max.cobounded2] obs False unfolding action_mono_def by blast
   ultimately show ?thesis using witness by simp
 qed simp
 
 lemma reaches_safe:
   assumes mono: "\<And>i j. i \<le> j \<Longrightarrow> action_mono (A i) (A j)" and pre: "reaches A s Q"
-    and obs: "execute (A l) s = (r,t)"
+    and obs: "run (A l) s = (r,t)"
   shows "safe_outcome Q r t"
 proof -
-  from pre obtain v u where run: "runs A s v u" and q: "Q v u" unfolding reaches_def by blast
-  from runsE[OF run] obtain k where val: "execute (A k) s = (ResVal v,u)" by blast
+  from pre obtain v u where run: "exec A s v u" and q: "Q v u" unfolding reaches_def by blast
+  from execE[OF run] obtain k where val: "run (A k) s = (ResVal v,u)" by blast
   show ?thesis by (rule mono_safe_witness[where A=A, OF _ val _ _ obs]) (auto intro: mono simp: q)
 qed
 
@@ -768,7 +768,7 @@ lemma fn_total_implies_safe:
   done
 
 lemma tv_clone_var_exact:
-  assumes lookup: "map_of (variables fr) uid = Some p" and read: "execute (read_place p) s = (ResVal v,s)"
+  assumes lookup: "map_of (variables fr) uid = Some p" and read: "run (read_place p) s = (ResVal v,s)"
     and clone: "reaches (\<lambda>k. clone_val k v) s Q"
   shows "tv_expr_at ge fr (Expr (EMethod (Expr (EVar (Local n uid)) (Some ty)) SYM_CLONE [] [] (Some [SYM_CLONE])) (Some ty)) s Q"
 proof -
@@ -779,7 +779,7 @@ proof -
 qed
 
 lemma reaches_constant_iff:
-  "reaches (\<lambda>_. a) s Q \<longleftrightarrow> (case execute a s of (ResVal v,t) \<Rightarrow> Q v t | _ \<Rightarrow> False)"
+  "reaches (\<lambda>_. a) s Q \<longleftrightarrow> (case run a s of (ResVal v,t) \<Rightarrow> Q v t | _ \<Rightarrow> False)"
   by (auto simp: reaches_def split: prod.splits outcome.splits)
 
 lemma clone_box_int_exact:
@@ -787,10 +787,10 @@ lemma clone_box_int_exact:
     and post: "Q (VBox (length (heap_cells s))) (s\<lparr>heap_cells := heap_cells s @ [BoxValue (VInt tag a)]\<rparr>)"
   shows "reaches (\<lambda>k. clone_val k (VBox h)) s Q"
 proof -
-  have run: "execute (clone_val (Suc (Suc 0)) (VBox h)) s =
+  have run: "run (clone_val (Suc (Suc 0)) (VBox h)) s =
     (ResVal (VBox (length (heap_cells s))),s\<lparr>heap_cells := heap_cells s @ [BoxValue (VInt tag a)]\<rparr>)"
     using assms by (simp add: read_heap_root bind_v_def alloc_heap_def pure_v_def emit_def)
-  show ?thesis unfolding reaches_def using runs_monoI[where A="\<lambda>k. clone_val k (VBox h)", OF run clone_val_mono] post by blast
+  show ?thesis unfolding reaches_def using exec_monoI[where A="\<lambda>k. clone_val k (VBox h)", OF run clone_val_mono] post by blast
 qed
 
 end

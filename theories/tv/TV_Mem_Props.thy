@@ -5,7 +5,7 @@ begin
 section \<open>Fuel and sequential composition\<close>
 
 definition action_mono :: "'a action \<Rightarrow> 'a action \<Rightarrow> bool" where
-  "action_mono a b \<longleftrightarrow> (\<forall>s r t. execute a s = (r,t) \<longrightarrow> r \<noteq> ResTimeout \<longrightarrow> execute b s = (r,t))"
+  "action_mono a b \<longleftrightarrow> (\<forall>s r t. run a s = (r,t) \<longrightarrow> r \<noteq> ResTimeout \<longrightarrow> run b s = (r,t))"
 
 named_theorems tv_struct "rules for structural traversal of evaluator actions"
 
@@ -261,29 +261,29 @@ lemma valid_heap_extends: "valid_heap s H \<Longrightarrow> mem_extends s t \<Lo
   unfolding valid_heap_def mem_extends_def by auto
 
 lemma alloc_heap_frame:
-  assumes "execute (alloc_heap v) s = (ResVal h,t)" "valid_heap s H"
+  assumes "run (alloc_heap v) s = (ResVal h,t)" "valid_heap s H"
   shows "h = length (heap_cells s)" "h \<notin> H" "mem_extends s t"
     "stack_agrees_on UNIV s t" "heap_agrees_on H s t" "heap_cells t ! h = v"
   using assms unfolding alloc_heap_def valid_heap_def mem_extends_def heap_agrees_on_def stack_agrees_on_def
   by (auto simp: nth_append)
 
 lemma alloc_slot_frame:
-  assumes "execute (alloc_slot v) s = (ResVal p,t)" "valid_stack s S"
+  assumes "run (alloc_slot v) s = (ResVal p,t)" "valid_stack s S"
   shows "p = Place (StackSlot (length (stack_slots s))) []" "length (stack_slots s) \<notin> S"
     "mem_extends s t" "stack_agrees_on S s t" "heap_agrees_on UNIV s t"
   using assms unfolding alloc_slot_def valid_stack_def mem_extends_def heap_agrees_on_def stack_agrees_on_def
   by (auto simp: nth_append)
 
 definition preserves :: "(memory \<Rightarrow> memory \<Rightarrow> bool) \<Rightarrow> 'a action \<Rightarrow> bool" where
-  "preserves M a \<longleftrightarrow> (\<forall>s. M s (snd (execute a s)))"
+  "preserves M a \<longleftrightarrow> (\<forall>s. M s (snd (run a s)))"
 
-lemma require_state[simp]: "snd (execute (require_v opt) s) = s"
+lemma require_state[simp]: "snd (run (require_v opt) s) = s"
   by (cases opt) (simp_all add: pure_v_def emit_def)
-lemma peek_place_state[simp]: "snd (execute (peek_place p) s) = s"
+lemma peek_place_state[simp]: "snd (run (peek_place p) s) = s"
   by (cases p) simp
-lemma read_place_state[simp]: "snd (execute (read_place p) s) = s"
+lemma read_place_state[simp]: "snd (run (read_place p) s) = s"
 proof -
-  obtain r where eq: "execute (peek_place p) s = (r,s)"
+  obtain r where eq: "run (peek_place p) s = (r,s)"
     by (metis peek_place_state prod.collapse)
   show ?thesis by (cases r) (simp_all add: read_place_def bind_v_def eq pure_v_def emit_def)
 qed
@@ -301,11 +301,11 @@ lemma bind:
   shows "preserves M (bind_v a f)"
 proof (unfold preserves_def, intro allI)
   fix s
-  obtain r t where eq: "execute a s = (r,t)" by fastforce
+  obtain r t where eq: "run a s = (r,t)" by fastforce
   have st: "M s t" using assms(1)[unfolded preserves_def, rule_format, of s] by (simp add: eq)
-  have cont: "\<And>x. M s (snd (execute (f x) t))"
+  have cont: "\<And>x. M s (snd (run (f x) t))"
     by (rule trans[OF st]) (use assms(2) in \<open>simp add: preserves_def\<close>)
-  show "M s (snd (execute (bind_v a f) s))"
+  show "M s (snd (run (bind_v a f) s))"
     by (cases r) (simp_all add: bind_v_def eq st cont)
 qed
 lemma conditional:
@@ -315,7 +315,7 @@ lemma list: "(\<And>x. preserves M (f x)) \<Longrightarrow> preserves M (list_v 
   by (induction xs) (auto intro!: bind primitives)
 lemma first: "(\<And>x. preserves M (f x)) \<Longrightarrow> preserves M (first_plan f xs)"
   by (induction xs) (auto intro!: bind primitives split: option.split)
-lemma catch_state: "snd (execute (catch_return a) s) = snd (execute a s)"
+lemma catch_state: "snd (run (catch_return a) s) = snd (run a s)"
   unfolding catch_return_def by (simp split: prod.split outcome.split)
 lemma catch: "preserves M a \<Longrightarrow> preserves M (catch_return a)"
   unfolding preserves_def by (simp add: catch_state)
@@ -370,7 +370,7 @@ lemma retain_rc_frame: "preserves clone_frame (retain_rc h)"
 
 lemma clone_rc_other:
   assumes cell: "at_nat (heap_cells s) h = Some (RcValue (Suc n) v)"
-    and run: "execute (clone_val (Suc k) (VRc h)) s = (ResVal w,t)"
+    and run: "run (clone_val (Suc k) (VRc h)) s = (ResVal w,t)"
   shows "heap_agrees_on (- {h}) s t"
   using clone_rc_increments[OF cell run] by (auto simp: heap_agrees_on_def nth_list_update)
 
@@ -468,9 +468,9 @@ lemma preserve_protect[tv_struct]:
   shows "preserves M (protect_operand v a)"
 proof (unfold preserves_def, intro allI)
   fix s
-  obtain r t where run: "execute a s = (r,t)" by fastforce
+  obtain r t where run: "run a s = (r,t)" by fastforce
   have step: "M s t" using assms[unfolded preserves_def, rule_format, of s] by (simp add: run)
-  show "M s (snd (execute (protect_operand v a) s))"
+  show "M s (snd (run (protect_operand v a) s))"
     by (cases r) (simp_all add: protect_operand_def run step trans[OF step drop_ok])
 qed
 
@@ -483,9 +483,9 @@ lemma preserve_finish_call[tv_struct]:
   shows "preserves M (finish_call a)"
 proof (unfold preserves_def, intro allI)
   fix s
-  obtain r t where run: "execute a s = (r,t)" by fastforce
+  obtain r t where run: "run a s = (r,t)" by fastforce
   have step: "M s t" using assms[unfolded preserves_def, rule_format, of s] by (simp add: run)
-  show "M s (snd (execute (finish_call a) s))"
+  show "M s (snd (run (finish_call a) s))"
     by (cases r) (simp_all add: finish_call_def run step trans[OF step cleanup_ok])
 qed
 
@@ -494,9 +494,9 @@ lemma preserve_scoped:
   shows "preserves M (scoped close a)"
 proof (unfold preserves_def, intro allI)
   fix s
-  obtain r t where run: "execute a s = (r,t)" by fastforce
+  obtain r t where run: "run a s = (r,t)" by fastforce
   have step: "M s t" using assms(1)[unfolded preserves_def, rule_format, of s] by (simp add: run)
-  show "M s (snd (execute (scoped close a) s))"
+  show "M s (snd (run (scoped close a) s))"
     by (cases r) (simp_all add: scoped_def Let_def run step trans[OF step cleanup_ok] trans[OF step assms(2)])
 qed
 
@@ -551,11 +551,11 @@ lemma preserve_loop[tv_struct]:
   shows "preserves M (run_loop_body body again)"
 proof (unfold preserves_def, intro allI)
   fix s
-  obtain r t where eq: "execute body s = (r,t)" by fastforce
+  obtain r t where eq: "run body s = (r,t)" by fastforce
   have st: "M s t" using assms(1)[unfolded preserves_def, rule_format, of s] by (simp add: eq)
-  have step: "M s (snd (execute again t))"
+  have step: "M s (snd (run again t))"
     by (rule trans[OF st]) (use assms(2) in \<open>simp add: preserves_def\<close>)
-  show "M s (snd (execute (run_loop_body body again) s))"
+  show "M s (snd (run (run_loop_body body again) s))"
     by (cases r) (auto simp: run_loop_body_def eq st step split: rval.splits)
 qed
 
@@ -667,7 +667,7 @@ interpretation heap_retirement: evaluator_invariant keeps_heap_dead
   by (auto simp: keeps_heap_dead_def drop_value_def simp del: at_nat.simps release.simps intro: release_dead)
 
 theorem eval_call_keeps_heap_dead:
-  assumes "at_nat (heap_cells s) h = Some HeapDead" "execute (eval_call k ge p vs) s = (r,t)"
+  assumes "at_nat (heap_cells s) h = Some HeapDead" "run (eval_call k ge p vs) s = (r,t)"
   shows "at_nat (heap_cells t) h = Some HeapDead"
 proof -
   have "preserves keeps_heap_dead (eval_call k ge p vs)"
@@ -681,7 +681,7 @@ lemmas eval_fuel_keeps_dead = retirement.eval_fuel_preserves
 
 theorem eval_call_keeps_dead:
   assumes dead: "at_nat (stack_slots s) i = Some StackDead"
-      and call: "execute (eval_call k ge p vs) s = (r,t)"
+      and call: "run (eval_call k ge p vs) s = (r,t)"
   shows "at_nat (stack_slots t) i = Some StackDead"
 proof -
   have "preserves keeps_dead (eval_call k ge p vs)"
@@ -690,29 +690,29 @@ proof -
   with dead show ?thesis unfolding keeps_dead_def by blast
 qed
 
-lemma eval_expr_extends: "execute (eval_expr k ge fr e) s = (r,t') \<Longrightarrow> mem_extends s t'"
+lemma eval_expr_extends: "run (eval_expr k ge fr e) s = (r,t') \<Longrightarrow> mem_extends s t'"
   unfolding eval_expr_def by (metis extends_expr_at eval_fuel_extends preserves_def snd_conv)
-lemma eval_place_extends: "execute (eval_place k ge fr e) s = (r,t') \<Longrightarrow> mem_extends s t'"
+lemma eval_place_extends: "run (eval_place k ge fr e) s = (r,t') \<Longrightarrow> mem_extends s t'"
   unfolding eval_place_def by (metis extends_place_at eval_fuel_extends preserves_def snd_conv)
-lemma eval_block_extends: "execute (eval_block k ge fr b) s = (r,t') \<Longrightarrow> mem_extends s t'"
+lemma eval_block_extends: "run (eval_block k ge fr b) s = (r,t') \<Longrightarrow> mem_extends s t'"
   unfolding eval_block_def by (metis extends_block_at eval_fuel_extends preserves_def snd_conv)
-lemma eval_stmt_extends: "execute (eval_stmt k ge fr st) s = (r,t') \<Longrightarrow> mem_extends s t'"
+lemma eval_stmt_extends: "run (eval_stmt k ge fr st) s = (r,t') \<Longrightarrow> mem_extends s t'"
   unfolding eval_stmt_def by (metis extends_stmt_at eval_fuel_extends preserves_def snd_conv)
-lemma eval_call_extends: "execute (eval_call k ge p vs) s = (r,t') \<Longrightarrow> mem_extends s t'"
+lemma eval_call_extends: "run (eval_call k ge p vs) s = (r,t') \<Longrightarrow> mem_extends s t'"
   unfolding eval_call_def by (metis extends_call_at eval_fuel_extends preserves_def snd_conv)
-lemma eval_arms_extends: "execute (eval_arms k ge fr p t arms) s = (r,t') \<Longrightarrow> mem_extends s t'"
+lemma eval_arms_extends: "run (eval_arms k ge fr p t arms) s = (r,t') \<Longrightarrow> mem_extends s t'"
   unfolding eval_arms_def by (metis extends_arms_at eval_fuel_extends preserves_def snd_conv)
 
 lemma stack_write_heap_frame:
-  "execute (write_place (Place (StackSlot i) path) v) s = (r,t) \<Longrightarrow> heap_agrees_on UNIV s t"
+  "run (write_place (Place (StackSlot i) path) v) s = (r,t) \<Longrightarrow> heap_agrees_on UNIV s t"
   using write_place_frame[where a="StackSlot i" and S="{}" and H=UNIV and path=path and v=v]
   unfolding preserves_def by (metis address.simps empty_iff snd_conv)
 lemma stack_move_heap_frame:
-  "execute (move_place (Place (StackSlot i) path)) s = (r,t) \<Longrightarrow> heap_agrees_on UNIV s t"
+  "run (move_place (Place (StackSlot i) path)) s = (r,t) \<Longrightarrow> heap_agrees_on UNIV s t"
   using move_place_frame[where a="StackSlot i" and S="{}" and H=UNIV and path=path]
   unfolding preserves_def by (metis address.simps empty_iff snd_conv)
 lemma heap_move_frame:
-  "h \<notin> H \<Longrightarrow> execute (move_place (Place (HeapCell h) path)) s = (r,t) \<Longrightarrow> heap_agrees_on H s t"
+  "h \<notin> H \<Longrightarrow> run (move_place (Place (HeapCell h) path)) s = (r,t) \<Longrightarrow> heap_agrees_on H s t"
   using move_place_frame[where a="HeapCell h" and S="{}" and H=H and path=path]
   unfolding preserves_def by (metis address.simps snd_conv)
 

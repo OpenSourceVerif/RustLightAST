@@ -43,7 +43,7 @@ lemma quiet_frame: "wf_rel R \<Longrightarrow> R s F v x \<Longrightarrow> quiet
 
 lemma bool_invoke:
   assumes fn: "bool_fn ge s F v f" and ptr: "observes s p = ResVal v"
-  obtains t where "runs (apply_at ge p v (VBool x)) s (VBool (f x)) t" "quiet s t"
+  obtains t where "exec (apply_at ge p v (VBool x)) s (VBool (f x)) t" "quiet s t"
 proof -
   have a: "rel_bool s {} (VBool x) x" by (simp add: rel_scalar_def)
   show thesis
@@ -56,7 +56,7 @@ qed
 
 lemma bool_shared_invoke:
   assumes fn: "rel_rc (bool_fn ge) s F (VRc h) f" and ptr: "observes s p = ResVal (VRc h)"
-  obtains u where "runs (through ge p (VBool x)) s (VBool (f x)) u"
+  obtains u where "exec (through ge p (VBool x)) s (VBool (f x)) u"
     "quiet s u" "rel_rc (bool_fn ge) u F (VRc h) f"
 proof -
   have a: "rel_bool s {} (VBool x) x" by (simp add: rel_scalar_def)
@@ -70,27 +70,27 @@ qed
 
 lemma repeat_shared:
   assumes fn: "rel_rc (bool_fn ge) s F (VRc h) f" and ptr: "observes s p = ResVal (VRc h)"
-  obtains t where "runs (\<lambda>k. list_v (\<lambda>x. through ge p (VBool x) k) xs) s
+  obtains t where "exec (\<lambda>k. list_v (\<lambda>x. through ge p (VBool x) k) xs) s
       (map (\<lambda>x. VBool (f x)) xs) t" "quiet s t" "rel_rc (bool_fn ge) t F (VRc h) f"
 proof -
-  have loop: "\<exists>t. runs (\<lambda>k. list_v (\<lambda>x. through ge p (VBool x) k) xs) s
+  have loop: "\<exists>t. exec (\<lambda>k. list_v (\<lambda>x. through ge p (VBool x) k) xs) s
       (map (\<lambda>x. VBool (f x)) xs) t \<and> quiet s t"
     using fn ptr
   proof (induction xs arbitrary: s)
     case Nil then show ?case by (intro exI[of _ s]) (simp add: pure_v_def emit_def)
   next
     case (Cons x xs)
-    obtain u where first: "runs (through ge p (VBool x)) s (VBool (f x)) u"
+    obtain u where first: "exec (through ge p (VBool x)) s (VBool (f x)) u"
       and q: "quiet s u" and fn': "rel_rc (bool_fn ge) u F (VRc h) f"
       by (rule bool_shared_invoke[OF Cons.prems])
     have "agrees_on {p} s u" by (rule quiet_agrees[OF q]) (simp add: Cons.prems)
     then have ptr': "observes u p = ResVal (VRc h)" by (simp add: Cons.prems)
-    obtain t where rest: "runs (\<lambda>k. list_v (\<lambda>x. through ge p (VBool x) k) xs) u
+    obtain t where rest: "exec (\<lambda>k. list_v (\<lambda>x. through ge p (VBool x) k) xs) u
          (map (\<lambda>x. VBool (f x)) xs) t" "quiet u t" using Cons.IH[OF fn' ptr'] by blast
     show ?case by (rule exI[of _ t], rule conjI[OF _ quiet_trans[OF q rest(2)]],
-       simp only: list.map, rule runs_list_cons, rule first, rule rest(1))
+       simp only: list.map, rule exec_list_cons, rule first, rule rest(1))
   qed
-  obtain t where r: "runs (\<lambda>k. list_v (\<lambda>x. through ge p (VBool x) k) xs) s
+  obtain t where r: "exec (\<lambda>k. list_v (\<lambda>x. through ge p (VBool x) k) xs) s
       (map (\<lambda>x. VBool (f x)) xs) t" "quiet s t" using loop by blast
   show thesis by (rule that[OF r], rule quiet_frame[OF wf_rel_pointer[OF wf_rel_fn]], rule fn, rule r)
 qed
@@ -113,7 +113,7 @@ lemma captured_call:
 proof -
   obtain F v where obj: "observes s (heap_root h) = ResVal v" and r: "bool_fn ge s F v f"
     by (rule rc_functionE[OF fn]) assumption+
-  have get: "runs (\<lambda>k. callable_place k q) s (heap_root h,v) s"
+  have get: "exec (\<lambda>k. callable_place k q) s (heap_root h,v) s"
     by (rule rc_target[OF ptr obj]) (use r in \<open>simp add: rel_fn_def\<close>)
   have act: "reaches (apply_at ge (heap_root h) v w) u (returns_bool s (f x))"
     if a: "returns_bool s x w u" for w u
@@ -122,7 +122,7 @@ proof -
     have fn': "bool_fn ge u F v f" by (rule quiet_frame[OF wf_rel_fn], rule r, rule qu)
     have "agrees_on {heap_root h} s u" by (rule quiet_agrees[OF qu]) (simp add: obj)
     then have at: "observes u (heap_root h) = ResVal v" by (simp add: obj)
-    obtain t where run: "runs (apply_at ge (heap_root h) v (VBool x)) u (VBool (f x)) t"
+    obtain t where run: "exec (apply_at ge (heap_root h) v (VBool x)) u (VBool (f x)) t"
       and qt: "quiet u t" by (rule bool_invoke[OF fn' at])
     show ?thesis using a run quiet_trans[OF qu qt] unfolding reaches_def by auto
   qed
@@ -130,7 +130,7 @@ proof -
     apply (rule expr_stepI, simp add: eval_expr_step_def Let_def tv_selectors
       del: callable_place.simps operands.simps)
     apply (rule reaches_bind, rule tv_place_var[OF lookup], rule reaches_bind)
-    apply (rule reaches_from_run[OF get], simp only: prod.case)
+    apply (rule reaches_from_exec[OF get], simp only: prod.case)
     apply (rule reaches_bind, simp only: reaches_operands)
     apply (rule tv_list_cons, rule reaches_weaken[OF arg], rule tv_list_nil)
     by (rule act)
@@ -218,7 +218,7 @@ proof -
        (\<exists>H. rel_bool t H y (f x) \<and> quiet u t))"
       unfolding move_closure_call w
       apply (rule reaches_finish_call, rule reaches_bind)
-      apply (rule reaches_from_run, rule var_parameter[OF ok])
+      apply (rule reaches_from_exec, rule var_parameter[OF ok])
       apply (simp only: Let_def append.simps eval_expr_def[symmetric])
       apply (rule reaches_catch, rule reaches_weaken[OF body[OF b read]])
       by (rule post)
@@ -303,7 +303,7 @@ corollary comp_many:
     and cell: "at_nat (heap_cells s) b = Some (RcValue (Suc n)
        (VClosure (comp_code m theta i j k) (comp_fields j k h l)))"
     and ptr: "observes s q = ResVal (VRc b)"
-  obtains t where "runs (\<lambda>fuel. list_v (\<lambda>x. through ge q (VBool x) fuel) xs) s
+  obtains t where "exec (\<lambda>fuel. list_v (\<lambda>x. through ge q (VBool x) fuel) xs) s
       (map (\<lambda>x. VBool (f (g x))) xs) t" "quiet s t"
     "rel_rc (bool_fn ge) t (insert (heap_root b) (F \<union> G)) (VRc b) (f \<circ> g)"
 proof -

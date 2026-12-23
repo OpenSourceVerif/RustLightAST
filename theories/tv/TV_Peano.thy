@@ -167,14 +167,14 @@ lemma all_inputs: "\<exists>s F v. rep s F v n"
 
 lemma clone_exact:
   assumes "rep s F v n"
-  shows "\<exists>w t G cells. runs (\<lambda>k. clone_val k v) s w t \<and> rep t G w n \<and>
+  shows "\<exists>w t G cells. exec (\<lambda>k. clone_val k v) s w t \<and> rep t G w n \<and>
     G \<subseteq> fresh_heap s \<and> stack_slots t = stack_slots s \<and>
     heap_cells t = heap_cells s @ cells \<and> length cells = n"
   using assms
 proof (induction n arbitrary: s F v)
   case 0
-  have run: "runs (\<lambda>k. clone_val k v) s v s"
-    by (rule runs_shift) (use 0 in \<open>simp add: rep_zero_iff pure_v_def emit_def bind_v_def\<close>)
+  have run: "exec (\<lambda>k. clone_val k v) s v s"
+    by (rule exec_shift) (use 0 in \<open>simp add: rep_zero_iff pure_v_def emit_def bind_v_def\<close>)
   show ?case by (intro exI[of _ v] exI[of _ s] exI[of _ F] exI[of _ "[]"])
     (use 0 run in \<open>simp add: rep_zero_iff\<close>)
 next
@@ -182,24 +182,24 @@ next
   obtain h x I where v: "v = VCtor adt suc [VBox h]"
     and cell: "at_nat (heap_cells s) h = Some (BoxValue x)" and sub: "rep s I x n"
     using Suc.prems unfolding rep_step by blast
-  obtain w t G cells where run: "runs (\<lambda>k. clone_val k x) s w t" and out: "rep t G w n"
+  obtain w t G cells where run: "exec (\<lambda>k. clone_val k x) s w t" and out: "rep t G w n"
     and facts: "G \<subseteq> fresh_heap s" "stack_slots t = stack_slots s"
       "heap_cells t = heap_cells s @ cells" "length cells = n"
     using Suc.IH[OF sub] by blast
   let ?j = "length (heap_cells t)"
   let ?u = "t\<lparr>heap_cells := heap_cells t @ [BoxValue w]\<rparr>"
-  have read: "runs (\<lambda>_. read_place (heap_root h)) s x s"
-    by (simp only: runs_const read_heap_root[OF cell wf_intact[OF rep_wf sub]])
-  have alloc: "runs (\<lambda>_. alloc_heap (BoxValue w)) t ?j ?u" by (simp add: alloc_heap_def)
-  have box: "runs (\<lambda>k. clone_val k (VBox h)) s (VBox ?j) ?u"
-    apply (rule runs_shift) unfolding clone_val.simps rval.case
-    by (rule runs_bind[OF read], rule runs_bind[OF run], rule runs_bind[OF alloc], rule runs_pure)
-  have args: "runs (\<lambda>k. list_v (clone_val k) [VBox h]) s [VBox ?j] ?u"
-    by (rule runs_list_cons[where f=clone_val and x="VBox h", OF box])
+  have read: "exec (\<lambda>_. read_place (heap_root h)) s x s"
+    by (simp only: exec_const read_heap_root[OF cell wf_intact[OF rep_wf sub]])
+  have alloc: "exec (\<lambda>_. alloc_heap (BoxValue w)) t ?j ?u" by (simp add: alloc_heap_def)
+  have box: "exec (\<lambda>k. clone_val k (VBox h)) s (VBox ?j) ?u"
+    apply (rule exec_shift) unfolding clone_val.simps rval.case
+    by (rule exec_bind[OF read], rule exec_bind[OF run], rule exec_bind[OF alloc], rule exec_pure)
+  have args: "exec (\<lambda>k. list_v (clone_val k) [VBox h]) s [VBox ?j] ?u"
+    by (rule exec_list_cons[where f=clone_val and x="VBox h", OF box])
        (simp add: pure_v_def emit_def)
-  have rv: "runs (\<lambda>k. clone_val k v) s (VCtor adt suc [VBox ?j]) ?u"
-    apply (rule runs_shift) unfolding v clone_val.simps rval.case
-    by (rule runs_bind, rule args, rule runs_pure)
+  have rv: "exec (\<lambda>k. clone_val k v) s (VCtor adt suc [VBox ?j]) ?u"
+    apply (rule exec_shift) unfolding v clone_val.simps rval.case
+    by (rule exec_bind, rule args, rule exec_pure)
   show ?case
     apply (rule exI, rule exI, rule exI, rule exI[of _ "cells @ [BoxValue w]"])
     apply (rule conjI, rule rv, rule conjI, rule add_successor[OF out])

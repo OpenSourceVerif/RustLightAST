@@ -1,4 +1,4 @@
-theory TV_Execute_Props
+theory TV_Run_Props
   imports TV_Refine
 begin
 
@@ -9,8 +9,8 @@ theorem eval_call_with_types_mono:
   unfolding eval_call_with_types_def by (rule evaluator_mono_call[OF eval_fuel_mono])
 
 theorem eval_call_with_types_determinate:
-  assumes "execute (eval_call_with_types k ge p ts xs) s = (a,t)"
-      and "execute (eval_call_with_types l ge p ts xs) s = (b,u)"
+  assumes "run (eval_call_with_types k ge p ts xs) s = (a,t)"
+      and "run (eval_call_with_types l ge p ts xs) s = (b,u)"
       and "a \<noteq> ResTimeout" "b \<noteq> ResTimeout"
   shows "a = b \<and> t = u"
   using assms eval_call_with_types_mono[of k l ge p ts xs] eval_call_with_types_mono[of l k ge p ts xs]
@@ -58,21 +58,21 @@ lemma instance_bodyI:
 
 lemma instance_reaches_iff:
   "tv_instance_at ge p ts xs s Q \<longleftrightarrow>
-   (\<exists>k v t. execute (eval_call_with_types k ge p ts xs) s = (ResVal v,t) \<and> Q v t)"
+   (\<exists>k v t. run (eval_call_with_types k ge p ts xs) s = (ResVal v,t) \<and> Q v t)"
 proof
   assume "tv_instance_at ge p ts xs s Q"
-  then show "\<exists>k v t. execute (eval_call_with_types k ge p ts xs) s = (ResVal v,t) \<and> Q v t"
-    unfolding reaches_def runs_def by (metis order_refl)
+  then show "\<exists>k v t. run (eval_call_with_types k ge p ts xs) s = (ResVal v,t) \<and> Q v t"
+    unfolding reaches_def exec_def by (metis order_refl)
 next
-  assume "\<exists>k v t. execute (eval_call_with_types k ge p ts xs) s = (ResVal v,t) \<and> Q v t"
-  then obtain k v t where step: "execute (eval_call_with_types k ge p ts xs) s = (ResVal v,t)"
+  assume "\<exists>k v t. run (eval_call_with_types k ge p ts xs) s = (ResVal v,t) \<and> Q v t"
+  then obtain k v t where step: "run (eval_call_with_types k ge p ts xs) s = (ResVal v,t)"
     and post: "Q v t" by blast
   show "tv_instance_at ge p ts xs s Q"
-    by (rule reaches_from_run[where v=v and t=t], rule runs_monoI[where n=k], rule step, erule eval_call_with_types_mono, rule post)
+    by (rule reaches_from_exec[where v=v and t=t], rule exec_monoI[where n=k], rule step, erule eval_call_with_types_mono, rule post)
 qed
 
 lemma instance_new_slots_dead:
-  assumes ok: "execute (eval_call_with_types k ge p ts xs) s = (ResVal v,t)"
+  assumes ok: "run (eval_call_with_types k ge p ts xs) s = (ResVal v,t)"
     and start: "length (stack_slots s) \<le> i" and end_slot: "i < length (stack_slots t)"
   shows "at_nat (stack_slots t) i = Some StackDead"
 proof -

@@ -21,14 +21,14 @@ proof -
     (\<lambda>q t. q = ?j \<and> t = ?u)"
     by (rule tv_place_rvalue, simp, rule expr_stepI)
        (simp add: Let_def eval_expr_step_def eval_path_def nofn nc ctor)
-  have get: "runs (\<lambda>k. callable_place k ?j) ?u (?j,VFunction p) ?u"
-    by (rule runs_shift) (simp add: runs_def read_place_def bind_v_def emit_def pure_v_def)
+  have get: "exec (\<lambda>k. callable_place k ?j) ?u (?j,VFunction p) ?u"
+    by (rule exec_shift) (simp add: exec_def read_place_def bind_v_def emit_def pure_v_def)
   have result: "tv_call_at ge p [x] t Q" if q: "Q (VCtor adt (last p) [x]) t" for x t
     by (rule call_stepI) (simp add: eval_call_step_def prep nofn ctor q)
   show ?thesis
     apply (rule expr_stepI, simp add: Let_def eval_expr_step_def nofn tv_selectors del: callable_place.simps operands.simps)
     apply (rule reaches_bind, rule reaches_weaken[OF ptr], elim conjE, hypsubst)
-    apply (rule reaches_bind, rule reaches_from_run[OF get])
+    apply (rule reaches_bind, rule reaches_from_exec[OF get])
     apply (simp only: prod.case apply_value_def rval.case eval_call_def[symmetric])
     apply (rule reaches_bind, simp only: reaches_operands)
     apply (rule tv_list_cons, rule reaches_weaken[OF arg], rule tv_list_nil)
@@ -130,10 +130,10 @@ proof -
   let ?p = "Place (StackSlot (Suc (length (stack_slots s)))) []"
   have ok: "intact x" by (rule wf_intact[OF rep_wf a])
   have rel: "rep ?u F x n" by (rule rep_frame[OF a]) (simp add: parameter_memory_def)
-  have rd: "execute (read_place ?p) ?u = (ResVal x,?u)"
+  have rd: "run (read_place ?p) ?u = (ResVal x,?u)"
     using ok by (simp add: parameter_memory_def read_place_def nth_append
       bind_v_def pure_v_def emit_def)
-  obtain w t G cs where run: "runs (\<lambda>k. clone_val k x) ?u w t" and out: "rep t G w n"
+  obtain w t G cs where run: "exec (\<lambda>k. clone_val k x) ?u w t" and out: "rep t G w n"
     and f: "G \<subseteq> fresh_heap ?u" "stack_slots t = stack_slots ?u"
       "heap_cells t = heap_cells ?u @ cs" "length cs = n"
     using clone_exact[OF rel] by blast
@@ -147,7 +147,7 @@ proof -
     apply (rule tv_box_new)
     apply (rule tv_clone_var_exact[OF _ rd])
      apply (simp add: parameter_frame_def)
-    apply (rule reaches_from_run[OF run])
+    apply (rule reaches_from_exec[OF run])
     apply (simp only: last_snoc)
     apply (subst len)
     apply (rule finish_chain[OF a add_successor[OF out], where cs="cs @ [BoxValue w]" and p="adt @ [suc]"])
@@ -175,14 +175,14 @@ corollary chain_result:
   assumes verified: "validates_entry ge path calls f contract"
     and legal: "legal_nat s x"
   obtains v t where "\<exists>n F. rep s F x n"
-    "runs (\<lambda>k. eval_call k ge path [x]) s v t"
+    "exec (\<lambda>k. eval_call k ge path [x]) s v t"
     "\<And>n F. rep s F x n \<Longrightarrow> (\<exists>H. rep t H v (f n) \<and> H \<subseteq> fresh_heap s) \<and> chain_effect F n s v t"
 proof -
   have c: "calls [x] s" by (simp add: calls_def legal)
   show thesis
   proof (rule validated_all_interpretations[OF verified c])
     fix v t
-    assume "\<exists>x'. fn_pre contract x' [x] s" and run: "runs (\<lambda>k. eval_call k ge path [x]) s v t"
+    assume "\<exists>x'. fn_pre contract x' [x] s" and run: "exec (\<lambda>k. eval_call k ge path [x]) s v t"
       and post: "\<And>n. fn_pre contract n [x] s \<Longrightarrow>
         output_rel contract (f n) [x] s v t \<and> effects contract n [x] s v t"
     show thesis

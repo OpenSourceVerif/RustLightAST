@@ -118,8 +118,8 @@ text \<open>Writing an intact value can also initialize a moved field. The old
 
 lemma raw_write_effect:
   assumes access: "writable s p"
-  obtains t where "execute (write_place p y) s = (ResVal (),t)"
-    "execute (peek_place p) t = (ResVal y,t)" "writes_only p s t"
+  obtains t where "run (write_place p y) s = (ResVal (),t)"
+    "run (peek_place p) t = (ResVal y,t)" "writes_only p s t"
 proof -
   obtain a ps where p: "p = Place a ps" by (cases p) auto
   have allowed: "writable_root s a" using access by (simp add: p)
@@ -128,9 +128,9 @@ proof -
   obtain u where update: "replace_at ps v y = Some u" using update_exists[OF proj] by blast
   obtain t where store: "replace_root s a u = Some t"
     using allowed replace_root_iff[of s a u] by blast
-  have wr: "execute (write_place p y) s = (ResVal (),t)"
+  have wr: "run (write_place p y) s = (ResVal (),t)"
     by (simp add: p root update store)
-  have result: "execute (peek_place p) t = (ResVal y,t)"
+  have result: "run (peek_place p) t = (ResVal y,t)"
     by (simp add: p updated_root[OF store] project_update[OF update] pure_v_def emit_def)
   have same: "observes t q = observes s q" if sep: "\<not> overlaps p q" for q
   proof -
@@ -152,11 +152,11 @@ qed
 
 lemma write_effect:
   assumes access: "writable s p" and ok: "intact y"
-  obtains t where "execute (write_place p y) s = (ResVal (),t)"
+  obtains t where "run (write_place p y) s = (ResVal (),t)"
     "observes t p = ResVal y" "writes_only p s t"
 proof -
-  obtain t where w: "execute (write_place p y) s = (ResVal (),t)"
-    "execute (peek_place p) t = (ResVal y,t)" "writes_only p s t"
+  obtain t where w: "run (write_place p y) s = (ResVal (),t)"
+    "run (peek_place p) t = (ResVal y,t)" "writes_only p s t"
     by (rule raw_write_effect[OF access])
   show thesis by (rule that[OF w(1) _ w(3)])
     (simp add: observes_def read_place_def bind_v_def w(2) ok pure_v_def emit_def)

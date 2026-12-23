@@ -10,12 +10,12 @@ text \<open>Assignment first consumes its RHS. Dropping the previous contents
 
 lemma reaches_protect:
   "reaches (\<lambda>k. protect_operand v (a k)) s Q \<longleftrightarrow> reaches a s Q"
-  unfolding reaches_def runs_def by (simp only: protect_normal)
+  unfolding reaches_def exec_def by (simp only: protect_normal)
 
 lemma tv_assign:
   assumes rhs: "tv_expr_at ge fr e s (\<lambda>v t. tv_place_at ge fr l t (\<lambda>p u.
-    \<exists>old z. writable u p \<and> execute (peek_place p) u = (ResVal old,u) \<and>
-      execute (write_place p v) (drop_value old u) = (ResVal (),z) \<and> Q VUnit z))"
+    \<exists>old z. writable u p \<and> run (peek_place p) u = (ResVal old,u) \<and>
+      run (write_place p v) (drop_value old u) = (ResVal (),z) \<and> Q VUnit z))"
   shows "tv_expr_at ge fr (Expr (EAssign l e) (Some ty)) s Q"
   apply (rule expr_stepI, simp add: eval_expr_step_def Let_def tv_selectors)
   apply (rule reaches_bind, rule reaches_weaken[OF rhs])
@@ -25,8 +25,8 @@ lemma tv_assign:
 
 lemma tv_assign_op:
   assumes rhs: "tv_expr_at ge fr e s (\<lambda>b t. tv_place_at ge fr l t (\<lambda>p u.
-    \<exists>a v z. execute (read_place p) u = (ResVal a,u) \<and>
-      eval_bop op a b = ResVal v \<and> execute (write_place p v) u = (ResVal (),z) \<and>
+    \<exists>a v z. run (read_place p) u = (ResVal a,u) \<and>
+      eval_bop op a b = ResVal v \<and> run (write_place p v) u = (ResVal (),z) \<and>
       Q VUnit z))"
   shows "tv_expr_at ge fr (Expr (EAssignOp op l e) (Some ty)) s Q"
   apply (rule expr_stepI, simp add: eval_expr_step_def Let_def tv_selectors)

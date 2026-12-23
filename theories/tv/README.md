@@ -2,6 +2,12 @@
 
 这里验证给定的 RustLight 函数对原 Isabelle/HOL 函数的实现。先固定调用范围和规格，再检查具体代码。单态入口、指定实例的验证以及泛型接口的完整验证有不同的证据要求。
 
+## 从求值到正常执行
+
+[RL_Store](../semantics/RL_Store.thy) 用 `Action` 包装内存变换函数。`run (Action f) s = f s`，讲义把 `run a s` 简写成 `a(s)`。例如 `run (eval_call k ge p vs) s` 给出指定 fuel 下的结果和终态，结果可以是超时。
+
+[TV_Refine](TV_Refine.thy) 的 `exec A s v t` 对应正常执行判断 `⟨A, s⟩ ⇓ (v, t)`。它要求存在阈值 N，使得每个 k ≥ N 都满足 `run (A k) s = (ResVal v, t)`。`exec_bind` 组合两个正常执行判断。`reaches A s Q` 进一步要求存在满足 `Q v t` 的正常结果。
+
 ## 第二层的三块内容
 
 | 证明顺序 | 可复用的结论 |
@@ -23,7 +29,7 @@
 | 编号 | 已确定的要求 | 状态 | 实现和验收证据 | 适用范围、未完成的原因 |
 |---|---|---|---|---|
 | 1.1 | 源端采用原 HOL 函数，code equations 只用于改写 | 完整 | [TV_Fn_Spec](TV_Fn_Spec.thy) 的 `fn_refinement` 直接使用 `f x` | 每个验证任务需指定真实的 HOL 常量。样例的数学函数不能自动替代其他翻译任务的源函数。 |
-| 1.2 | 正常域内完全正确，域外可另证部分正确 | 完整 | [TV_Refine](TV_Refine.thy) 的 `runs`、`safe_outcome`，[TV_Fn_Spec](TV_Fn_Spec.thy) 的 `fn_refinement_fuel`、`fn_refinement_partial`、`partial_refinement_observation` | 域内必须正常返回，部分正确性允许 panic 和超时，排除 stuck 与泄漏的 return。扩大域需另证，见 [add_one_safe](TV_F1_Test.thy)。 |
+| 1.2 | 正常域内完全正确，域外可另证部分正确 | 完整 | [TV_Refine](TV_Refine.thy) 的 `exec`、`safe_outcome`，[TV_Fn_Spec](TV_Fn_Spec.thy) 的 `fn_refinement_fuel`、`fn_refinement_partial`、`partial_refinement_observation` | 域内必须正常返回，部分正确性允许 panic 和超时，排除 stuck 与泄漏的 return。扩大域需另证，见 [add_one_safe](TV_F1_Test.thy)。 |
 | 1.3 | 带 fuel 的确定性大步语义，可按输入证明终止 | 完整 | [TV_Mem_Props](TV_Mem_Props.thy) 的 `eval_call_mono`，[TV_Recursive_Test](TV_Recursive_Test.thy) 的 `countdown_correct` | 归纳覆盖全部 u32。单次超时不能判发散，无物理栈空间或运行时长保证。 |
 | 1.4 | 保留单层 AST 与现有 parser/printer 工作 | 完整 | [TV_Entry_Test](TV_Entry_Test.thy) 经 parse、resolve、elaborate 接入。会话见 [ROOT](../ROOT) | 栈槽失效只涉及存储、求值和相应证明。保留单层 AST、elaboration 和往返证明。 |
 | 1.5 | 明确安全信任边界 | 完整 | rustc 负责借用和生命周期检查。TV 仍需证明数学表示、观察结果、资源变化、实例公理 | 以前提方式信任同一份代码通过 rustc。没有形式化 rustc，也未增加对 rustc 方法选择的默认信任。 |
@@ -68,7 +74,7 @@
 
 [RL_Basic](../semantics/RL_Basic.thy) 的 `finish_call` 在每层调用前记下栈长 `n`。正常返回时，`cleanup_from n` 逆序清理新槽中仍由本次调用持有的资源，再将新槽标记为 `StackDead`。前 `n` 个槽保留调用中的写回。移入返回值的所有者继续持有堆对象。panic、超时和卡住的终态原样传递。
 
-[TV_Refine](TV_Refine.thy) 的 `tv_fn_one` 在处理后的内存上检查调用后置条件。`runs_call_stack` 给出新增栈槽失效及旧失效槽保持的保证。`runs_represented_after_call` 对满足 `wf_rel R` 且已证明 `R t F w x` 的终态表示，推出 `F` 中所有栈位置在调用前已分配。允许依赖新堆单元。引用值本身不能证明其目标有效。
+[TV_Refine](TV_Refine.thy) 的 `tv_fn_one` 在处理后的内存上检查调用后置条件。`exec_call_stack` 给出新增栈槽失效及旧失效槽保持的保证。`exec_represented_after_call` 对满足 `wf_rel R` 且已证明 `R t F w x` 的终态表示，推出 `F` 中所有栈位置在调用前已分配。允许依赖新堆单元。引用值本身不能证明其目标有效。
 
 [TV_Lifetime_Test](TV_Lifetime_Test.thy) 覆盖可变引用写回、返回调用者引用、嵌套调用和返回局部引用。最后一个反例绕过 rustc，检查失效目标及其读写结果。rustc 对同一源码报 E0515。
 
@@ -76,7 +82,7 @@
 
 | 原设计 | 核查后采取的措施 | 可观察的区别 |
 |---|---|---|
-| `runs`、`reaches`、fuel 单调性与顺序组合 | 保留。它们只谈执行与终态，未绑定特定表示。 | `validated_all_interpretations` 用同一执行结果满足全部合法输入解释。 |
+| `exec`、`reaches`、fuel 单调性与顺序组合 | 保留。它们只谈执行与终态，未绑定特定表示。 | `validated_all_interpretations` 用同一执行结果满足全部合法输入解释。 |
 | `value_rel` 使用堆编号 | 移除并统一到 `TV_Place_Rel`。原始存储保持引理仍可谈堆下标。 | `heap_unchanged_is_insufficient` 给出堆不变、栈引用却改变含义的反例。 |
 | 二元组强制两份依赖互斥 | 并集合并依赖，独占另用 `compatible` 或 `separated`。 | 同一位置可共享读，独占父子路径会被拒绝。 |
 | 克隆的所有依赖必须是新堆单元 | 由 `clone_rel R E` 显式指定效果，支持组合。 | Rc 可沿用原位置，Box 可分配新根且内部仍共享。 |
@@ -90,7 +96,7 @@
 ```text
 ∀vs s. C vs s ⟶ (∃x. I x vs s)
 
-∀vs s. C vs s ⟶ (∃v t. runs (λk. eval_call k ge p vs) s v t ∧
+∀vs s. C vs s ⟶ (∃v t. exec (λk. eval_call k ge p vs) s v t ∧
     (∀x. I x vs s ⟶ O (f x) vs s v t ∧ E x vs s v t))
 ```
 

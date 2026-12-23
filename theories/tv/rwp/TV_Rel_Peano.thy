@@ -10,11 +10,11 @@ lemma clone_vc:
       length cells = n \<Longrightarrow> Q w t"
   shows "reaches (\<lambda>k. clone_val k x) s Q"
 proof -
-  obtain w t J cells where run: "runs (\<lambda>k. clone_val k x) s w t" and rep: "rep t J w n"
+  obtain w t J cells where run: "exec (\<lambda>k. clone_val k x) s w t" and rep: "rep t J w n"
     and f: "J \<subseteq> fresh_heap s" "stack_slots t = stack_slots s"
       "heap_cells t = heap_cells s @ cells" "length cells = n"
     using clone_exact[OF a] by blast
-  show ?thesis by (rule reaches_from_run[OF run], rule use[OF rep f])
+  show ?thesis by (rule reaches_from_exec[OF run], rule use[OF rep f])
 qed
 end
 end

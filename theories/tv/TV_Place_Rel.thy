@@ -29,7 +29,7 @@ lemma separated_disjoint: "separated F G \<Longrightarrow> F \<inter> G = {}"
   unfolding separated_def by (blast intro: overlaps_refl)
 
 definition observes where
-  "observes s p = fst (execute (read_place p) s)"
+  "observes s p = fst (run (read_place p) s)"
 
 definition valid_footprint where
   "valid_footprint s F \<longleftrightarrow> (\<forall>p\<in>F. \<exists>v. observes s p = ResVal v)"
@@ -187,7 +187,7 @@ lemma wf_valid: "wf_rel R \<Longrightarrow> R s F v a \<Longrightarrow> valid_fo
   by (blast dest: wf_rel_facts)
 
 lemma observes_read:
-  "observes s p = ResVal v \<longleftrightarrow> execute (read_place p) s = (ResVal v,s)"
+  "observes s p = ResVal v \<longleftrightarrow> run (read_place p) s = (ResVal v,s)"
   unfolding observes_def by (metis fst_conv prod.collapse read_place_state)
 
 lemma observes_heap_root:
@@ -303,7 +303,7 @@ proof -
 qed
 
 lemma call_dependencies:
-  assumes c: "execute (eval_call k ge p vs) s = (ResVal v,t)"
+  assumes c: "run (eval_call k ge p vs) s = (ResVal v,t)"
       and ok: "valid_footprint t F"
   shows "no_new_stack_dependency s F"
 proof (unfold no_new_stack_dependency_def, intro allI impI)
@@ -321,13 +321,13 @@ proof (unfold no_new_stack_dependency_def, intro allI impI)
 qed
 
 theorem represented_after_call:
-  assumes c: "execute (eval_call k ge p vs) s = (ResVal v,t)"
+  assumes c: "run (eval_call k ge p vs) s = (ResVal v,t)"
       and wf: "wf_rel R" and rep: "R t F w x"
   shows "no_new_stack_dependency s F"
   by (rule call_dependencies[OF c wf_valid[OF wf rep]])
 
 lemma no_local_reference:
-  assumes c: "execute (eval_call k ge p vs) s = (ResVal v,t)"
+  assumes c: "run (eval_call k ge p vs) s = (ResVal v,t)"
       and n: "length (stack_slots s) \<le> i"
   shows "\<not> rel_ref m R t F (VRef m (Place (StackSlot i) fs)) x"
 proof -

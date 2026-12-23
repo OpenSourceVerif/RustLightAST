@@ -65,8 +65,8 @@ local
     dead_access moved_access allocation_preserves_dead retire_shape retire_before retire_after
     retired_root retired_unreadable finish_call_success finish_call_other finish_callE
     successful_call new_slots_dead retire_observation call_dependencies represented_after_call
-    no_local_reference eval_fuel_keeps_dead eval_call_keeps_dead runs_call_stack
-    runs_represented_after_call tv_fn_one eval_call_mono eval_call_extends retire_writes_only
+    no_local_reference eval_fuel_keeps_dead eval_call_keeps_dead exec_call_stack
+    exec_represented_after_call tv_fn_one eval_call_mono eval_call_extends retire_writes_only
     validated_all_interpretations validated_call validate_by_spec
     fn_refinement_fuel fn_refinement_partial partial_refinement_observation
     fn_refinement_observation validated_dispatch missing_instance

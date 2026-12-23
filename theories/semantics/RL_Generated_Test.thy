@@ -49,7 +49,7 @@ text \<open>Observe ownership across the return boundary, before dropping
 definition returned where
   "returned c name = (let ge = build_genv c in do {
      n \<leftarrow> lookup_symbol (symbols ge) (source_bytes name);
-     Some (execute (eval_call_with_types 256 ge [n] [] []) empty_memory) })"
+     Some (run (eval_call_with_types 256 ge [n] [] []) empty_memory) })"
 
 fun strong_count :: "memory \<Rightarrow> nat \<Rightarrow> nat option" where
   "strong_count s i = (case at_nat (heap_cells s) i of Some (RcValue k _) \<Rightarrow> Some k | _ \<Rightarrow> None)"

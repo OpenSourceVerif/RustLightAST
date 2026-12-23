@@ -11,7 +11,7 @@ definition observe_call :: "nat \<Rightarrow> genv \<Rightarrow> integer list \<
     None \<Rightarrow> (17,0,False)
   | Some n \<Rightarrow> (case prepare_instance ge [n] [] of None \<Rightarrow> (18,0,False)
     | Some (scope,m,theta,body) \<Rightarrow> (let
-         (out,s) = execute (eval_call_with_types (Suc k) ge [n] [] []) empty_memory;
+         (out,s) = run (eval_call_with_types (Suc k) ge [n] [] []) empty_memory;
          (tag,v) = observe out;
          clean = (list_all ((=) StackDead) (stack_slots s) \<and> list_all ((=) HeapDead) (heap_cells s))
        in (tag,v,clean))))"
@@ -50,7 +50,7 @@ text \<open>Closed, nullary, scalar observers have no incoming roots. On
   boundary is explicit: ordinary calls and diagnostic executions retain
   their original observation point. No heap sweep or forced zero counts.\<close>
 definition unwind_boundary :: "'a action \<Rightarrow> 'a action" where
-  "unwind_boundary a = Action (\<lambda>s. case execute a s of
+  "unwind_boundary a = Action (\<lambda>s. case run a s of
       (ResPanic,t) \<Rightarrow> (ResPanic,cleanup_from (length (stack_slots s)) t)
     | other \<Rightarrow> other)"
 
@@ -62,7 +62,7 @@ definition observe_closed :: "nat \<Rightarrow> genv \<Rightarrow> integer list 
     None \<Rightarrow> (17,0,False)
   | Some n \<Rightarrow> (case prepare_instance ge [n] [] of None \<Rightarrow> (18,0,False)
     | Some _ \<Rightarrow> (let
-         (out,s) = execute (unwind_boundary (eval_call_with_types (Suc k) ge [n] [] [])) empty_memory;
+         (out,s) = run (unwind_boundary (eval_call_with_types (Suc k) ge [n] [] [])) empty_memory;
          (tag,v) = observe out;
          clean = (list_all ((=) StackDead) (stack_slots s) \<and> list_all ((=) HeapDead) (heap_cells s))
        in (tag,v,clean))))"
