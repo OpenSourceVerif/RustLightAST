@@ -1,14 +1,11 @@
 theory TV_Rel_WP
-imports "RustLight_TV.TV_Next"
+imports "RustLight_TV_Rel.TV_Relational"
 begin
 
 text \<open>e is the value of the open HOL term. The initial store is frozen at entry.
   Normal termination is eventual success for all sufficiently large fuel.\<close>
 definition total_wp where "total_wp A Q s \<longleftrightarrow> reaches A s Q"
 definition rwp where "rwp e A Q s \<longleftrightarrow> total_wp A (Q s e) s"
-definition rel_hoare where
- "rel_hoare P e A Q \<longleftrightarrow> (\<forall>s. P s \<longrightarrow> (\<exists>v t. exec A s v t \<and> Q s e v t))"
-
 lemma rel_iff: "rel_hoare P e A Q \<longleftrightarrow> (\<forall>s. P s \<longrightarrow> rwp e A Q s)"
  unfolding rel_hoare_def rwp_def total_wp_def reaches_def by simp
 lemma weakest: "rel_hoare P e A Q \<Longrightarrow> P s \<Longrightarrow> rwp e A Q s"
@@ -40,17 +37,6 @@ lemma wp_spec:
      and post: "\<And>v t. R s e v t \<Longrightarrow> Q v t"
  shows "reaches A s Q"
  by (rule reaches_weaken[OF wp_elim[OF weakest[OF spec pre]] post])
-lemma rel_api:
- "fn_refinement g path f S \<longleftrightarrow>
-  (\<forall>x vs. rel_hoare (fn_pre S x vs) (f x) (\<lambda>k. eval_call k g path vs)
-     (\<lambda>s y. fn_post S x y vs s))"
- unfolding fn_refinement_def rel_hoare_def reaches_def by simp
-lemma rel_entry:
- "target_covered C S \<Longrightarrow>
-  (\<And>x vs. rel_hoare (fn_pre S x vs) (f x) (\<lambda>k. eval_call k g path vs)
-       (\<lambda>s y. fn_post S x y vs s)) \<Longrightarrow> validates_entry g path C f S"
- by (simp add: validates_entry_def rel_api)
-
 text \<open>Proved sufficient rules. No axiom about which branch is taken.\<close>
 definition choose_wp where "choose_wp b L R \<longleftrightarrow> (if b then L else R)"
 lemma chooseI: "(b \<Longrightarrow> L) \<Longrightarrow> (\<not>b \<Longrightarrow> R) \<Longrightarrow> choose_wp b L R"
