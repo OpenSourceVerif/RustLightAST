@@ -25,3 +25,13 @@ isabelle build -b -d Isabelle2Rust -d RustLightAST/theories -o threads=4 RustLig
 [TV_Fixed](TV_Fixed.thy) 在布尔子语言中先建立同一前序分解，再用 fixed_fwd 或 fixed_wp 消费。两条路径应逐项比较 PLAN、目标与规则数量。BODY 以微秒记分解后的证明时间，TV_COST 以秒记方法用时，NODE 报告该步开始时的子目标大小。两种路径都要求两个分支的证明。执行时仍依照短路语义。
 
 [TV_Fixed_WP](TV_Fixed_WP.thy) 用后续条件表达固定内存下的布尔求值，由同一组已证明的语义规则导出。该实验与旧 rvcg 独立。
+
+## 递归调用之间的保持断言
+
+[TV_Preserve](TV_Preserve.thy) 从显式供应的局部事实出发，按登记顺序应用已证的 Horn 规则。推导至多三轮，最多保存 96 条不同的事实，单次方法限时 120 秒。作为种子的事实必须是没有未实例化项变量的 HOL 命题。带前提或仍含项变元的候选不会进入事实表。方法可以化简和空集求交的条件，其他分离前提需要已有证据。它检查输入规则与事实的 oracle，并保留 Isabelle 的推导。调用方仍需审计完整入口。
+
+- `tv_carry rules : facts` 用原有或新推导的事实关闭当前目标。
+- `tv_follow call that : rules : facts` 按顺序实例化带有 obtains 结论的调用规则，回溯选择与当前目标相符的实参，再用当前的 that 处理返回事实。带全称 fuel 参数的返回前提可作为规则使用。参见 [两次堆扩展后的调用](TV_Automation_Test.thy)。
+- `FRAME` 记录候选断言和轮次，`FRAME_USED` 记录最终选用的调用前提，`FRAME_RESULT` 记录完成状态、用时和规则名。组合出的匿名规则名可能显示为 unknown。失败时 `FRAME_OPEN` 保留原始义务。将配置 `tv_preserve_enabled` 设为 false 后，方法只使用直接给出的事实，可用于同目标对照。
+
+调用契约、归纳分支、前序执行效果与可用规则仍需调用方提供。推导不会生成新递归不变量。

@@ -1,6 +1,52 @@
 theory TV_Automation_Test
-imports TV_Cases TV_Derive_Link TV_Fixed "RustLight_TV_Direct.TV_Forward_Test"
+imports TV_Cases TV_Preserve TV_Derive_Link TV_Fixed "RustLight_TV_Direct.TV_Forward_Test"
 begin
+
+section \<open>Preservation across successive heap extensions\<close>
+
+context
+ fixes P :: "rval obs"
+ assumes law: "exclusive_shape P"
+begin
+
+lemma two_appends:
+ assumes r: "P s F v" and steps: "appended s (t::memory)" "appended t u"
+ shows "P u F v"
+ by (tv_carry appended_frame[OF law] : r steps)
+
+lemma visit:
+ assumes r: "P s F v"
+ obtains z where "\<And>k::nat. 0 \<le> k \<Longrightarrow> P s F z"
+ by (rule that[of v], rule r)
+
+lemma visit_after_append:
+ assumes r: "P s F v" and steps: "appended s (t::memory)" "appended t u"
+ shows "\<exists>w. P u F w"
+proof -
+ obtain z where kept: "\<And>k::nat. 0 \<le> k \<Longrightarrow> P u F z"
+   by (tv_follow visit that : appended_frame[OF law] : r steps)
+ show ?thesis by (rule exI[of _ z], rule kept[of 0], simp)
+qed
+
+end
+
+context
+ fixes P :: "rval obs" and s t u :: memory and F :: footprint and v :: rval
+ assumes law: "exclusive_shape P" and old: "P s F v" and edge: "appended s t"
+begin
+ML \<open>
+val _ =
+ let
+   val ctxt = @{context}
+   val goal = Goal.init (Thm.cterm_of ctxt @{prop "P u F v"})
+   val solve = TV_Preserve.tactic NONE @{thms appended_frame[OF law]} @{thms old edge} ctxt
+ in
+   if is_some (Seq.pull (solve 1 goal)) then error "Transport across missing heap extension"
+   else ()
+ end
+\<close>
+end
+
 
 datatype flag_pair = PairOfBits bool bool
 datatype 'a trail = Tip | Extend 'a "'a trail" | Join "'a trail" "'a trail"
@@ -54,7 +100,7 @@ lemma fixed_backward:
 end
 
 ML \<open>
-TV_Certificate.symbolic @{thms flag_rep_exclusive trail_rep_exclusive by_cases
+TV_Certificate.symbolic @{thms flag_rep_exclusive trail_rep_exclusive by_cases two_appends visit_after_append
   duplicate_labels inconsistent_field fixed_forward fixed_backward}
 \<close>
 end
