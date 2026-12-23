@@ -32,6 +32,10 @@ session RustLight_TV_Automation in "tv/automation" = RustLight_TV_Direct +
   options [timeout = 600, quick_and_dirty = false]
   theories TV_Automation_Test
 
+session RustLight_TV_Coverage in "tv/coverage" = RustLight_TV_Automation +
+  options [timeout = 600, quick_and_dirty = false]
+  theories TV_Coverage_Test
+
 session RustLight_TV_RWP in "tv/rwp" = RustLight_TV_Rel +
   options [timeout = 600, quick_and_dirty = false]
   theories
