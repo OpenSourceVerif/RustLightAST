@@ -19,15 +19,17 @@ fun trace mode ctxt path goal src dst rule =
   writeln (space_implode "\t" ["TV_STEP",tag mode,path,src,dst,fst (Thm.get_name_hint rule),
     string_of_int (Term.size_of_term goal)])
 
-fun bool_tac mode prep defs ctxt =
+fun scalar_side ctxt =
  let
-  val base = put_simpset HOL_basic_ss ctxt addsimps (@{thms split_paired_all prod.case} @ defs)
   val calc = ctxt addsimps @{thms bind_args_def bind_value_def commit_bindings_def
       read_or_move_def move_place_def read_place_def alloc_slot_def bind_v_def pure_v_def
       emit_def nth_append list_update_append empty_frame_def}
-  val clean = ctxt addsimps @{thms cleanup_from_def retire_from_def numeral_eq_Suc}
+ in SOLVED' (simp_tac calc) end
+
+fun walk mode ctxt =
+ let
+  val side = scalar_side ctxt
   fun rule th = resolve_tac ctxt [th]
-  fun side i = SOLVED' (simp_tac calc) i
   val clone = @{thm b_clone[unfolded SYM_CLONE_def zero_ast_index_def]}
   fun descend paired path depth = SUBGOAL (fn (goal,i) =>
     if depth > 120 then no_tac else
@@ -60,6 +62,15 @@ fun bool_tac mode prep defs ctxt =
        | "EIf" => sync "If" @{thm b_if} [0,1,2]
        | _ => no_tac
     end)
+ in descend end
+
+fun bool_tac mode prep defs ctxt =
+ let
+  val base = put_simpset HOL_basic_ss ctxt addsimps (@{thms split_paired_all prod.case} @ defs)
+  val clean = ctxt addsimps @{thms cleanup_from_def retire_from_def numeral_eq_Suc}
+  val side = scalar_side ctxt
+  val descend = walk mode ctxt
+  fun rule th = resolve_tac ctxt [th]
   fun body i = (case mode of
      Pair => descend true "body" 0 i
    | Target => rule @{thm b_convert} i THEN descend false "body" 0 i THEN SOLVED' (simp_tac ctxt) i)

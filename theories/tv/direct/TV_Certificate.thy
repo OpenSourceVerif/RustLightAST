@@ -9,6 +9,7 @@ text \<open>Check the exact, closed target from an independent task description.
 ML \<open>
 structure TV_Certificate =
 struct
+val dependency_prefixes = Attrib.setup_config_string \<^binding>\<open>tv_dependency_prefixes\<close> (K "")
 fun require b msg = if b then () else error msg
 fun same expected th = Thm.prop_of th aconv expected
 fun closed th = null (Thm.hyps_of th) andalso Thm.nprems_of th = 0 andalso
@@ -46,8 +47,9 @@ fun check ctxt label expected links forbidden th =
     end
    val _ = visit (Thm.proof_body_of (Thm.transfer thy th))
    val _ = require (not (null (Symtab.keys (!boundary)))) ("missing link for " ^ label)
+   val configured = String.tokens Char.isSpace (Config.get ctxt dependency_prefixes)
    val relevant = filter (fn name => exists (fn p => String.isPrefix p name)
-     ["TV_","L1_","L2_","NatFacts.","Booleans_Test.","BasicDef_Test.","Pair_","Target_","Pack_"])
+     (configured @ ["TV_","L1_","L2_","NatFacts.","Booleans_Test.","BasicDef_Test.","Pair_","Target_","Pack_"]))
      (Symtab.keys (!names))
    val _ = writeln (space_implode "\t" ["AUDIT",label,string_of_int (Intset.size (!seen)),
         commas (Symtab.keys (!boundary)),commas relevant])
