@@ -35,3 +35,14 @@ isabelle build -b -d Isabelle2Rust -d RustLightAST/theories -o threads=4 RustLig
 - `FRAME` 记录候选断言和轮次，`FRAME_USED` 记录最终选用的调用前提，`FRAME_RESULT` 记录完成状态、用时和规则名。组合出的匿名规则名可能显示为 unknown。失败时 `FRAME_OPEN` 保留原始义务。将配置 `tv_preserve_enabled` 设为 false 后，方法只使用直接给出的事实，可用于同目标对照。
 
 调用契约、归纳分支、前序执行效果与可用规则仍需调用方提供。推导不会生成新递归不变量。
+
+## 递归调用返回新分配的独占盒
+
+[TV_Box_Result](TV_Box_Result.thy) 将返回表示和旧堆效果分开。fresh_result P s t v 要求返回值在终态满足 P，整个足迹相对于初态新鲜。box_effect s F t 允许堆增长，要求原栈后只追加失效槽、F 中的旧单元被释放，其他旧单元不变。两者均未限制新分配单元的总数。
+
+- box_effect_keep 用足迹不相交证明旧表示在调用后仍可使用。
+- box_result_clone 把消耗副本的调用接到克隆之前的状态。副本必须位于新鲜区。
+- box_result_alloc 将结果装箱，保留原有的释放义务。
+- box_result_exit 允许进入子调用前移动原输入中的单元。退出需要另证清理范围、栈前缀恢复和堆长度，再得到调用者视角的返回表示和效果。
+
+这些规则使用 exclusive_shape 的保持性质。独占盒的释放规则不能直接套用到允许共享的 Rc。调用者还须证明具体执行、足迹条件及入口契约与上述关系的衔接。TV_Automation_Test 检查了克隆后装箱的正向推导，并检查缺少分离证据时保持推理不能关闭目标。

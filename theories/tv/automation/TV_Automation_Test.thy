@@ -1,5 +1,5 @@
 theory TV_Automation_Test
-imports TV_Cases TV_Preserve TV_Derive_Link TV_Fixed "RustLight_TV_Direct.TV_Forward_Test"
+imports TV_Cases TV_Preserve TV_Box_Result TV_Derive_Link TV_Fixed "RustLight_TV_Direct.TV_Forward_Test"
 begin
 
 section \<open>Preservation across successive heap extensions\<close>
@@ -13,6 +13,18 @@ lemma two_appends:
  assumes r: "P s F v" and steps: "appended s (t::memory)" "appended t u"
  shows "P u F v"
  by (tv_carry appended_frame[OF law] : r steps)
+
+lemma clone_then_box:
+ assumes a: "appended s t" and f: "G \<subseteq> fresh_heap s"
+   and e: "box_effect t G u" and r: "fresh_result P t u v"
+ shows "fresh_result (unique_box P) s (u\<lparr>heap_cells := heap_cells u @ [BoxValue v]\<rparr>)
+        (VBox (length (heap_cells u)))"
+ by (tv_carry box_result_clone box_result_alloc(2)[OF law] : a f e r)
+
+lemma old_after_child:
+ assumes r: "P s F v" and e: "box_effect s {} u"
+ shows "P u F v"
+ by (tv_carry box_effect_keep[OF law] : r e)
 
 lemma visit:
  assumes r: "P s F v"
@@ -35,6 +47,16 @@ context
  assumes law: "exclusive_shape P" and old: "P s F v" and edge: "appended s t"
 begin
 ML \<open>
+val _ =
+ let
+   val ctxt = @{context}
+   val goal = Goal.init (Thm.cterm_of ctxt @{prop "P u F v"})
+   val used = Thm.assume (Thm.cterm_of ctxt @{prop "box_effect s F u"})
+   val solve = TV_Preserve.tactic NONE @{thms box_effect_keep[OF law]} (used :: @{thms old}) ctxt
+ in
+   if is_some (Seq.pull (solve 1 goal)) then error "Reused a possibly retired footprint"
+   else ()
+ end
 val _ =
  let
    val ctxt = @{context}
@@ -101,6 +123,7 @@ end
 
 ML \<open>
 TV_Certificate.symbolic @{thms flag_rep_exclusive trail_rep_exclusive by_cases two_appends visit_after_append
+  clone_then_box old_after_child box_result_exit
   duplicate_labels inconsistent_field fixed_forward fixed_backward}
 \<close>
 end
