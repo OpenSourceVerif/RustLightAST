@@ -46,3 +46,5 @@ isabelle build -b -d Isabelle2Rust -d RustLightAST/theories -o threads=4 RustLig
 - box_result_exit 允许进入子调用前移动原输入中的单元。退出需要另证清理范围、栈前缀恢复和堆长度，再得到调用者视角的返回表示和效果。
 
 这些规则使用 exclusive_shape 的保持性质。独占盒的释放规则不能直接套用到允许共享的 Rc。调用者还须证明具体执行、足迹条件及入口契约与上述关系的衔接。TV_Automation_Test 检查了克隆后装箱的正向推导，并检查缺少分离证据时保持推理不能关闭目标。
+
+fixed_fwd、fixed_wp 先匹配 scalar_entry，再按顺序匹配 scalar_call 和传入的准备式。若接口或准备式不适用，方法保留原目标并分别记录 TV_BLOCK 的 scalar_entry 或 scalar_call，允许后续策略继续。未产生 PLAN 时不计为函数体搜索。

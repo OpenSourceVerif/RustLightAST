@@ -51,6 +51,13 @@ fun fixed reverse (prep,defs) ctxt =
   fun rule th = resolve_tac ctxt [th]
   fun side i = SOLVED' (simp_tac calc) i
   val label = if reverse then "WP" else "Forward"
+  (* Resolve in order. Pre-instantiating scalar_call with OF raises THM
+     before the entry rule runs for a body with leading statements. *)
+  fun phase name tac st =
+    (case Seq.pull (tac st) of
+       NONE => (if Method.detect_closure_state st then () else
+                  writeln (space_implode "\t" ["TV_BLOCK",label,name]); Seq.empty)
+     | SOME (first,rest) => Seq.cons first rest)
   val run = SUBGOAL (fn (goal,i) =>
    let
     val c = conclusion goal
@@ -76,8 +83,8 @@ fun fixed reverse (prep,defs) ctxt =
     in case res of NONE => Seq.empty | SOME (a,_) => Seq.single a end
    end)
  in SIMPLE_METHOD' (measured label ctxt (fn i =>
-    rule @{thm scalar_entry} i THEN simp_tac base i THEN
-    rule (@{thm scalar_call} OF [prep]) i THEN
+    phase "scalar_entry" (rule @{thm scalar_entry} i) THEN simp_tac base i THEN
+    phase "scalar_call" (rule @{thm scalar_call} i THEN rule prep i) THEN
     rule @{thm exec_shift} i THEN rule @{thm execI_all} i THEN side i THEN
     run i THEN SOLVED' (simp_tac clean) i)) end
 end

@@ -113,6 +113,15 @@ context
     [(PVar Shared (Local a (AstIndex 0)),TyBool),
      (PVar Shared (Local b (AstIndex 1)),TyBool)],flag_body a b)"
 begin
+text \<open>An unrelated preparation must fail as a tactic, leaving the
+  original goal available to the next method. A malformed preparation
+  used to raise THM even before the entry rule had matched.\<close>
+lemma fallback_on_mismatch:
+ "validates_entry ge p (scalar_calls flag_args) (\<lambda>(a,b). flag_source a b) (scalar_spec flag_args)"
+ apply (fixed_fwd TrueI flag_source_def)?
+ apply (fixed_wp TrueI flag_source_def)?
+ by (fixed_fwd prep flag_source_def)
+
 lemma fixed_forward:
  "validates_entry ge p (scalar_calls flag_args) (\<lambda>(a,b). flag_source a b) (scalar_spec flag_args)"
  by (fixed_fwd prep flag_source_def)
@@ -124,6 +133,6 @@ end
 ML \<open>
 TV_Certificate.symbolic @{thms flag_rep_exclusive trail_rep_exclusive by_cases two_appends visit_after_append
   clone_then_box old_after_child box_result_exit
-  duplicate_labels inconsistent_field fixed_forward fixed_backward}
+  duplicate_labels inconsistent_field fallback_on_mismatch fixed_forward fixed_backward}
 \<close>
 end
