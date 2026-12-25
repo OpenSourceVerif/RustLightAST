@@ -1,0 +1,1474 @@
+{
+ "A_leak.rs": {
+  "hash": "8ce5632b1a619473",
+  "cases": {
+   "case_write": "i32 6",
+   "case_each_is_a_new_one": "i32 12"
+  }
+ },
+ "A_promoted.rs": {
+  "hash": "596a857b1395ddc6",
+  "cases": {
+   "case_literal": "i32 10",
+   "case_expression": "i32 54",
+   "case_struct": "i32 12",
+   "case_array_as_slice": "i32 79",
+   "case_constant_reference": "i32 2",
+   "case_outlives_the_block": "i32 7"
+  }
+ },
+ "A_static.rs": {
+  "hash": "4c2d75ded96fdd1e",
+  "cases": {
+   "case_read": "i32 517",
+   "case_array_element": "i32 23",
+   "case_field": "i32 325",
+   "case_reference_leaves_a_function": "i32 55",
+   "case_reference_to_another_static": "i32 5"
+  }
+ },
+ "A_static__rejected.rs": {
+  "hash": "246414a4e5e7a468",
+  "cases": {
+   "case_static_mut_without_unsafe": "rejected E0133",
+   "case_assign": "rejected E0594",
+   "case_borrow_mutably": "rejected E0596",
+   "case_move_out": "rejected E0507",
+   "case_temporary_is_not_static": "rejected E0716"
+  },
+  "messages": {
+   "case_static_mut_without_unsafe": "use of mutable static is unsafe and requires unsafe function or block",
+   "case_assign": "cannot assign to immutable static item `N`",
+   "case_borrow_mutably": "cannot borrow immutable static item `N` as mutable",
+   "case_move_out": "cannot move out of static item `POINT`",
+   "case_temporary_is_not_static": "temporary value dropped while borrowed"
+  }
+ },
+ "A_static__ub.rs": {
+  "hash": "f6ebe938562c2ca7",
+  "cases": {
+   "case_write_to_static": "ub readonly",
+   "case_write_to_constant": "ub readonly",
+   "case_read_past_the_end": "ub bounds",
+   "case_free_static": "ub free",
+   "case_written_while_borrowed": "ub alias"
+  },
+  "messages": {
+   "case_write_to_static": "writing to alloc which is read-only",
+   "case_write_to_constant": "writing to alloc which is read-only",
+   "case_read_past_the_end": "memory access failed: attempting to access 4 bytes, but got alloc+0xc which is at or beyond the end of the allocation of size 12 bytes",
+   "case_free_static": "deallocating alloc, which is global (static or const) memory, using Rust heap deallocation operation",
+   "case_written_while_borrowed": "read access through <tag> at alloc[0x0] is forbidden"
+  }
+ },
+ "A_static_local.rs": {
+  "hash": "e16b83b09e591592",
+  "cases": {
+   "case_two_of_the_same_name": "i32 27"
+  }
+ },
+ "A_static_mut.rs": {
+  "hash": "925c78e62fb45a2d",
+  "cases": {
+   "case_write_and_read": "i32 16",
+   "case_counter": "i32 12"
+  }
+ },
+ "A_static_mut_pointer.rs": {
+  "hash": "ece8b726f679cf07",
+  "cases": {
+   "case_write_through_pointer": "i32 8",
+   "case_pointer_to_element": "i32 81",
+   "case_pointer_in_a_static": "i32 56"
+  }
+ },
+ "B_range.rs": {
+  "hash": "33e04dff3f5755be",
+  "cases": {
+   "case_open_ends": "i32 3412",
+   "case_inclusive": "i32 2312",
+   "case_ends_from_expressions": "i32 23",
+   "case_empty": "usize 0"
+  }
+ },
+ "B_slice__rejected.rs": {
+  "hash": "0de01e1feaedceab",
+  "cases": {
+   "case_two_parts": "rejected E0499",
+   "case_assign_element": "rejected E0506",
+   "case_move_out_of_element": "rejected E0508"
+  },
+  "messages": {
+   "case_two_parts": "cannot borrow `a` as mutable more than once at a time",
+   "case_assign_element": "cannot assign to `a[_]` because it is borrowed",
+   "case_move_out_of_element": "cannot move out of type `[Box<i32>; 2]`, a non-copy array"
+  }
+ },
+ "B_slice_panic.rs": {
+  "hash": "2248ac8fe8f6c0e1",
+  "cases": {
+   "case_index": "panic index out of bounds: the len is 2 but the index is 2",
+   "case_range_end": "panic range end index 5 out of range for slice of length 4",
+   "case_range_start": "panic range start index 5 out of range for slice of length 4",
+   "case_range_order": "panic slice index starts at 3 but ends at 2",
+   "case_range_of_a_part": "panic range end index 3 out of range for slice of length 2"
+  }
+ },
+ "B_slice_pattern.rs": {
+  "hash": "5ff384efc79b603e",
+  "cases": {
+   "case_by_length": "i32 117",
+   "case_first_and_rest": "i32 10",
+   "case_write_both_ends": "i32 321"
+  }
+ },
+ "B_slice_raw.rs": {
+  "hash": "cb854f4eb105cf97",
+  "cases": {
+   "case_from_raw_parts": "i32 23",
+   "case_from_raw_parts_mut": "i32 17"
+  }
+ },
+ "B_slice_raw__ub.rs": {
+  "hash": "6b907c746440865f",
+  "cases": {
+   "case_longer_than_the_array": "ub bounds",
+   "case_pointer_of_a_part": "ub bounds",
+   "case_array_is_gone": "ub dangling"
+  },
+  "messages": {
+   "case_longer_than_the_array": "constructing invalid value of type &[i32]: encountered a dangling reference (going beyond the bounds of its allocation)",
+   "case_pointer_of_a_part": "memory access failed: attempting to access 4 bytes, but got alloc+0xc which is at or beyond the end of the allocation of size 12 bytes",
+   "case_array_is_gone": "reference not dereferenceable: alloc has been freed, so this pointer is dangling"
+  }
+ },
+ "B_split.rs": {
+  "hash": "e68bdf2915aefa28",
+  "cases": {
+   "case_both_halves": "i32 4224",
+   "case_past_the_end": "panic mid > len"
+  }
+ },
+ "B_sub_slice.rs": {
+  "hash": "05eb8a18cfcaf819",
+  "cases": {
+   "case_seen_through_the_array": "i32 1784",
+   "case_part_of_a_parameter": "i32 277",
+   "case_reference_to_an_element": "i32 68",
+   "case_offsets_add_up": "i32 45",
+   "case_recursion": "i32 10",
+   "case_returned": "i32 3",
+   "case_row": "i32 56"
+  }
+ },
+ "C_bounds__ub.rs": {
+  "hash": "fcb5c43b2454f145",
+  "cases": {
+   "case_read_behind_the_end": "ub bounds",
+   "case_behind_a_variable": "ub bounds",
+   "case_add_too_much": "ub bounds",
+   "case_wrapping_add": "ub bounds",
+   "case_distance_between_two_arrays": "ub bounds",
+   "case_read_null": "ub null",
+   "case_reference_from_null": "ub null",
+   "case_address_from_a_number": "ub null"
+  },
+  "messages": {
+   "case_read_behind_the_end": "memory access failed: attempting to access 4 bytes, but got alloc+0xc which is at or beyond the end of the allocation of size 12 bytes",
+   "case_behind_a_variable": "memory access failed: attempting to access 4 bytes, but got alloc+0x4 which is at or beyond the end of the allocation of size 4 bytes",
+   "case_add_too_much": "in-bounds pointer arithmetic failed: attempting to offset pointer by 16 bytes, but got alloc which is only 12 bytes from the end of the allocation",
+   "case_wrapping_add": "memory access failed: attempting to access 4 bytes, but got alloc+0x10 which is at or beyond the end of the allocation of size 12 bytes",
+   "case_distance_between_two_arrays": "`ptr_offset_from` called on two different pointers that are not both derived from the same allocation",
+   "case_read_null": "memory access failed: attempting to access 4 bytes, but got null pointer",
+   "case_reference_from_null": "constructing invalid value of type &i32: encountered a null reference",
+   "case_address_from_a_number": "memory access failed: attempting to access 4 bytes, but got 0x10[noalloc] which is a dangling pointer (it has no provenance)"
+  }
+ },
+ "C_box_raw.rs": {
+  "hash": "87bb52b58f53f938",
+  "cases": {
+   "case_struct": "i32 37",
+   "case_box_moves": "i32 10"
+  }
+ },
+ "C_dangling__ub.rs": {
+  "hash": "4b5e123456bdac31",
+  "cases": {
+   "case_scope_ended": "ub dangling",
+   "case_function_returned": "ub dangling",
+   "case_temporary": "ub dangling",
+   "case_last_iteration": "ub dangling",
+   "case_read_freed_block": "ub dangling",
+   "case_box_dropped": "ub dangling",
+   "case_reference_to_freed_block": "ub dangling"
+  },
+  "messages": {
+   "case_scope_ended": "memory access failed: alloc has been freed, so this pointer is dangling",
+   "case_function_returned": "memory access failed: alloc has been freed, so this pointer is dangling",
+   "case_temporary": "memory access failed: alloc has been freed, so this pointer is dangling",
+   "case_last_iteration": "memory access failed: alloc has been freed, so this pointer is dangling",
+   "case_read_freed_block": "memory access failed: alloc has been freed, so this pointer is dangling",
+   "case_box_dropped": "memory access failed: alloc has been freed, so this pointer is dangling",
+   "case_reference_to_freed_block": "constructing invalid value of type &i32: encountered a dangling reference (use-after-free)"
+  }
+ },
+ "C_free__ub.rs": {
+  "hash": "e07a83eb9f526579",
+  "cases": {
+   "case_twice": "ub dangling",
+   "case_box_still_owns": "ub free",
+   "case_local_variable": "ub free",
+   "case_inside_a_block": "ub free"
+  },
+  "messages": {
+   "case_twice": "constructing invalid value of type std::boxed::Box<i32>: encountered a dangling box (use-after-free)",
+   "case_box_still_owns": "memory access failed: alloc has been freed, so this pointer is dangling",
+   "case_local_variable": "deallocating alloc, which is stack variable memory, using Rust heap deallocation operation",
+   "case_inside_a_block": "deallocating 0x[alloc]<tag> which does not point to the beginning of an object"
+  }
+ },
+ "C_list.rs": {
+  "hash": "f912ade09cc80ddf",
+  "cases": {
+   "case_list": "i32 321",
+   "case_tree": "i32 1234",
+   "case_doubly_linked": "i32 31"
+  }
+ },
+ "C_nonnull.rs": {
+  "hash": "9548a33b7e4dc5a6",
+  "cases": {
+   "case_read_and_write": "i32 6",
+   "case_references": "i32 6",
+   "case_new": "bool true"
+  }
+ },
+ "C_ptr_functions.rs": {
+  "hash": "7fbf9afa5a3712d1",
+  "cases": {
+   "case_read_and_write": "i32 56",
+   "case_replace": "i32 14",
+   "case_swap": "i32 21",
+   "case_read_an_owner": "i32 3",
+   "case_copy": "i32 1189"
+  }
+ },
+ "C_raw__rejected.rs": {
+  "hash": "09624bcebf6a0df6",
+  "cases": {
+   "case_read_without_unsafe": "rejected E0133",
+   "case_call_without_unsafe": "rejected E0133",
+   "case_write_through_const": "rejected E0594",
+   "case_mutable_reference_from_const": "rejected E0596",
+   "case_move_out": "rejected E0507",
+   "case_const_as_mut": "rejected E0308",
+   "case_plus": "rejected E0369",
+   "case_cast_shared_reference_to_mut": "rejected E0606"
+  },
+  "messages": {
+   "case_read_without_unsafe": "dereference of raw pointer is unsafe and requires unsafe function or block",
+   "case_call_without_unsafe": "call to unsafe function `get` is unsafe and requires unsafe function or block",
+   "case_write_through_const": "cannot assign to `*p`, which is behind a `*const` pointer",
+   "case_mutable_reference_from_const": "cannot borrow `*p` as mutable, as it is behind a `*const` pointer",
+   "case_move_out": "cannot move out of `*p` which is behind a raw pointer",
+   "case_const_as_mut": "mismatched types",
+   "case_plus": "cannot add `{integer}` to `*const i32`",
+   "case_cast_shared_reference_to_mut": "casting `&i32` as `*mut i32` is invalid"
+  }
+ },
+ "C_raw_add.rs": {
+  "hash": "a425be93f3c648e6",
+  "cases": {
+   "case_add": "i32 124",
+   "case_sub": "i32 3",
+   "case_offset": "i32 32",
+   "case_offset_from": "isize 27",
+   "case_until_the_end": "i32 1234",
+   "case_wrapping_add": "i32 2"
+  }
+ },
+ "C_raw_borrow.rs": {
+  "hash": "9ed25af76e2aaa90",
+  "cases": {
+   "case_write": "i32 7",
+   "case_variable_changes": "i32 56",
+   "case_to_functions": "i32 27",
+   "case_pointer_to_a_pointer": "i32 56",
+   "case_field_of_the_target": "i32 17",
+   "case_pointer_to_field": "i32 18",
+   "case_pointer_to_element": "i32 156"
+  }
+ },
+ "C_raw_coerce.rs": {
+  "hash": "5a1e70780ab34356",
+  "cases": {
+   "case_from_shared_reference": "i32 55",
+   "case_from_mutable_reference": "i32 7",
+   "case_cast_of_a_reference": "i32 7",
+   "case_const_to_mut": "i32 8",
+   "case_back_to_references": "i32 6"
+  }
+ },
+ "C_raw_compare.rs": {
+  "hash": "e398155f20a7e908",
+  "cases": {
+   "case_equal": "bool true",
+   "case_order_in_an_array": "bool true",
+   "case_null": "bool true",
+   "case_null_as_no_result": "i32 72",
+   "case_ptr_eq": "bool true"
+  }
+ },
+ "C_target.rs": {
+  "hash": "402b5c22064c71de",
+  "cases": {
+   "case_freed": "bool true",
+   "case_null": "bool true",
+   "case_end_of_scope": "bool true"
+  }
+ },
+ "C_target__ub.rs": {
+  "hash": "37a69773ec69ac50",
+  "cases": {
+   "case_reference": "ub dangling",
+   "case_reference_copied": "ub dangling",
+   "case_field": "ub dangling"
+  },
+  "messages": {
+   "case_reference": "reference not dereferenceable: alloc has been freed, so this pointer is dangling",
+   "case_reference_copied": "constructing invalid value of type &i32: encountered a dangling reference (use-after-free)",
+   "case_field": "in-bounds pointer arithmetic failed: alloc has been freed, so this pointer is dangling"
+  }
+ },
+ "D_cell.rs": {
+  "hash": "b09630bdff021ccd",
+  "cases": {
+   "case_two_references": "i32 23",
+   "case_same_cell_twice": "i32 3",
+   "case_field": "i32 7",
+   "case_replace": "i32 12",
+   "case_get_mut_and_into_inner": "i32 5",
+   "case_two_owners_of_an_rc": "i32 23"
+  }
+ },
+ "D_cell__rejected.rs": {
+  "hash": "d21928ed67adfd9c",
+  "cases": {
+   "case_field_that_is_no_cell": "rejected E0594",
+   "case_get_mut_through_shared_reference": "rejected E0596",
+   "case_guard_outlives_the_cell": "rejected E0597"
+  },
+  "messages": {
+   "case_field_that_is_no_cell": "cannot assign to `r.step`, which is behind a `&` reference",
+   "case_get_mut_through_shared_reference": "cannot borrow `*r` as mutable, as it is behind a `&` reference",
+   "case_guard_outlives_the_cell": "`c` does not live long enough"
+  }
+ },
+ "D_refcell.rs": {
+  "hash": "66e16b3870e78e43",
+  "cases": {
+   "case_borrow_and_borrow_mut": "i32 7",
+   "case_guard_ends_with_its_block": "i32 6",
+   "case_guard_dropped": "i32 57",
+   "case_try_borrow": "bool true",
+   "case_shared_by_two_owners": "i32 10",
+   "case_reader_after_writer": "panic RefCell already mutably borrowed",
+   "case_writer_after_reader": "panic RefCell already borrowed",
+   "case_within_a_statement": "panic RefCell already borrowed"
+  }
+ },
+ "D_unsafe_cell.rs": {
+  "hash": "d42ac3229535e14e",
+  "cases": {
+   "case_write_through_shared_reference": "i32 6",
+   "case_own_cell": "i32 7"
+  }
+ },
+ "D_unsafe_cell__ub.rs": {
+  "hash": "06b87d60da9650aa",
+  "cases": {
+   "case_written_while_borrowed": "ub alias",
+   "case_two_mutable_references": "ub alias",
+   "case_field_next_to_the_cell": "ub alias"
+  },
+  "messages": {
+   "case_written_while_borrowed": "read access through <tag> at alloc[0x0] is forbidden",
+   "case_two_mutable_references": "write access through <tag> at alloc[0x0] is forbidden",
+   "case_field_next_to_the_cell": "write access through <tag> at alloc[0x4] is forbidden"
+  }
+ },
+ "E_alloc.rs": {
+  "hash": "d636ad2a3ac65131",
+  "cases": {
+   "case_one_value": "i32 5",
+   "case_array": "i32 123",
+   "case_growing_stack": "i32 12345",
+   "case_box_from_alloc": "i32 5"
+  }
+ },
+ "E_alloc__ub.rs": {
+  "hash": "2e3988fcfa36a3d6",
+  "cases": {
+   "case_read_after_dealloc": "ub dangling",
+   "case_dealloc_twice": "ub free",
+   "case_other_layout": "ub free",
+   "case_not_the_start": "ub free"
+  },
+  "messages": {
+   "case_read_after_dealloc": "memory access failed: alloc has been freed, so this pointer is dangling",
+   "case_dealloc_twice": "memory access failed: alloc has been freed, so this pointer is dangling",
+   "case_other_layout": "incorrect layout on deallocation: alloc has size 12 and alignment 4, but gave size 8 and alignment 4",
+   "case_not_the_start": "deallocating 0x[alloc]<tag> which does not point to the beginning of an object"
+  }
+ },
+ "E_invalid__ub.rs": {
+  "hash": "fa5df1ae1c1c4d64",
+  "cases": {
+   "case_bool": "ub invalid",
+   "case_bool_by_transmute": "ub invalid",
+   "case_enum": "ub invalid"
+  },
+  "messages": {
+   "case_bool": "constructing invalid value of type bool: encountered 0x02, but expected a boolean",
+   "case_bool_by_transmute": "constructing invalid value of type bool: encountered 0x03, but expected a boolean",
+   "case_enum": "constructing invalid value of type source::E: at .<enum-tag>, encountered 0x02, but expected a valid enum tag"
+  }
+ },
+ "E_manually_drop.rs": {
+  "hash": "866ac9fe58780d54",
+  "cases": {
+   "case_not_dropped": "i32 2",
+   "case_dropped_by_hand": "i32 12",
+   "case_into_inner": "i32 43"
+  }
+ },
+ "E_maybe_uninit.rs": {
+  "hash": "e989154a75b255b8",
+  "cases": {
+   "case_write": "i32 5",
+   "case_field_by_field": "i32 12",
+   "case_array": "i32 777"
+  }
+ },
+ "E_mem.rs": {
+  "hash": "b0e0522497364588",
+  "cases": {
+   "case_swap": "i32 21",
+   "case_replace_an_owner": "i32 502",
+   "case_take": "i32 50",
+   "case_forget": "i32 5"
+  }
+ },
+ "E_owner_twice__ub.rs": {
+  "hash": "150602d7cfa3b554",
+  "cases": {
+   "case_read_and_keep": "ub free",
+   "case_drop_in_place_and_keep": "ub free",
+   "case_manually_dropped_twice": "ub free",
+   "case_read_after_manual_drop": "ub dangling"
+  },
+  "messages": {
+   "case_read_and_keep": "memory access failed: alloc has been freed, so this pointer is dangling",
+   "case_drop_in_place_and_keep": "memory access failed: alloc has been freed, so this pointer is dangling",
+   "case_manually_dropped_twice": "memory access failed: alloc has been freed, so this pointer is dangling",
+   "case_read_after_manual_drop": "memory access failed: alloc has been freed, so this pointer is dangling"
+  }
+ },
+ "E_uninit__ub.rs": {
+  "hash": "33df56d0053417a3",
+  "cases": {
+   "case_never_written": "ub uninit",
+   "case_field_not_written": "ub uninit",
+   "case_array_not_complete": "ub uninit",
+   "case_new_block": "ub uninit"
+  },
+  "messages": {
+   "case_never_written": "constructing invalid value of type i32: encountered uninitialized memory, but expected an integer",
+   "case_field_not_written": "reading memory at alloc[0x4..0x8], but memory is uninitialized at [0x4..0x8], and this operation requires initialized memory",
+   "case_array_not_complete": "constructing invalid value of type [i32; 3]: at [2], encountered uninitialized memory, but expected an integer",
+   "case_new_block": "reading memory at alloc[0x0..0x4], but memory is uninitialized at [0x0..0x4], and this operation requires initialized memory"
+  }
+ },
+ "F_string.rs": {
+  "hash": "b2323e1df9c5a0d6",
+  "cases": {
+   "case_push": "usize 4",
+   "case_byte_of_a_slice": "u8 99"
+  }
+ },
+ "F_vec.rs": {
+  "hash": "e301e2197eae51b5",
+  "cases": {
+   "case_push_and_index": "i32 52",
+   "case_pop": "i32 21",
+   "case_growth": "i32 46",
+   "case_owners_as_elements": "i32 23",
+   "case_push_the_length": "i32 1",
+   "case_slices": "i32 73",
+   "case_index_out_of_bounds": "panic index out of bounds: the len is 1 but the index is 1"
+  }
+ },
+ "F_vec__rejected.rs": {
+  "hash": "83e6ca40c35ded1c",
+  "cases": {
+   "case_push_while_borrowed": "rejected E0502",
+   "case_two_elements": "rejected E0499",
+   "case_dropped_while_borrowed": "rejected E0505",
+   "case_move_out_of_index": "rejected E0507"
+  },
+  "messages": {
+   "case_push_while_borrowed": "cannot borrow `v` as mutable because it is also borrowed as immutable",
+   "case_two_elements": "cannot borrow `v` as mutable more than once at a time",
+   "case_dropped_while_borrowed": "cannot move out of `v` because it is borrowed",
+   "case_move_out_of_index": "cannot move out of index of `Vec<Box<i32>>`"
+  }
+ },
+ "F_vec__ub.rs": {
+  "hash": "914294bcf6f3965d",
+  "cases": {
+   "case_growth": "ub dangling",
+   "case_vector_dropped": "ub dangling",
+   "case_behind_the_length": "ub uninit"
+  },
+  "messages": {
+   "case_growth": "memory access failed: alloc has been freed, so this pointer is dangling",
+   "case_vector_dropped": "memory access failed: alloc has been freed, so this pointer is dangling",
+   "case_behind_the_length": "reading memory at alloc[0x4..0x8], but memory is uninitialized at [0x4..0x8], and this operation requires initialized memory"
+  }
+ },
+ "G_box_rc.rs": {
+  "hash": "39e564fae93f4a23",
+  "cases": {
+   "case_nested_boxes": "i32 231",
+   "case_last_owner": "i32 516",
+   "case_rc_in_a_struct": "i32 251",
+   "case_move_out_of_box": "i32 521",
+   "case_vec": "i32 3512"
+  }
+ },
+ "G_cell_log.rs": {
+  "hash": "4add672f47da3880",
+  "cases": {
+   "case_locals": "i32 21",
+   "case_field_changed_before_the_drop": "i32 27"
+  }
+ },
+ "G_drop__rejected.rs": {
+  "hash": "0104d5533260fcb3",
+  "cases": {
+   "case_used_after_drop": "rejected E0382",
+   "case_field_moved_out": "rejected E0509",
+   "case_read_before_the_guard_is_dropped": "rejected E0503",
+   "case_guard_lives_longer": "rejected E0597",
+   "case_method": "rejected E0040"
+  },
+  "messages": {
+   "case_used_after_drop": "use of moved value: `a`",
+   "case_field_moved_out": "cannot move out of type `Named`, which implements the `Drop` trait",
+   "case_read_before_the_guard_is_dropped": "cannot use `n` because it was mutably borrowed",
+   "case_guard_lives_longer": "`n` does not live long enough",
+   "case_method": "explicit use of destructor method"
+  }
+ },
+ "G_locals.rs": {
+  "hash": "e196d99c75937b11",
+  "cases": {
+   "case_last_first": "i32 321",
+   "case_same_name": "i32 521",
+   "case_parameters": "i32 321",
+   "case_early_return": "i32 2131",
+   "case_break_and_continue": "i32 157273"
+  }
+ },
+ "G_moves.rs": {
+  "hash": "36692c332a7b132e",
+  "cases": {
+   "case_in_one_branch": "i32 1551",
+   "case_assignment": "i32 6152",
+   "case_assignment_after_move": "i32 712",
+   "case_one_field": "i32 5132",
+   "case_drop_and_forget": "i32 253"
+  }
+ },
+ "G_parts.rs": {
+  "hash": "a326b29348c75688",
+  "cases": {
+   "case_fields_written_in_another_order": "i32 12",
+   "case_tuple_and_array": "i32 3412",
+   "case_struct_before_its_fields": "i32 5123"
+  }
+ },
+ "G_temporaries.rs": {
+  "hash": "0b2ebfc4a21a9a63",
+  "cases": {
+   "case_end_of_the_statement": "i32 213",
+   "case_underscore": "i32 152",
+   "case_borrowed_by_let": "i32 561",
+   "case_last_expression_of_a_block": "i32 212",
+   "case_condition_and_match": "i32 1562"
+  }
+ },
+ "G_unwind.rs": {
+  "hash": "b0c65129f06bd850",
+  "cases": {
+   "case_locals": "i32 211",
+   "case_caller_and_callee": "i32 411",
+   "case_half_of_a_struct": "i32 411",
+   "case_no_panic": "i32 457"
+  }
+ },
+ "H_cycle.rs": {
+  "hash": "17fb84e2ae52261b",
+  "cases": {
+   "case_child_knows_its_parent": "i32 12",
+   "case_cycle": "i32 21"
+  }
+ },
+ "H_rc.rs": {
+  "hash": "0547cb179f142332",
+  "cases": {
+   "case_strong_count": "usize 132",
+   "case_moved_into_function": "usize 21",
+   "case_two_nodes_share": "i32 127",
+   "case_ptr_eq": "bool true"
+  }
+ },
+ "H_rc__rejected.rs": {
+  "hash": "635ff8562b597f72",
+  "cases": {
+   "case_assign": "rejected E0594",
+   "case_borrow_mutably": "rejected E0596",
+   "case_move_out": "rejected E0507"
+  },
+  "messages": {
+   "case_assign": "cannot assign to data in an `Rc`",
+   "case_borrow_mutably": "cannot borrow data in an `Rc` as mutable",
+   "case_move_out": "cannot move out of an `Rc`"
+  }
+ },
+ "H_rc__ub.rs": {
+  "hash": "6fa603eef1678d19",
+  "cases": {
+   "case_last_owner_gone": "ub dangling",
+   "case_written_while_borrowed": "ub alias",
+   "case_count_too_small": "ub dangling"
+  },
+  "messages": {
+   "case_last_owner_gone": "memory access failed: alloc has been freed, so this pointer is dangling",
+   "case_written_while_borrowed": "read access through <tag> at alloc[0x10] is forbidden",
+   "case_count_too_small": "constructing invalid value of type &std::rc::RcInner<i32>: encountered a dangling reference (use-after-free)"
+  }
+ },
+ "H_rc_unique.rs": {
+  "hash": "18af85cfcb082182",
+  "cases": {
+   "case_get_mut": "i32 6",
+   "case_make_mut": "i32 72",
+   "case_try_unwrap": "i32 5"
+  }
+ },
+ "H_weak.rs": {
+  "hash": "29e6e718231779d2",
+  "cases": {
+   "case_upgrade": "i32 52",
+   "case_upgrade_after_the_last_owner": "bool true",
+   "case_counts": "usize 12"
+  }
+ },
+ "I_closure.rs": {
+  "hash": "d63690a957118795",
+  "cases": {
+   "case_mutable": "i32 18",
+   "case_only_one_field": "i32 27",
+   "case_move_copies": "i32 61"
+  }
+ },
+ "I_closure__rejected.rs": {
+  "hash": "0b0ac267c776faf3",
+  "cases": {
+   "case_write_while_captured": "rejected E0506",
+   "case_read_while_captured_mutably": "rejected E0503",
+   "case_two_closures_write": "rejected E0499",
+   "case_move_while_captured": "rejected E0505",
+   "case_moved_into_the_closure": "rejected E0382",
+   "case_closure_not_mutable": "rejected E0596",
+   "case_returned": "rejected E0373"
+  },
+  "messages": {
+   "case_write_while_captured": "cannot assign to `x` because it is borrowed",
+   "case_read_while_captured_mutably": "cannot use `x` because it was mutably borrowed",
+   "case_two_closures_write": "cannot borrow `x` as mutable more than once at a time",
+   "case_move_while_captured": "cannot move out of `a` because it is borrowed",
+   "case_moved_into_the_closure": "use of moved value: `a`",
+   "case_closure_not_mutable": "cannot borrow `f` as mutable, as it is not declared as mutable",
+   "case_returned": "closure may outlive the current function, but it borrows `x`, which is owned by the current function"
+  }
+ },
+ "I_conflict__rejected.rs": {
+  "hash": "193f612eac5a04aa",
+  "cases": {
+   "case_two_mutable": "rejected E0499",
+   "case_two_mutable_arguments": "rejected E0499",
+   "case_mutable_while_shared": "rejected E0502",
+   "case_field_and_whole": "rejected E0502",
+   "case_read_while_mutable": "rejected E0503",
+   "case_write_while_shared": "rejected E0506",
+   "case_box_while_its_content_is_borrowed": "rejected E0506",
+   "case_reborrowed": "rejected E0506"
+  },
+  "messages": {
+   "case_two_mutable": "cannot borrow `x` as mutable more than once at a time",
+   "case_two_mutable_arguments": "cannot borrow `x` as mutable more than once at a time",
+   "case_mutable_while_shared": "cannot borrow `x` as mutable because it is also borrowed as immutable",
+   "case_field_and_whole": "cannot borrow `p` as immutable because it is also borrowed as mutable",
+   "case_read_while_mutable": "cannot use `x` because it was mutably borrowed",
+   "case_write_while_shared": "cannot assign to `x` because it is borrowed",
+   "case_box_while_its_content_is_borrowed": "cannot assign to `b` because it is borrowed",
+   "case_reborrowed": "cannot assign to `*r` because it is borrowed"
+  }
+ },
+ "I_conflict_flow__rejected.rs": {
+  "hash": "a388028aaee00892",
+  "cases": {
+   "case_next_iteration": "rejected E0506",
+   "case_borrow_in_a_loop": "rejected E0499",
+   "case_one_branch": "rejected E0506",
+   "case_binding_of_a_pattern": "rejected E0506",
+   "case_returned_in_one_branch": "rejected E0506"
+  },
+  "messages": {
+   "case_next_iteration": "cannot assign to `x` because it is borrowed",
+   "case_borrow_in_a_loop": "cannot borrow `x` as mutable more than once at a time",
+   "case_one_branch": "cannot assign to `x` because it is borrowed",
+   "case_binding_of_a_pattern": "cannot assign to `e` because it is borrowed",
+   "case_returned_in_one_branch": "cannot assign to `*r` because it is borrowed"
+  }
+ },
+ "I_dangling__rejected.rs": {
+  "hash": "4704fcc0fc1e2c16",
+  "cases": {
+   "case_inner_block": "rejected E0597",
+   "case_content_of_a_box": "rejected E0597",
+   "case_last_iteration": "rejected E0597",
+   "case_returned": "rejected E0515",
+   "case_returned_through_a_function": "rejected E0515",
+   "case_temporary": "rejected E0716"
+  },
+  "messages": {
+   "case_inner_block": "`x` does not live long enough",
+   "case_content_of_a_box": "`*b` does not live long enough",
+   "case_last_iteration": "`x` does not live long enough",
+   "case_returned": "cannot return reference to local variable `x`",
+   "case_returned_through_a_function": "cannot return value referencing local variable `x`",
+   "case_temporary": "temporary value dropped while borrowed"
+  }
+ },
+ "I_disjoint.rs": {
+  "hash": "80a5396c5eafac64",
+  "cases": {
+   "case_two_fields": "i32 4735",
+   "case_through_a_reference": "i32 37",
+   "case_one_field_moved": "i32 12",
+   "case_by_pattern": "i32 21"
+  }
+ },
+ "I_elision__rejected.rs": {
+  "hash": "693edcb18721e4ad",
+  "cases": {
+   "case_two_parameters": "rejected E0106",
+   "case_no_parameter": "rejected E0106",
+   "case_struct": "rejected E0106"
+  },
+  "messages": {
+   "case_two_parameters": "missing lifetime specifier",
+   "case_no_parameter": "missing lifetime specifier",
+   "case_struct": "missing lifetime specifier"
+  }
+ },
+ "I_flow.rs": {
+  "hash": "7b8c9b67bf857dd0",
+  "cases": {
+   "case_new_borrow_in_each_iteration": "i32 6",
+   "case_one_of_two_variables": "i32 72",
+   "case_walk_along_a_list": "i32 123",
+   "case_walk_and_write": "i32 234",
+   "case_assign_in_an_arm": "i32 6"
+  }
+ },
+ "I_function__rejected.rs": {
+  "hash": "1144621e4e293494",
+  "cases": {
+   "case_write": "rejected E0506",
+   "case_two_mutable": "rejected E0499",
+   "case_second_argument_gone": "rejected E0597"
+  },
+  "messages": {
+   "case_write": "cannot assign to `x` because it is borrowed",
+   "case_two_mutable": "cannot borrow `x` as mutable more than once at a time",
+   "case_second_argument_gone": "`y` does not live long enough"
+  }
+ },
+ "I_immutable__rejected.rs": {
+  "hash": "4a62e33a59046b01",
+  "cases": {
+   "case_parameter": "rejected E0384",
+   "case_variable": "rejected E0384",
+   "case_assigned_in_a_loop": "rejected E0384",
+   "case_field": "rejected E0594",
+   "case_through_shared_reference": "rejected E0594",
+   "case_borrow_variable": "rejected E0596",
+   "case_borrow_through_shared_reference": "rejected E0596"
+  },
+  "messages": {
+   "case_parameter": "cannot assign to immutable argument `x`",
+   "case_variable": "cannot assign twice to immutable variable `x`",
+   "case_assigned_in_a_loop": "cannot assign twice to immutable variable `x`",
+   "case_field": "cannot assign to `p.x`, as `p` is not declared as mutable",
+   "case_through_shared_reference": "cannot assign to `*r`, which is behind a `&` reference",
+   "case_borrow_variable": "cannot borrow `x` as mutable, as it is not declared as mutable",
+   "case_borrow_through_shared_reference": "cannot borrow `r.x` as mutable, as it is behind a `&` reference"
+  }
+ },
+ "I_init.rs": {
+  "hash": "ce62cc5ec395c1ef",
+  "cases": {
+   "case_in_both_branches": "i32 1",
+   "case_before_the_loop_ends": "i32 12"
+  }
+ },
+ "I_init__rejected.rs": {
+  "hash": "54b1907f95fb2de5",
+  "cases": {
+   "case_read": "rejected E0381",
+   "case_only_one_branch": "rejected E0381"
+  },
+  "messages": {
+   "case_read": "used binding `x` isn't initialized",
+   "case_only_one_branch": "used binding `x` is possibly-uninitialized"
+  }
+ },
+ "I_lifetime.rs": {
+  "hash": "d99a39879fc483a4",
+  "cases": {
+   "case_larger": "i32 4",
+   "case_result_outlives_the_second_argument": "i32 33",
+   "case_mutable": "i32 85"
+  }
+ },
+ "I_lifetime__rejected.rs": {
+  "hash": "07b3478873a9ef28",
+  "cases": {
+   "case_other_lifetime": "rejected lifetime",
+   "case_static": "rejected lifetime",
+   "case_into_a_field": "rejected lifetime",
+   "case_parameter_without_a_name": "rejected E0621",
+   "case_parameter_as_static": "rejected E0521"
+  },
+  "messages": {
+   "case_other_lifetime": "lifetime may not live long enough",
+   "case_static": "lifetime may not live long enough",
+   "case_into_a_field": "lifetime may not live long enough",
+   "case_parameter_without_a_name": "explicit lifetime required in the type of `b`",
+   "case_parameter_as_static": "borrowed data escapes outside of function"
+  }
+ },
+ "I_lifetime_struct.rs": {
+  "hash": "f2190d9414d4e95a",
+  "cases": {
+   "case_mutable": "i32 8",
+   "case_assigned_again": "i32 567",
+   "case_longer_than_the_struct": "i32 55",
+   "case_bound": "i32 4"
+  }
+ },
+ "I_lifetime_struct__rejected.rs": {
+  "hash": "cf5c7f2af5d97d7f",
+  "cases": {
+   "case_value_gone": "rejected E0597",
+   "case_write_while_held": "rejected E0506",
+   "case_two_writers": "rejected E0499",
+   "case_other_reference_in_the_field": "rejected E0506"
+  },
+  "messages": {
+   "case_value_gone": "`x` does not live long enough",
+   "case_write_while_held": "cannot assign to `x` because it is borrowed",
+   "case_two_writers": "cannot borrow `x` as mutable more than once at a time",
+   "case_other_reference_in_the_field": "cannot assign to `x` because it is borrowed"
+  }
+ },
+ "I_move__rejected.rs": {
+  "hash": "cda535f4d2dc04d8",
+  "cases": {
+   "case_read_after_move": "rejected E0382",
+   "case_in_a_loop": "rejected E0382",
+   "case_in_one_branch": "rejected E0382",
+   "case_whole_after_a_field": "rejected E0382",
+   "case_mutable_reference": "rejected E0382",
+   "case_moved_while_borrowed": "rejected E0505",
+   "case_out_of_a_reference": "rejected E0507",
+   "case_field_out_of_a_reference": "rejected E0507"
+  },
+  "messages": {
+   "case_read_after_move": "use of moved value: `a`",
+   "case_in_a_loop": "use of moved value: `a`",
+   "case_in_one_branch": "use of moved value: `a`",
+   "case_whole_after_a_field": "use of partially moved value: `p`",
+   "case_mutable_reference": "use of moved value: `r`",
+   "case_moved_while_borrowed": "cannot move out of `a` because it is borrowed",
+   "case_out_of_a_reference": "cannot move out of `*r` which is behind a shared reference",
+   "case_field_out_of_a_reference": "cannot move out of `r.a` which is behind a mutable reference"
+  }
+ },
+ "I_nll.rs": {
+  "hash": "a84ac70e9cbf2598",
+  "cases": {
+   "case_write_after_last_use": "i32 16",
+   "case_in_one_branch": "i32 1",
+   "case_reference_assigned_again": "i32 567",
+   "case_move_after_last_use": "i32 55"
+  }
+ },
+ "I_reborrow.rs": {
+  "hash": "cf7f5b80ae2fd6f8",
+  "cases": {
+   "case_implicit": "i32 8",
+   "case_let_with_a_type": "i32 7",
+   "case_as_shared": "i32 556",
+   "case_content_of_a_box": "i32 66",
+   "case_through_a_result": "i32 77",
+   "case_reference_to_reference": "i32 8"
+  }
+ },
+ "I_two_phase.rs": {
+  "hash": "a0c3153becccb494",
+  "cases": {
+   "case_argument_reads_the_receiver": "i32 20"
+  }
+ },
+ "J_cell.rs": {
+  "hash": "aebe180896af9cf0",
+  "cases": {
+   "case_two_references_in_turn": "i32 4",
+   "case_pointer_beside_a_reference": "i32 3",
+   "case_parameter": "i32 15"
+  }
+ },
+ "J_cell__ub.rs": {
+  "hash": "b34bf92f214da2e5",
+  "cases": {
+   "case_set_while_borrowed_mutably": "ub alias",
+   "case_set_while_borrowed": "ub alias"
+  },
+  "messages": {
+   "case_set_while_borrowed_mutably": "read access through <tag> at alloc[0x0] is forbidden",
+   "case_set_while_borrowed": "read access through <tag> at alloc[0x0] is forbidden"
+  }
+ },
+ "J_disjoint.rs": {
+  "hash": "2a5f166f14c2483f",
+  "cases": {
+   "case_two_fields": "i32 45",
+   "case_two_elements": "i32 116",
+   "case_two_slices": "i32 6564",
+   "case_from_the_first_element": "i32 5"
+  }
+ },
+ "J_disjoint__ub.rs": {
+  "hash": "dbb4aadb13d17feb",
+  "cases": {
+   "case_same_field": "ub alias",
+   "case_two_slices": "ub alias"
+  },
+  "messages": {
+   "case_same_field": "write access through <tag> at alloc[0x4] is forbidden",
+   "case_two_slices": "write access through <tag> at alloc[0x4] is forbidden"
+  }
+ },
+ "J_moved.rs": {
+  "hash": "3efa1a32deb7305e",
+  "cases": {
+   "case_pointer_reads_after_the_move": "i32 11",
+   "case_pointer_reads_after_a_write": "i32 2",
+   "case_box_not_moved": "i32 4",
+   "case_box_in_a_box": "i32 2",
+   "case_vec": "i32 72",
+   "case_struct": "i32 5",
+   "case_freed_by_the_function": "i32 5",
+   "case_freed_through_a_pointer": "i32 6",
+   "case_value_with_two_boxes": "i32 11"
+  }
+ },
+ "J_moved__ub.rs": {
+  "hash": "4b1303dbe3b46e46",
+  "cases": {
+   "case_reference": "ub alias",
+   "case_box": "ub alias",
+   "case_box_is_freed": "ub alias",
+   "case_reference_in_a_struct": "ub alias",
+   "case_box_in_a_struct": "ub alias",
+   "case_box_in_an_option": "ub alias",
+   "case_box_in_an_array": "ub alias",
+   "case_returned": "ub alias",
+   "case_box_from_raw": "ub alias",
+   "case_box_as_argument": "ub alias",
+   "case_struct_as_argument": "ub alias",
+   "case_argument_freed": "ub alias",
+   "case_dead_reference_copied": "ub alias"
+  },
+  "messages": {
+   "case_reference": "read access through <tag> at alloc[0x0] is forbidden",
+   "case_box": "read access through <tag> at alloc[0x0] is forbidden",
+   "case_box_is_freed": "deallocation through <tag> at alloc[0x0] is forbidden",
+   "case_reference_in_a_struct": "read access through <tag> at alloc[0x0] is forbidden",
+   "case_box_in_a_struct": "read access through <tag> at alloc[0x0] is forbidden",
+   "case_box_in_an_option": "reborrow through <tag> at alloc[0x0] is forbidden",
+   "case_box_in_an_array": "read access through <tag> at alloc[0x0] is forbidden",
+   "case_returned": "read access through <tag> at alloc[0x0] is forbidden",
+   "case_box_from_raw": "read access through <tag> at alloc[0x0] is forbidden",
+   "case_box_as_argument": "write access through <tag> at alloc[0x0] is forbidden",
+   "case_struct_as_argument": "write access through <tag> (root of the allocation) at alloc[0x0] is forbidden",
+   "case_argument_freed": "deallocation through <tag> at alloc[0x0] is forbidden",
+   "case_dead_reference_copied": "reborrow through <tag> at alloc[0x0] is forbidden"
+  }
+ },
+ "J_mutable.rs": {
+  "hash": "81639e4c21c346af",
+  "cases": {
+   "case_one_after_the_other": "i32 3",
+   "case_second_not_used": "i32 2",
+   "case_read_before_the_first_write": "i32 56",
+   "case_read_after_the_write": "i32 66",
+   "case_pointer_from_the_reference": "i32 4",
+   "case_variable_and_raw_borrow": "i32 4"
+  }
+ },
+ "J_mutable__ub.rs": {
+  "hash": "8cd3d7b4270619c4",
+  "cases": {
+   "case_in_turn": "ub alias",
+   "case_second_used_after_the_first": "ub alias",
+   "case_written_by_the_pointer": "ub alias",
+   "case_write_after_a_read_of_others": "ub alias",
+   "case_variable_and_coerced_borrow": "ub alias"
+  },
+  "messages": {
+   "case_in_turn": "read access through <tag> at alloc[0x0] is forbidden",
+   "case_second_used_after_the_first": "write access through <tag> at alloc[0x0] is forbidden",
+   "case_written_by_the_pointer": "read access through <tag> at alloc[0x0] is forbidden",
+   "case_write_after_a_read_of_others": "write access through <tag> at alloc[0x0] is forbidden",
+   "case_variable_and_coerced_borrow": "read access through <tag> at alloc[0x0] is forbidden"
+  }
+ },
+ "J_parameter.rs": {
+  "hash": "a1470828bb95051e",
+  "cases": {
+   "case_pointer_after_the_call": "i32 12",
+   "case_reads": "i32 44",
+   "case_pointer_to_something_else": "i32 45",
+   "case_not_a_parameter": "i32 5"
+  }
+ },
+ "J_parameter__ub.rs": {
+  "hash": "185f8c367c1ae003",
+  "cases": {
+   "case_write_beside_mutable": "ub alias",
+   "case_write_beside_shared": "ub alias",
+   "case_read_after_write": "ub alias",
+   "case_write_after_read": "ub alias",
+   "case_freed_during_the_call": "ub alias"
+  },
+  "messages": {
+   "case_write_beside_mutable": "write access through <tag> (root of the allocation) at alloc[0x0] is forbidden",
+   "case_write_beside_shared": "write access through <tag> (root of the allocation) at alloc[0x0] is forbidden",
+   "case_read_after_write": "read access through <tag> (root of the allocation) at alloc[0x0] is forbidden",
+   "case_write_after_read": "write access through <tag> at alloc[0x0] is forbidden",
+   "case_freed_during_the_call": "deallocation through <tag> at alloc[0x0] is forbidden"
+  }
+ },
+ "J_shared.rs": {
+  "hash": "ed025a93b7191674",
+  "cases": {
+   "case_only_reads": "i32 555",
+   "case_write_after_the_last_use": "i32 56"
+  }
+ },
+ "J_shared__ub.rs": {
+  "hash": "565534e68866fe4d",
+  "cases": {
+   "case_written_before_the_last_use": "ub alias",
+   "case_written_by_a_function": "ub alias",
+   "case_shared_reference_as_mut": "ub alias"
+  },
+  "messages": {
+   "case_written_before_the_last_use": "read access through <tag> at alloc[0x0] is forbidden",
+   "case_written_by_a_function": "read access through <tag> at alloc[0x0] is forbidden",
+   "case_shared_reference_as_mut": "write access through <tag> at alloc[0x0] is forbidden"
+  }
+ },
+ "K_coercion.rs": {
+  "hash": "32473f189ba4a7d8",
+  "cases": {
+   "case_reborrow_in_calls": "i32 7",
+   "case_reborrow_by_type": "i32 6",
+   "case_reborrow_in_fields": "i32 1303",
+   "case_reborrow_of_a_field": "i32 8",
+   "case_branches": "i32 211122",
+   "case_generic": "i32 8",
+   "case_dereferences": "i32 7537",
+   "case_mutable_through_boxes": "i32 10",
+   "case_slices": "i32 1996",
+   "case_slices_of_two_lengths": "i32 3306",
+   "case_raw_pointers": "i32 5",
+   "case_array_pointers": "i32 378",
+   "case_shared_from_a_block": "i32 5",
+   "case_never": "i32 174",
+   "case_comparison_of_references": "bool true",
+   "case_operators_on_references": "i32 41"
+  }
+ },
+ "K_generic.rs": {
+  "hash": "daa5b53fd0a320b6",
+  "cases": {
+   "case_supertraits": "i32 37",
+   "case_implementations": "i32 51053",
+   "case_reference_as_argument": "i32 104104004",
+   "case_clone_of_a_parameter": "i32 465",
+   "case_exchange_of_references": "i32 21122",
+   "case_container": "i32 463",
+   "case_generic_method": "i32 120",
+   "case_static_methods": "bool true"
+  }
+ },
+ "K_inference.rs": {
+  "hash": "7ec09fd5c823a836",
+  "cases": {
+   "case_later": "usize 201",
+   "case_from_the_result": "i32 3",
+   "case_holes": "i32 215",
+   "case_closures": "i32 3109",
+   "case_loop_values": "i32 1272",
+   "case_jumps_in_arms": "i32 137",
+   "case_while_let": "usize 25431",
+   "case_slice_patterns": "i32 1410248",
+   "case_ranges": "i32 2702",
+   "case_casts": "i32 2553"
+  }
+ },
+ "K_library.rs": {
+  "hash": "b484ce6a25dacdf7",
+  "cases": {
+   "case_pointers": "i32 21174",
+   "case_pointer_references": "i32 61",
+   "case_drop_in_place": "i32 1235",
+   "case_non_null": "i32 71",
+   "case_boxes": "i32 7",
+   "case_slices": "i32 52653099",
+   "case_memory": "i32 7021",
+   "case_cells": "i32 38047",
+   "case_ref_cells": "i32 216",
+   "case_uninitialised": "i32 889",
+   "case_allocation": "i32 6",
+   "case_counted": "i32 2316611",
+   "case_vectors": "i32 112150",
+   "case_options": "i32 938",
+   "case_unwinding": "i32 16",
+   "case_transmute": "i32 12",
+   "case_strings": "usize 3098"
+  }
+ },
+ "K_method.rs": {
+  "hash": "c98bfacc3cb31c15",
+  "cases": {
+   "case_own_before_trait": "i32 435",
+   "case_receivers": "i32 6826",
+   "case_level_of_reference": "i32 31124",
+   "case_generic": "i32 -8",
+   "case_bound": "i32 69",
+   "case_smart_receivers": "usize 218",
+   "case_library_receivers": "i32 9445",
+   "case_field_and_method": "i32 76",
+   "case_written_clone": "i32 270",
+   "case_unsafe_method": "i32 56"
+  }
+ },
+ "K_names.rs": {
+  "hash": "6fef657604d142ea",
+  "cases": {
+   "case_glob": "i32 929",
+   "case_by_name": "i32 1310",
+   "case_library": "i32 652",
+   "case_variants": "i32 1",
+   "case_items_of_a_function": "i32 127",
+   "case_shadowing": "i32 10"
+  }
+ },
+ "K_types__rejected.rs": {
+  "hash": "557d93be5b82cb50",
+  "cases": {
+   "case_mismatched_let": "rejected E0308",
+   "case_mutable_from_shared": "rejected E0308",
+   "case_wrong_argument": "rejected E0308",
+   "case_wrong_result": "rejected E0308",
+   "case_branches": "rejected E0308",
+   "case_box_as_reference": "rejected E0308",
+   "case_array_length": "rejected E0308",
+   "case_if_without_else": "rejected E0317",
+   "case_argument_count": "rejected E0061",
+   "case_closure_argument_count": "rejected E0057",
+   "case_unknown_value": "rejected E0425",
+   "case_unknown_function": "rejected E0425",
+   "case_unknown_method": "rejected E0599",
+   "case_unknown_associated": "rejected E0599",
+   "case_undeclared_type": "rejected E0433",
+   "case_unknown_field": "rejected E0609",
+   "case_field_of_integer": "rejected E0610",
+   "case_field_through_pointer": "rejected E0609",
+   "case_method_through_pointer": "rejected E0599",
+   "case_missing_field": "rejected E0063",
+   "case_no_such_field": "rejected E0560",
+   "case_dereference_of_integer": "rejected E0614",
+   "case_index_of_integer": "rejected E0608",
+   "case_index_by_i32": "rejected E0277",
+   "case_add_structs": "rejected E0369",
+   "case_add_parameter": "rejected E0369",
+   "case_negate_unsigned": "rejected E0600",
+   "case_not_a_function": "rejected E0618",
+   "case_method_without_bound": "rejected E0599",
+   "case_own_method_of_parameter": "rejected E0599",
+   "case_bound_not_satisfied": "rejected E0277",
+   "case_not_copy_in_repeat": "rejected E0277",
+   "case_cell_of_not_copy": "rejected E0599",
+   "case_unknown_type_later": "rejected E0282",
+   "case_type_argument_count": "rejected E0107",
+   "case_break_outside": "rejected E0268",
+   "case_break_in_closure": "rejected E0267",
+   "case_break_value_in_while": "rejected E0571",
+   "case_unknown_label": "rejected E0426",
+   "case_return_without_value": "rejected E0069",
+   "case_assign_to_value": "rejected E0070",
+   "case_compound_to_value": "rejected E0067",
+   "case_cast_to_bool": "rejected E0054",
+   "case_cast_of_struct": "rejected E0605",
+   "case_cast_to_wide_pointer": "rejected E0607",
+   "case_pointer_mismatch": "rejected E0308",
+   "case_address_of_temporary": "rejected E0745",
+   "case_borrow_through_guard": "rejected E0596",
+   "case_push_to_immutable": "rejected E0596",
+   "case_assign_element_of_immutable": "rejected E0596",
+   "case_method_of_immutable": "rejected E0596",
+   "case_change_through_shared_self": "rejected E0594",
+   "case_implicit_reborrow_through_shared": "rejected E0596",
+   "case_drop_by_name": "rejected E0040",
+   "case_unsafe_function": "rejected E0133",
+   "case_unsafe_method": "rejected E0133",
+   "case_unsafe_method_of_trait": "rejected E0133",
+   "case_address_of_field_through_pointer": "rejected E0133",
+   "case_slice_pattern_length": "rejected E0527",
+   "case_pattern_field_count": "rejected E0023",
+   "case_pattern_missing_field": "rejected E0027",
+   "case_pattern_unknown_field": "rejected E0026",
+   "case_alternatives": "rejected E0408",
+   "case_two_methods": "rejected E0034"
+  },
+  "messages": {
+   "case_mismatched_let": "mismatched types",
+   "case_mutable_from_shared": "mismatched types",
+   "case_wrong_argument": "mismatched types",
+   "case_wrong_result": "mismatched types",
+   "case_branches": "mismatched types",
+   "case_box_as_reference": "mismatched types",
+   "case_array_length": "mismatched types",
+   "case_if_without_else": "`if` may be missing an `else` clause",
+   "case_argument_count": "this function takes 2 arguments but 1 argument was supplied",
+   "case_closure_argument_count": "this function takes 1 argument but 2 arguments were supplied",
+   "case_unknown_value": "cannot find value `nothing` in this scope",
+   "case_unknown_function": "cannot find function `nothing` in this scope",
+   "case_unknown_method": "no method named `nothing` found for type `i32` in the current scope",
+   "case_unknown_associated": "no function or associated item named `nothing` found for struct `S13` in the current scope",
+   "case_undeclared_type": "failed to resolve: use of undeclared type `Nothing`",
+   "case_unknown_field": "no field `y` on type `S15`",
+   "case_field_of_integer": "`i32` is a primitive type and therefore doesn't have fields",
+   "case_field_through_pointer": "no field `x` on type `*const S17`",
+   "case_method_through_pointer": "no method named `get` found for raw pointer `*const S18` in the current scope",
+   "case_missing_field": "missing field `y` in initializer of `S19`",
+   "case_no_such_field": "struct `S20` has no field named `z`",
+   "case_dereference_of_integer": "type `i32` cannot be dereferenced",
+   "case_index_of_integer": "cannot index into a value of type `i32`",
+   "case_index_by_i32": "the type `[{integer}]` cannot be indexed by `i32`",
+   "case_add_structs": "cannot add `S24` to `S24`",
+   "case_add_parameter": "cannot add `T` to `T`",
+   "case_negate_unsigned": "cannot apply unary operator `-` to type `u32`",
+   "case_not_a_function": "expected function, found `i32`",
+   "case_method_without_bound": "no method named `show` found for type parameter `T` in the current scope",
+   "case_own_method_of_parameter": "no method named `get` found for type parameter `T` in the current scope",
+   "case_bound_not_satisfied": "the trait bound `u8: Need30` is not satisfied",
+   "case_not_copy_in_repeat": "the trait bound `Box<i32>: Copy` is not satisfied",
+   "case_cell_of_not_copy": "the method `get` exists for struct `Cell<Box<{integer}>>`, but its trait bounds were not satisfied",
+   "case_unknown_type_later": "type annotations needed for `Option<_>`",
+   "case_type_argument_count": "function takes 1 generic argument but 2 generic arguments were supplied",
+   "case_break_outside": "`break` outside of a loop or labeled block",
+   "case_break_in_closure": "`break` inside of a closure",
+   "case_break_value_in_while": "`break` with value from a `while` loop",
+   "case_unknown_label": "use of undeclared label `'nothing`",
+   "case_return_without_value": "`return;` in a function whose return type is not `()`",
+   "case_assign_to_value": "invalid left-hand side of assignment",
+   "case_compound_to_value": "invalid left-hand side of assignment",
+   "case_cast_to_bool": "cannot cast `i32` as `bool`",
+   "case_cast_of_struct": "non-primitive cast: `S43` as `i32`",
+   "case_cast_to_wide_pointer": "cannot cast thin pointer `*const i32` to wide pointer `*const [i32]`",
+   "case_pointer_mismatch": "mismatched types",
+   "case_address_of_temporary": "cannot take address of a temporary",
+   "case_borrow_through_guard": "cannot borrow `g` as mutable, as it is not declared as mutable",
+   "case_push_to_immutable": "cannot borrow `v` as mutable, as it is not declared as mutable",
+   "case_assign_element_of_immutable": "cannot borrow `v` as mutable, as it is not declared as mutable",
+   "case_method_of_immutable": "cannot borrow `s` as mutable, as it is not declared as mutable",
+   "case_change_through_shared_self": "cannot assign to `self.x`, which is behind a `&` reference",
+   "case_implicit_reborrow_through_shared": "cannot borrow `*t.r` as mutable, as it is behind a `&` reference",
+   "case_drop_by_name": "explicit use of destructor method",
+   "case_unsafe_function": "call to unsafe function `danger_54` is unsafe and requires unsafe function or block",
+   "case_unsafe_method": "call to unsafe function `S55::danger` is unsafe and requires unsafe function or block",
+   "case_unsafe_method_of_trait": "call to unsafe function `Danger56::danger` is unsafe and requires unsafe function or block",
+   "case_address_of_field_through_pointer": "dereference of raw pointer is unsafe and requires unsafe function or block",
+   "case_slice_pattern_length": "pattern requires 2 elements but array has 3",
+   "case_pattern_field_count": "this pattern has 2 fields, but the corresponding tuple struct has 1 field",
+   "case_pattern_missing_field": "pattern does not mention field `y`",
+   "case_pattern_unknown_field": "struct `S61` does not have a field named `z`",
+   "case_alternatives": "variable `x` is not bound in all patterns",
+   "case_two_methods": "multiple applicable items in scope"
+  }
+ },
+ "L_assign.rs": {
+  "hash": "004c4c3c3791d815",
+  "cases": {
+   "case_vector": "i32 6",
+   "case_array": "i32 6",
+   "case_reference": "i32 1",
+   "case_element": "i32 1",
+   "case_swap": "i32 21",
+   "case_parts": "i32 7894",
+   "case_drops": "i32 21034",
+   "case_compound": "i32 468",
+   "case_shift": "i32 6"
+  }
+ },
+ "L_deref.rs": {
+  "hash": "9a64a184553706fd",
+  "cases": {
+   "case_read": "i32 5136",
+   "case_write": "i32 13",
+   "case_parts": "i32 31",
+   "case_coercion": "usize 338",
+   "case_nested": "i32 25",
+   "case_in_rc_and_box": "i32 2546",
+   "case_loop": "i32 345",
+   "case_which_function": "i32 110341",
+   "case_dropped_once": "usize 1"
+  }
+ },
+ "L_deref__rejected.rs": {
+  "hash": "0f5ab13ae14991ed",
+  "cases": {
+   "case_no_deref_mut": "rejected E0594",
+   "case_borrow_without_deref_mut": "rejected E0596",
+   "case_not_mutable": "rejected E0596",
+   "case_push_while_borrowed": "rejected E0502",
+   "case_whole_borrowed": "rejected E0502",
+   "case_move_out": "rejected E0507",
+   "case_moved_while_borrowed": "rejected E0505",
+   "case_no_two_phases": "rejected E0502",
+   "case_no_deref": "rejected E0614"
+  },
+  "messages": {
+   "case_no_deref_mut": "cannot assign to data in dereference of `Shared`",
+   "case_borrow_without_deref_mut": "cannot borrow data in dereference of `Shared` as mutable",
+   "case_not_mutable": "cannot borrow `o` as mutable, as it is not declared as mutable",
+   "case_push_while_borrowed": "cannot borrow `o` as mutable because it is also borrowed as immutable",
+   "case_whole_borrowed": "cannot borrow `o` as mutable because it is also borrowed as immutable",
+   "case_move_out": "cannot move out of dereference of `Owner`",
+   "case_moved_while_borrowed": "cannot move out of `o` because it is borrowed",
+   "case_no_two_phases": "cannot borrow `o` as immutable because it is also borrowed as mutable",
+   "case_no_deref": "type `Plain` cannot be dereferenced"
+  }
+ },
+ "L_for.rs": {
+  "hash": "156f45a69449a5b2",
+  "cases": {
+   "case_array_ref": "i32 123123",
+   "case_vec_ref": "i32 123126",
+   "case_vec_mut": "i32 468",
+   "case_array_mut": "i32 3456",
+   "case_vec_owned": "i32 12",
+   "case_array_owned": "i32 1234",
+   "case_break_drops": "i32 1030234",
+   "case_labels": "i32 32",
+   "case_by_hand": "i32 567",
+   "case_rest": "i32 1107",
+   "case_functions": "i32 1307",
+   "case_generic": "usize 21",
+   "case_temporary": "i32 12",
+   "case_into_iter": "i32 12",
+   "case_return": "i32 5",
+   "case_references": "i32 1212",
+   "case_empty": "i32 3",
+   "case_struct_field": "i32 69"
+  }
+ },
+ "L_for__rejected.rs": {
+  "hash": "e5a7fdc66d2bf938",
+  "cases": {
+   "case_push_while_mutable": "rejected E0499",
+   "case_push_while_shared": "rejected E0502",
+   "case_push_while_iter": "rejected E0502",
+   "case_assign_element": "rejected E0506",
+   "case_vector_after_loop": "rejected E0382",
+   "case_reference_after_loop": "rejected E0382",
+   "case_boxes_after_loop": "rejected E0382",
+   "case_moved_in_loop": "rejected E0382",
+   "case_move_out_of_element": "rejected E0507",
+   "case_vector_in_rc": "rejected E0507",
+   "case_element_outlives": "rejected E0597",
+   "case_not_mutable": "rejected E0596",
+   "case_write_through_shared": "rejected E0594",
+   "case_integer": "rejected E0277",
+   "case_struct": "rejected E0277",
+   "case_body_with_value": "rejected E0308",
+   "case_element_type": "rejected E0308",
+   "case_drop_before_loop": "rejected E0505",
+   "case_two_elements": "rejected E0499"
+  },
+  "messages": {
+   "case_push_while_mutable": "cannot borrow `v` as mutable more than once at a time",
+   "case_push_while_shared": "cannot borrow `v` as mutable because it is also borrowed as immutable",
+   "case_push_while_iter": "cannot borrow `v` as mutable because it is also borrowed as immutable",
+   "case_assign_element": "cannot assign to `a[_]` because it is borrowed",
+   "case_vector_after_loop": "borrow of moved value: `v`",
+   "case_reference_after_loop": "borrow of moved value: `r`",
+   "case_boxes_after_loop": "use of moved value: `a`",
+   "case_moved_in_loop": "use of moved value: `b`",
+   "case_move_out_of_element": "cannot move out of `*b` which is behind a shared reference",
+   "case_vector_in_rc": "cannot move out of an `Rc`",
+   "case_element_outlives": "`v` does not live long enough",
+   "case_not_mutable": "cannot borrow `v` as mutable, as it is not declared as mutable",
+   "case_write_through_shared": "cannot assign to `*x`, which is behind a `&` reference",
+   "case_integer": "`{integer}` is not an iterator",
+   "case_struct": "`S` is not an iterator",
+   "case_body_with_value": "mismatched types",
+   "case_element_type": "mismatched types",
+   "case_drop_before_loop": "cannot move out of `v` because it is borrowed",
+   "case_two_elements": "cannot borrow `v` as mutable more than once at a time"
+  }
+ },
+ "L_for__ub.rs": {
+  "hash": "3934c8863316303a",
+  "cases": {
+   "case_push_through_pointer": "ub dangling",
+   "case_freed": "ub dangling",
+   "case_write_under_iter_mut": "ub alias"
+  },
+  "messages": {
+   "case_push_through_pointer": "in-bounds pointer arithmetic failed: alloc has been freed, so this pointer is dangling",
+   "case_freed": "in-bounds pointer arithmetic failed: alloc has been freed, so this pointer is dangling",
+   "case_write_under_iter_mut": "read access through <tag> at alloc[0x0] is forbidden"
+  }
+ }
+}
