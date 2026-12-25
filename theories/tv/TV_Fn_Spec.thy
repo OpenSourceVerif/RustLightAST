@@ -87,7 +87,9 @@ section \<open>Interface coverage for a fixed, monomorphic entry\<close>
 
 text \<open>The public call predicate C is supplied independently of the relations.
   It describes the calls promised normal completion, including any numeric
-  bounds. Source coverage is a separate, optional obligation.\<close>
+  bounds. Execution refinement applies to related input pairs. The legacy
+  validates_entry judgment adds target coverage. Full validation also
+  requires a separate proof of source coverage for the same interface.\<close>
 
 type_synonym call_scope = "rval list \<Rightarrow> memory \<Rightarrow> bool"
 

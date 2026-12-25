@@ -23,6 +23,18 @@ proof -
     by (simp only: step)
 qed
 
+text \<open>An execution refinement quantifies over related input pairs.
+  Opening a prepared call preserves that quantification. In particular the
+  proof below needs neither direction of input coverage.\<close>
+lemma resource_refinement_iff:
+  assumes prep: "prepare_call ge p [] = Some (env,m,theta,ps,b)"
+  shows "fn_refinement ge p f (interface C I Out E) \<longleftrightarrow>
+    (\<forall>x vs. rel_hoare (\<lambda>s. C vs s \<and> I x vs s) (f x)
+       (\<lambda>k. finish_call (run_body k (eval_fuel k) env m theta ps b vs))
+       (\<lambda>s y v t. Out y vs s v t \<and> E x vs s v t))"
+  unfolding rel_api rel_hoare_def resource_prepared_exec[OF prep, symmetric]
+  by (simp only: fn_pre_def fn_post_def interface_def fn_spec.select_convs simp_thms)
+
 lemma resource_entry_iff:
   assumes prep: "prepare_call ge p [] = Some (env,m,theta,ps,b)"
     and cover: "\<forall>vs s. C vs s \<longrightarrow> (\<exists>x. I x vs s)"
@@ -30,12 +42,8 @@ lemma resource_entry_iff:
     (\<forall>x vs. rel_hoare (\<lambda>s. C vs s \<and> I x vs s) (f x)
        (\<lambda>k. finish_call (run_body k (eval_fuel k) env m theta ps b vs))
        (\<lambda>s y v t. Out y vs s v t \<and> E x vs s v t))"
-  unfolding rel_hoare_def resource_prepared_exec[OF prep, symmetric]
-  apply (intro iffI)
-   subgoal unfolding interface_iff by blast
-  apply (rule forward_interface)
-   using cover apply blast
-  unfolding rel_hoare_def by blast
+  unfolding validates_entry_def resource_refinement_iff[OF prep]
+  using cover by (auto simp: target_covered_def fn_pre_def interface_def)
 
 text \<open>The next rule is sufficient for bodies that complete normally.
   Early returns can instead be handled directly under run_body in the equivalence.\<close>
@@ -122,11 +130,18 @@ named_theorems tv_entry_cover and tv_entry_input and tv_entry_intact
 ML \<open>
 structure TV_Resource_Entry =
 struct
-fun entry (prep, rules) ctxt =
+fun validated_entry (prep, rules) ctxt =
   resolve_tac ctxt [@{thm resource_entry_iff} OF [prep] RS @{thm iffD2}]
   THEN' (REPEAT_DETERM o resolve_tac ctxt @{thms allI impI})
   THEN' SOLVED' (resolve_tac ctxt rules THEN_ALL_NEW assume_tac ctxt)
   THEN' (REPEAT_DETERM o resolve_tac ctxt @{thms allI})
+
+fun refinement prep ctxt =
+  resolve_tac ctxt [@{thm resource_refinement_iff} OF [prep] RS @{thm iffD2}]
+  THEN' (REPEAT_DETERM o resolve_tac ctxt @{thms allI})
+
+fun entry (prep, rules) ctxt =
+  refinement prep ctxt ORELSE' validated_entry (prep, rules) ctxt
 
 fun bind (input, facts) ctxt =
  let

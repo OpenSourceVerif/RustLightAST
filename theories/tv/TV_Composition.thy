@@ -34,6 +34,28 @@ proof (unfold agrees_on_def, intro ballI)
     unfolding p by (rule conjI[OF observes_root_cong[OF same]]) (cases a; simp add: heap strong_count_def)
 qed
 
+text \<open>A callee can return fresh data and leave retired parameter slots.
+  Neither extension changes an existing well-formed representation, even
+  when its footprint includes projections of a shared reference.\<close>
+lemma append_memory_frame:
+  assumes wf: "wf_rel R" and rep: "R s F v x"
+    and stack: "stack_slots t = stack_slots s @ xs"
+    and heap: "heap_cells t = heap_cells s @ ys"
+  shows "R t F v x"
+proof -
+  let ?u = "s\<lparr>heap_cells := heap_cells t\<rparr>"
+  have frame: "clone_frame s ?u"
+    by (auto simp: clone_frame_def heap nth_append)
+  have mid: "R ?u F v x"
+    apply (rule wf_frame[OF wf rep clone_agrees_places[OF frame wf_valid[OF wf rep]]])
+    by (simp add: mem_extends_def heap)
+  have st: "stack_slots t = stack_slots ?u @ xs" by (simp add: stack)
+  have hp: "heap_cells t = heap_cells ?u" by simp
+  show ?thesis
+    apply (rule wf_frame[OF wf mid append_agreement[OF hp st wf_valid[OF wf mid]]])
+    by (simp add: mem_extends_def stack)
+qed
+
 lemma quiet_extends: "quiet s t \<Longrightarrow> mem_extends s t"
   by (auto simp: quiet_def mem_extends_def)
 lemma quiet_agrees: "quiet s t \<Longrightarrow> valid_footprint s F \<Longrightarrow> agrees_on F s t"
