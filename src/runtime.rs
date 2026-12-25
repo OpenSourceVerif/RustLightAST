@@ -148,6 +148,21 @@ where
     })) as Rc<dyn Fn(A, List<A>) -> List<A>>), xs.clone(), identity::<List<A>>(List::nil()))
 }
 
+pub fn drop <A> (x1ba: BigInt, xaa: List<A>) -> List<A>
+where
+    A : Clone + 'static
+{
+    match crate::Bytes::uncons(xaa.clone()) {
+        Option::<(A, List<A>)>::None => identity::<List<A>>(List::nil()),
+        Option::Some ((y, ys)) => if x1ba.clone() == BigInt::ZERO {
+            identity::<List<A>>(List::cons(y.clone(), ys.clone()))
+        } else {
+            drop((match (x1ba.clone().clone(), <BigInt as One>::one().clone()) { (m, n) => if m <= n { BigInt::ZERO } else { m - n } }), ys.clone())
+        },
+        _ => panic!("non-exhaustive match")
+    }
+}
+
 pub fn find <A> (x1ba: Rc<dyn Fn(A) -> bool>, xaa: List<A>) -> Option<A>
 where
     A : Clone + 'static

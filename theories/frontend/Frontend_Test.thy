@@ -266,4 +266,19 @@ lemma generated_patterns:
    stable ''fn h(mut x: L) { while let L::Step(t) = x { x = *t; } }''"
   by eval
 
+lemma generated_display:
+  "stable (''fn f(x: &str) { let y = x; panic!('' @ [CHR 0x22] @ ''{}'' @ [CHR 0x22] @ '', y) }'')"
+  by eval
+
+lemma fixed_sum_result:
+  "stable ''fn decode(x: u8) -> L<u8,u8> { L::Left(x) } fn test(x: u8) -> u8 { match decode(x) { L::<_,u8>::Left(a) => a, L::<u8,_>::Right(b) => b } }''"
+  by eval
+
+lemma generated_witness_scope:
+  "stable ''fn make<T>() -> L<T,bool> { L::Right(true) } fn f<A>() -> bool { match make() { L::<A,_>::Left(_) => true, L::Right(_) => false } }'' \<and>
+   stable ''fn f<T>(x: T) { let Mark::Wrap(PhantomData::<T>) = Mark::Wrap(PhantomData::<T>); }'' \<and>
+   parse_module initial_symtab (source_bytes ''fn f() { let PhantomData::<u16> = PhantomData; }'') = None \<and>
+   parse_module initial_symtab (source_bytes ''fn f(x: L<u8,bool>) { let x = make(); match x { L::<u16,_>::Left(_) => true, _ => false } }'') = None"
+  by eval
+
 end

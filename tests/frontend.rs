@@ -45,3 +45,100 @@ fn generated_tuple_patterns_and_while_let() {
     assert!(matches!(parse_module(initial_symtab(), List::from_source(
         b"fn f(x: R) { match x { R::<,>::Ok(v) => v } }")), Opt::None));
 }
+
+// Exercise the generated parser and printer directly, without Stage 2's
+// opaque-item fallback. Rust checks inference, ownership and panic payloads.
+#[test]
+fn reprinted_calls_keep_inference_and_display() {
+    // Recursive debug exports need more than libtest's default thread stack.
+    std::thread::Builder::new()
+        .stack_size(64 * 1024 * 1024)
+        .spawn(check_reprinted_module)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn check_reprinted_module() {
+    use std::{fs, process::Command};
+    let source = br#"
+pub enum L<A,B>{Left(A),Right(B)}
+pub fn make<T>()->L<T,bool>{L::Right(true)}
+pub fn decode(x:u8)->L<u8,u8>{L::Left(x)}
+pub fn fixed(x:u8)->u8{match decode(x){L::<_,u8>::Left(a)=>a,L::<u8,_>::Right(b)=>b}}
+pub fn f<A,B>(x:L<A,B>)->bool{match make(){L::<A,_>::Left(_)=>true,L::Right(_)=>false}}
+pub fn show(x:&str){let y=x; panic!("{}", y)}
+pub fn show_number(x:usize){panic!("{}", x)}
+pub enum Bytes { End, Cons(u8, Box<Bytes>) }
+pub fn generated(mut x:Bytes){
+    let mut abort_message = std::string::String::new();
+    while let Bytes::Cons(b,t) = x { abort_message.push(char::from(b)); x = *t; }
+    panic!("{}",abort_message)
+}
+"#;
+    let Opt::Some((tab, tree)) = parse_module(initial_symtab(), List::from_source(source)) else {
+        panic!("parse computed match and formatted panic")
+    };
+    let mut printed = print_module(tab.clone(), tree);
+    assert!(matches!(parse_module(tab, printed.clone()), Opt::Some(_)));
+    let mut bytes = Vec::new();
+    while let Some(b) = printed.pop() {
+        bytes.push(b);
+    }
+    let text = String::from_utf8(bytes).unwrap();
+    assert_eq!(text.matches("identity").count(), 1, "{text}");
+    assert_eq!(text.matches("to_string").count(), 2, "{text}");
+    let caller = r#"
+fn main() {
+    assert!(!f(L::<u8,bool>::Left(1)));
+    assert_eq!(fixed(37), 37);
+    let bytes=Bytes::Cons(97,Box::new(Bytes::End));
+    let err=std::panic::catch_unwind(||generated(bytes)).unwrap_err();
+    assert_eq!(err.downcast_ref::<String>().unwrap(),"a");
+    let s = String::from("borrow");
+    let err = std::panic::catch_unwind(|| show(&s)).unwrap_err();
+    assert_eq!(err.downcast_ref::<String>(), Some(&s));
+    let err = std::panic::catch_unwind(|| show_number(42)).unwrap_err();
+    assert_eq!(err.downcast_ref::<String>().unwrap(), "42");
+}
+"#;
+    let dir = std::env::temp_dir().join(format!("rustlight-reprint-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("probe.rs"), format!("{text}\n{caller}")).unwrap();
+    let out = Command::new("rustc")
+        .current_dir(&dir)
+        .args(["--edition=2024", "probe.rs"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{text}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        Command::new(dir.join("probe"))
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn unsupported_witnesses_are_not_silently_erased() {
+    for src in [
+        "fn g() { let PhantomData::<u32> = PhantomData; }",
+        "fn g(x:L<u16,bool>) { let x=make(); match x{L::<u8,_>::Left(_)=>true,_=>false} }",
+        "fn g(){match make(){L::<u8,_>::Left(_)=>true,_=>false}}",
+        "fn make<T>() -> &'static L<T,bool>{panic!()} fn g(){match make(){L::<u8,_>::Left(_)=>true,_=>false}}",
+    ] {
+        assert!(
+            matches!(
+                parse_module(initial_symtab(), List::from_source(src.as_bytes())),
+                Opt::None
+            ),
+            "{src}"
+        );
+    }
+}
