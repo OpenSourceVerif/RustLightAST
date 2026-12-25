@@ -1351,6 +1351,67 @@
    "case_shift": "i32 6"
   }
  },
+ "L_callable.rs": {
+  "hash": "f1993f358697be16",
+  "cases": {
+   "case_shared": "i32 474",
+   "case_mutable": "i32 322",
+   "case_once": "i32 6",
+   "case_drop_of_closure": "usize 21",
+   "case_in_struct": "i32 45",
+   "case_option": "i32 31",
+   "case_caught_by_reference": "i32 21",
+   "case_boxed": "i32 20"
+  }
+ },
+ "L_callable__rejected.rs": {
+  "hash": "e8efcbd6faca8391",
+  "cases": {
+   "case_captured_then_changed": "rejected E0506",
+   "case_captured_by_value": "rejected E0382",
+   "case_outlives": "rejected E0597",
+   "case_not_static": "rejected E0597",
+   "case_not_mutable": "rejected E0596",
+   "case_result": "rejected E0308",
+   "case_called_twice": "rejected E0382"
+  },
+  "messages": {
+   "case_captured_then_changed": "cannot assign to `n` because it is borrowed",
+   "case_captured_by_value": "use of moved value: `b`",
+   "case_outlives": "`n` does not live long enough",
+   "case_not_static": "`n` does not live long enough",
+   "case_not_mutable": "cannot borrow `f` as mutable, as it is not declared as mutable",
+   "case_result": "mismatched types",
+   "case_called_twice": "use of moved value: `f`"
+  }
+ },
+ "L_callable_reference.rs": {
+  "hash": "62717f0127f34799",
+  "cases": {
+   "case_shared": "i32 46",
+   "case_mutable": "i32 241617",
+   "case_shared_as_mutable": "i32 36",
+   "case_function": "i32 10",
+   "case_copied": "i32 46",
+   "case_in_a_generic_function": "i32 19",
+   "case_object": "i32 25"
+  }
+ },
+ "L_callable_reference__rejected.rs": {
+  "hash": "91aca02c240ec7a3",
+  "cases": {
+   "case_closure_ends": "rejected E0597",
+   "case_called_beside_the_reference": "rejected E0499",
+   "case_reference_used_twice": "rejected E0382",
+   "case_not_mutable": "rejected E0596"
+  },
+  "messages": {
+   "case_closure_ends": "`f` does not live long enough",
+   "case_called_beside_the_reference": "cannot borrow `f` as mutable more than once at a time",
+   "case_reference_used_twice": "use of moved value: `g`",
+   "case_not_mutable": "cannot borrow `f` as mutable, as it is not declared as mutable"
+  }
+ },
  "L_deref.rs": {
   "hash": "9a64a184553706fd",
   "cases": {
@@ -1469,6 +1530,129 @@
    "case_push_through_pointer": "in-bounds pointer arithmetic failed: alloc has been freed, so this pointer is dangling",
    "case_freed": "in-bounds pointer arithmetic failed: alloc has been freed, so this pointer is dangling",
    "case_write_under_iter_mut": "read access through <tag> at alloc[0x0] is forbidden"
+  }
+ },
+ "L_partial_moves.rs": {
+  "hash": "e6fb068d4e51de0f",
+  "cases": {
+   "case_other_field": "i32 3",
+   "case_other_part_of_tuple": "i32 12",
+   "case_other_elements": "i32 123",
+   "case_struct_without_value": "i32 3",
+   "case_array_without_value": "i32 1",
+   "case_never_set": "i32 7",
+   "case_option_beside": "i32 7",
+   "case_closure_reads_field": "i32 4",
+   "case_pointer_cast": "i32 4"
+  }
+ },
+ "L_partial_moves__rejected.rs": {
+  "hash": "cf4d77983b0baced",
+  "cases": {
+   "case_same_field": "rejected E0382",
+   "case_overlapping_parts": "rejected E0382",
+   "case_all_variants": "rejected E0382",
+   "case_index_beside": "rejected E0382",
+   "case_closure_matches": "rejected E0382",
+   "case_temporary_leaves_closure": "rejected E0521"
+  },
+  "messages": {
+   "case_same_field": "use of moved value: `t.0`",
+   "case_overlapping_parts": "use of partially moved value: `a`",
+   "case_all_variants": "use of partially moved value: `t`",
+   "case_index_beside": "use of partially moved value: `a`",
+   "case_closure_matches": "use of moved value: `t`",
+   "case_temporary_leaves_closure": "borrowed data escapes outside of closure"
+  }
+ },
+ "L_string.rs": {
+  "hash": "a59d2958a40e9eb1",
+  "cases": {
+   "case_push_char": "usize 102078",
+   "case_char": "u32 120121",
+   "case_escape": "u32 1065",
+   "case_coercion": "usize 552",
+   "case_clone": "usize 52",
+   "case_in_struct": "usize 51",
+   "case_part_of_literal": "u8 111",
+   "case_replaced": "usize 30"
+  }
+ },
+ "L_string__rejected.rs": {
+  "hash": "5db68257ffa83ca9",
+  "cases": {
+   "case_moved": "rejected E0382",
+   "case_push_while_borrowed": "rejected E0502",
+   "case_push_while_part_borrowed": "rejected E0502",
+   "case_dangling": "rejected E0597",
+   "case_index": "rejected E0277",
+   "case_cast": "rejected E0604",
+   "case_literal": "rejected E0308"
+  },
+  "messages": {
+   "case_moved": "borrow of moved value: `s`",
+   "case_push_while_borrowed": "cannot borrow `s` as mutable because it is also borrowed as immutable",
+   "case_push_while_part_borrowed": "cannot borrow `s` as mutable because it is also borrowed as immutable",
+   "case_dangling": "`s` does not live long enough",
+   "case_index": "the type `str` cannot be indexed by `{integer}`",
+   "case_cast": "only `u8` can be cast as `char`, not `u32`",
+   "case_literal": "mismatched types"
+  }
+ },
+ "L_unsized.rs": {
+  "hash": "ddaee120805cf95c",
+  "cases": {
+   "case_box_of_slice": "i32 4733",
+   "case_two_lengths": "usize 12",
+   "case_rc_of_slice": "usize 22",
+   "case_dropped": "usize 31",
+   "case_expect": "i32 2",
+   "case_expect_nothing": "panic no element",
+   "case_caught": "usize 22"
+  }
+ },
+ "L_unsized__rejected.rs": {
+  "hash": "84a463973e7473c8",
+  "cases": {
+   "case_reference_in_box": "rejected E0597",
+   "case_reference_in_array": "rejected E0506",
+   "case_moved": "rejected E0382",
+   "case_borrowed": "rejected E0502"
+  },
+  "messages": {
+   "case_reference_in_box": "`x` does not live long enough",
+   "case_reference_in_array": "cannot assign to `x` because it is borrowed",
+   "case_moved": "borrow of moved value: `b`",
+   "case_borrowed": "cannot borrow `*b` as mutable because it is also borrowed as immutable"
+  }
+ },
+ "L_update.rs": {
+  "hash": "8949873c2d676c7e",
+  "cases": {
+   "case_copy_and_move": "i32 1542",
+   "case_only_copies": "i32 231",
+   "case_through_reference": "i32 927",
+   "case_order": "i32 412325314",
+   "case_value": "i32 46"
+  }
+ },
+ "L_update__rejected.rs": {
+  "hash": "510649212d9bcb86",
+  "cases": {
+   "case_moved_field": "rejected E0382",
+   "case_moved_whole": "rejected E0382",
+   "case_out_of_reference": "rejected E0507",
+   "case_out_of_drop": "rejected E0509",
+   "case_other_struct": "rejected E0308",
+   "case_other_value": "rejected E0308"
+  },
+  "messages": {
+   "case_moved_field": "borrow of moved value: `s.v`",
+   "case_moved_whole": "use of partially moved value: `s`",
+   "case_out_of_reference": "cannot move out of `r.b` which is behind a shared reference",
+   "case_out_of_drop": "cannot move out of type `D`, which implements the `Drop` trait",
+   "case_other_struct": "mismatched types",
+   "case_other_value": "mismatched types"
   }
  }
 }

@@ -10,7 +10,6 @@ starts with a line `=== name | verdict of rustc | verdict of RustLight`.
 
 namespace RustLight.Tests.Elab
 
-open RustSource
 
 /-- Why the crate is not accepted. -/
 def reject (resolve_only : Bool) (text : String) : Except String Unit := do

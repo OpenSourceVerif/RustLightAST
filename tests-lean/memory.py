@@ -205,8 +205,8 @@ def status(expected, lean):
     if lean in ('stuck', 'out of fuel', 'no outcome'):
         return lean
     verdict, _, what = expected.partition(' ')
-    if refused := re.match(r'refused \((\w+)[^)]*\)(?:: )?(.*)', lean):
-        stage, why = refused.groups()
+    if refused := re.match(r'refused \((\w+)(?:.*?\): (.*))?', lean):
+        stage, why = refused[1], refused[2] or ''
         if verdict == 'rejected':
             if re.match(rf'{what}\b', why):
                 return 'same'

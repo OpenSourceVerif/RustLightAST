@@ -6,9 +6,9 @@
 
 | 通过 | 特性数 | 含义 |
 | --- | --- | --- |
-| 全部 | 120 | 所有用例和 rustc 一致 |
-| 部分 | 42 | 有的用例一致，有的没有通过 |
-| 无 | 50 | 没有一致的用例 |
+| 全部 | 131 | 所有用例和 rustc 一致 |
+| 部分 | 34 | 有的用例一致，有的没有通过 |
+| 无 | 47 | 没有一致的用例 |
 
 “一致”指返回值相同，或 panic 的原因相同。rustc 应当拒绝的程序，Lean 在检查时拒绝或运行时卡住都算一致。一个源文件里只要有一处不能解析，整个文件的用例都不能运行，所以能支持的部分和不能支持的部分放在不同的文件里。
 
@@ -18,7 +18,7 @@
 | --- | --- | --- | --- | --- |
 | 1 | [Primitive / Integer](001_integer.rs) | 全部 | 3/3 |  |
 | 2 | [Primitive / Bool](002_bool.rs) | 全部 | 2/2 |  |
-| 3 | [Primitive / Char](003_char.rs) | 无 | 0/3 | `ascii`, `unicode`, `compare`：类型检查不接受 |
+| 3 | [Primitive / Char](003_char.rs) | 全部 | 3/3 |  |
 | 4 | [Primitive / Float](004_float.rs) | 无 | 0/3 | `f64`, `f32`, `nan`：不能解析 |
 | 5 | [Primitive / Unit](005_unit.rs) | 全部 | 2/2 |  |
 | 6 | [Primitive / Never](006_never.rs) | 全部 | 3/3 |  |
@@ -36,17 +36,17 @@
 | 18 | [Function / Function Pointer](018_function_pointer.rs) | 无 | 0/3 | `choose`：不能解析；type of a variable：不能解析 |
 | 19 | [Trait Object / dyn Trait](019_dyn_trait.rs) | 部分 | 1/4 | a trait of the program：不能解析 |
 | 20 | [Trait Object / impl Trait](020_impl_trait.rs) | 无 | 0/2 | `argument`, `result`：不能解析 |
-| 21 | [Conversion / Cast](021_cast.rs) | 部分 | 4/7 | characters：类型检查不接受；floats：不能解析 |
+| 21 | [Conversion / Cast](021_cast.rs) | 部分 | 5/7 | floats：不能解析 |
 | 22 | [Conversion / Unsizing Coercion](022_unsizing.rs) | 部分 | 2/4 | boxes and other traits：不能解析 |
 | 23 | [Conversion / Pointer Weakening](023_pointer_weakening.rs) | 全部 | 3/3 |  |
-| 24 | [Conversion / Deref Coercion](024_deref_coercion.rs) | 部分 | 3/4 | `string`：类型检查不接受 |
+| 24 | [Conversion / Deref Coercion](024_deref_coercion.rs) | 全部 | 4/4 |  |
 
 ## Expressions & Operations
 
 | 编号 | 特性 | 通过 | 用例 | 没有通过的用例和原因 |
 | --- | --- | --- | --- | --- |
 | 25 | [Literal / Integer & Float](025_integer_float_literal.rs) | 部分 | 4/5 | floats：不能解析 |
-| 26 | [Literal / Char & String](026_char_string_literal.rs) | 部分 | 4/5 | `char`：类型检查不接受 |
+| 26 | [Literal / Char & String](026_char_string_literal.rs) | 全部 | 5/5 |  |
 | 27 | [Operator / Arithmetic](027_arithmetic.rs) | 全部 | 3/3 |  |
 | 28 | [Operator / Bitwise & Shift](028_bitwise_shift.rs) | 全部 | 5/5 |  |
 | 29 | [Operator / Comparison](029_comparison.rs) | 全部 | 3/3 |  |
@@ -58,7 +58,7 @@
 | 35 | [Place / Dereference](035_dereference.rs) | 全部 | 3/3 |  |
 | 36 | [Assignment / Assignment](036_assignment.rs) | 全部 | 4/4 |  |
 | 37 | [Assignment / Compound Assignment](037_compound_assignment.rs) | 全部 | 2/2 |  |
-| 38 | [Construction / Struct](038_struct_construction.rs) | 部分 | 3/4 | functional update：不能解析 |
+| 38 | [Construction / Struct](038_struct_construction.rs) | 全部 | 4/4 |  |
 | 39 | [Construction / Tuple](039_tuple_construction.rs) | 全部 | 2/2 |  |
 | 40 | [Construction / Array](040_array_construction.rs) | 全部 | 2/2 |  |
 | 41 | [Construction / Enum Variant](041_enum_construction.rs) | 全部 | 3/3 |  |
@@ -112,7 +112,7 @@
 | 74 | [Function / Recursion](074_recursion.rs) | 全部 | 2/2 |  |
 | 75 | [Function / Diverging Function](075_diverging.rs) | 全部 | 2/2 |  |
 | 76 | [Function / Const Function](076_const_fn.rs) | 部分 | 1/2 | in a type：不能解析 |
-| 77 | [Parameter & Return / By Value](077_by_value.rs) | 部分 | 2/3 | String：类型检查不接受 |
+| 77 | [Parameter & Return / By Value](077_by_value.rs) | 全部 | 3/3 |  |
 | 78 | [Parameter & Return / By Reference](078_by_reference.rs) | 全部 | 2/2 |  |
 | 79 | [Parameter & Return / Return Value](079_return_value.rs) | 全部 | 1/1 |  |
 | 80 | [Method / Inherent Impl](080_inherent_impl.rs) | 全部 | 2/2 |  |
@@ -129,7 +129,7 @@
 | 86 | [Move / Partial Move](086_partial_move.rs) | 全部 | 3/3 |  |
 | 87 | [Move / Use After Move](087_use_after_move.rs) | 全部 | 3/3 |  |
 | 88 | [Copy & Clone / Copy Type](088_copy_type.rs) | 全部 | 3/3 |  |
-| 89 | [Copy & Clone / Clone](089_clone.rs) | 部分 | 3/4 | `string`：类型检查不接受 |
+| 89 | [Copy & Clone / Clone](089_clone.rs) | 全部 | 4/4 |  |
 | 90 | [Drop / Scope-End Drop](090_scope_end_drop.rs) | 全部 | 9/9 |  |
 | 91 | [Drop / Drop Order](091_drop_order.rs) | 全部 | 2/2 |  |
 | 92 | [Drop / Drop on Reassignment](092_drop_reassignment.rs) | 全部 | 2/2 |  |
@@ -150,7 +150,7 @@
 | 102 | [Borrow Rule / Two-Phase Borrow](102_two_phase_borrow.rs) | 全部 | 1/1 |  |
 | 103 | [Reference in Data / Reference Field](103_reference_field.rs) | 全部 | 2/2 |  |
 | 104 | [Reference in Data / Returning Reference](104_returning_reference.rs) | 全部 | 2/2 |  |
-| 105 | [Reference in Data / Reference in Collection](105_reference_collection.rs) | 部分 | 1/2 | Vec：类型检查不接受 |
+| 105 | [Reference in Data / Reference in Collection](105_reference_collection.rs) | 全部 | 2/2 |  |
 | 106 | [Lifetime / Lifetime Annotation](106_lifetime_annotation.rs) | 全部 | 5/5 |  |
 | 107 | [Lifetime / Lifetime Elision](107_lifetime_elision.rs) | 全部 | 1/1 |  |
 | 108 | [Lifetime / Static Lifetime](108_static_lifetime.rs) | 全部 | 3/3 |  |
@@ -199,12 +199,12 @@
 | 136 | [Capture / By Mutable Reference](136_capture_mutable.rs) | 全部 | 2/2 |  |
 | 137 | [Capture / By Value](137_capture_value.rs) | 全部 | 3/3 |  |
 | 138 | [Capture / Disjoint Field Capture](138_disjoint_capture.rs) | 全部 | 2/2 |  |
-| 139 | [Call Trait / Fn](139_fn_trait.rs) | 部分 | 1/2 | as a bound：不能解析 |
+| 139 | [Call Trait / Fn](139_fn_trait.rs) | 全部 | 2/2 |  |
 | 140 | [Call Trait / FnMut](140_fn_mut.rs) | 部分 | 1/3 | as a bound：不能解析 |
-| 141 | [Call Trait / FnOnce](141_fn_once.rs) | 部分 | 2/3 | as a bound：不能解析 |
-| 142 | [Closure as Value / Closure Parameter](142_closure_parameter.rs) | 部分 | 1/2 | generic：不能解析 |
+| 141 | [Call Trait / FnOnce](141_fn_once.rs) | 全部 | 3/3 |  |
+| 142 | [Closure as Value / Closure Parameter](142_closure_parameter.rs) | 全部 | 2/2 |  |
 | 143 | [Closure as Value / Returning Closure](143_returning_closure.rs) | 部分 | 2/3 | impl Fn：不能解析 |
-| 144 | [Closure as Value / Stored Closure](144_stored_closure.rs) | 部分 | 2/4 | generic field and Vec：不能解析 |
+| 144 | [Closure as Value / Stored Closure](144_stored_closure.rs) | 全部 | 4/4 |  |
 | 145 | [Closure as Value / Coercion to Function Pointer](145_closure_to_pointer.rs) | 无 | 0/2 | `coercion`：不能解析；应报 E0308：不能解析 |
 | 146 | [Closure as Value / Type Annotation](146_closure_annotation.rs) | 全部 | 2/2 |  |
 
@@ -219,7 +219,7 @@
 | 151 | [Recoverable Error / Option](151_option.rs) | 全部 | 2/2 |  |
 | 152 | [Recoverable Error / Result](152_result.rs) | 部分 | 2/3 | `parse`：类型检查不接受 |
 | 153 | [Recoverable Error / Question Mark](153_question_mark.rs) | 无 | 0/2 | `option`, `result`：不能解析 |
-| 154 | [Recoverable Error / Unwrap & Expect](154_unwrap_expect.rs) | 无 | 0/3 | `values`, `expect_none`：类型检查不接受；`unwrap_error`：**结果不同** |
+| 154 | [Recoverable Error / Unwrap & Expect](154_unwrap_expect.rs) | 部分 | 2/3 | `unwrap_error`：**结果不同** |
 | 155 | [Recoverable Error / Combinator](155_combinator.rs) | 全部 | 2/2 |  |
 | 156 | [Recoverable Error / Error Type](156_error_type.rs) | 无 | 0/1 | `message`：不能解析 |
 | 157 | [Program Exit / Exit Code](157_exit_code__exit_1.rs) | 部分 | 2/3 | `main`：类型检查不接受 |
@@ -233,7 +233,7 @@
 | 160 | [Interior Mutability / Cell<T>](160_cell.rs) | 全部 | 1/1 |  |
 | 161 | [Interior Mutability / RefCell<T>](161_refcell.rs) | 全部 | 2/2 |  |
 | 162 | [Collection / Vec<T>](162_vec.rs) | 全部 | 3/3 |  |
-| 163 | [Collection / String](163_string.rs) | 无 | 0/2 | `build`, `equal`：类型检查不接受 |
+| 163 | [Collection / String](163_string.rs) | 部分 | 1/2 | `equal`：类型检查不接受 |
 | 164 | [Collection / Map & Set](164_map_set.rs) | 无 | 0/3 | `hash_map`, `hash_set`, `btree_map`：类型检查不接受 |
 | 165 | [Collection / Other Collection](165_other_collections.rs) | 无 | 0/3 | `deque`, `heap`, `linked_list`：类型检查不接受 |
 | 166 | [Iterator / Iterator Trait](166_iterator_trait.rs) | 无 | 0/2 | `next`, `for`：类型检查不接受 |

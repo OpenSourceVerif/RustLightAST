@@ -9,7 +9,6 @@ What is printed for a crate must be read again as the same tree.
 
 namespace RustLight.Tests.Print
 
-open RustSource
 
 inductive Verdict
   | same | unread | different | unreadable
