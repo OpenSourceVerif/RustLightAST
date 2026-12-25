@@ -15,18 +15,24 @@ statics, ranges as an index, the functions of the library, labels, and jumps as
 expressions.
 -/
 
-namespace RustSource
-open RustLight (IntTy)
+namespace RustLight
 
-def callable_ty : Ty → Option (List Ty × Ty)
+def callable_ty (ge : Genv) : Ty → Option (List Ty × Ty)
   | .TyDynFn ts t => some (ts, t)
-  | .TyRef _ _ t | .TyRc t | .TyBox t => callable_ty t
-  | _ => none
+  | .TyRef _ _ t | .TyRc t | .TyBox t => callable_ty ge t
+  | t => match ge.callables.lookup t with
+    | some (_, .TyDynFn ts u) => some (ts, u)
+    | _ => none
 
 def index_ty : Ty → Option Ty
   | .TyArray t _ | .TySlice t => some t
   | .TyRef _ _ t | .TyBox t | .TyRc t => index_ty t
   | _ => none
+
+def is_str : Ty → Bool
+  | .TyStr => true
+  | .TyRef _ _ t | .TyBox t | .TyRc t => is_str t
+  | _ => false
 
 /-- The type itself has the field. -/
 def has_field (ge : Genv) (f : Member) : Ty → Bool
@@ -39,6 +45,15 @@ def has_field (ge : Genv) (f : Member) : Ty → Bool
     | _, _ => false
   | _ => false
 
+/-- `bind_callables` for the constructor `p` with the type arguments `us`. -/
+def bind_ctor (ge : Genv) (p : PathId) (us : List Ty) (late : Bool) : Infer Unit := do
+  let some (owner, _) := ge.ctor_table.lookup p | return
+  match ge.adt_table.lookup owner with
+  | some (.IStruct _ _ _ gs ws _) | some (.IEnum _ _ _ gs ws _) => do
+    let env ← lift_i (type_args gs us) "wrong number of type arguments"
+    bind_callables ge ge owner.dropLast env gs ws late
+  | _ => return
+
 /-- The constructor `p` with the type arguments `ts`, or fresh ones. -/
 def ctor_i (ge : Genv) (p : PathId) (ts : List Ty) : Infer (Fields × List Ty × Ty × List Ty) := do
   let (owner, fs) ← lift_i (ge.ctor_table.lookup p) "unresolved constructor"
@@ -47,8 +62,21 @@ def ctor_i (ge : Genv) (p : PathId) (ts : List Ty) : Infer (Fields × List Ty ×
   let item ← lift_i (ge.adt_table.lookup owner) "unresolved type"
   let env ← instantiate_i (adt_formals item) ts
   let us := env.map (·.2)
+  bind_ctor ge p us false
   let (_, args, t) ← lift_i (applied_ctor ge p us) "unsupported constructor"
   return (fs, args, t, us)
+
+/-- What `x.expect("..")` needs for an `Option`: its constructors, its type argument and the
+message. It becomes a `match`, since a `panic!` has a literal for its message. -/
+def expected_option (ge : Genv) (t : Ty) (n : SymId) : List Expr → Option (PathRef × PathRef × Ty × MacroStringLiteral)
+  | [.mk (.ELit (.LStr bytes)) _] => match t with
+    | .TyAdt ⟨_, some p⟩ [u] =>
+      if symbol_name ge.symbols n == "expect" && some p == std_path ge ["option", "Option"] then do
+        let ctor := fun s => (symbol ge.symbols s).map fun s => (⟨p ++ [s], some (p ++ [s])⟩ : PathRef)
+        return (← ctor "Some", ← ctor "None", u, ⟨bytes, bytes⟩)
+      else none
+    | _ => none
+  | _ => none
 
 /-- The value of a path: a function, a constructor, a constant or a static. -/
 def path_i (ge : Genv) (path : PathRef) (ts : List Ty) : Infer Expr := do
@@ -80,6 +108,24 @@ def integer_constant (i : IntTy) (name : String) : Option Expr :=
   | "MIN" => some (if signed_int_ty i then .mk (.EUnOp .OpNeg (lit (2 ^ (bits - 1)))) t else lit 0)
   | "BITS" => some (.mk (.ELit (.LInt bits (some .U32))) (some (.TyInt .U32)))
   | _ => none
+
+/-- `S { a: v, ..e }` with `missing` the other fields and their types. For a place `e` it is
+`S { a: v, b: e.b }`, and else, with the variables `x, y, ..`, so that the values are
+computed in this order,
+
+    match v { y => match e { x => S { a: y, b: x.b } } } -/
+def struct_update (make : List (SymId × Expr) → Expr) (t : Ty) (missing : List (SymId × Ty)) (fields : List (SymId × Expr))
+    (e : Expr) (variables : List Expr) : Expr :=
+  let rest := fun e => missing.map fun (n, u) => (n, Expr.mk (.EField e (.NamedField n)) (some u))
+  let bind := fun (x e body : Expr) => match x.kind with
+    | .EVar x => Expr.mk (.EMatch e [.mk (.PVar .Shared x) none body]) (some t)
+    | _ => body
+  match variables with
+  | [] => make (fields ++ rest e)
+  | x :: ys =>
+    let values := (fields.zip ys).map fun ((n, v), y) => (n, Expr.mk y.kind (typeof_expr v))
+    let last := bind x e (make (values ++ rest (.mk x.kind (some t))))
+    ((fields.map (·.2)).zip ys).foldr (fun (v, y) body => bind y v body) last
 
 def closure_i (prev : Inference) (ge : Genv) (m : PathId) (env : LocalTypes) (norm : Ty → Infer Ty) (mv : Bool)
     (args : List (Pat × Option Ty)) (rt : Option Ty) (e : Expr) (want : Option Ty) : Infer Expr := do
@@ -182,6 +228,16 @@ def instance_node (theta : TyContext) (self : Option Ty) (prev : Inference) (ge 
   let body := fun bs b expected => prev.infer_body_at (enter_block ge m b) m (bs ++ env) ret b expected
   let mono := infer_node prev ge m env ret e none
   let call := fun target args => call_i ge env visit target none args want
+  -- The content of a new `Box` or `Rc` with its type. For a slice an array is wanted.
+  let owned := fun (want : Option Ty) e (type : Ty → Ty) => (do
+    match want with
+    | some (.TyBox (.TySlice t)) | some (.TyRc (.TySlice t)) => do
+      let x ← hinted e (some (.TySlice t))
+      return (x, ← expr_type x)
+    | _ => do
+      let t ← fresh_ivar .IKGeneral
+      let xs ← arguments_i ge env visit [e] [t] (type t) want
+      return (← lift_i xs.head? "no argument", t) : Infer (Expr × Ty))
   -- The branches of `if`: without `else` it has no value, and else the second becomes
   -- what the first is.
   let branches := fun bs b (alt : Option Expr) => (do
@@ -232,7 +288,13 @@ def instance_node (theta : TyContext) (self : Option Ty) (prev : Inference) (ge 
       let g ← visit f none
       if let .EVar x := g.kind then modify fun s => { s with closure_calls := (env, x) :: s.closure_calls }
       let u ← expr_type g
-      let (ts, t) ← lift_i (callable_ty u) s!"E0618: expected function, found {show_ty u}"
+      let kind := ((ge.callables.lookup u).map (·.1)).getD ""
+      -- `call_mut(&mut g, ..)` and `call_once(g, ..)`: the type of `g` does not tell which.
+      let g ← match kind with
+        | "FnMut" => borrow_i ge env .Mut g u
+        | "FnOnce" => pure (Expr.mk (.EIdentity [] [u] g) (some u))
+        | _ => pure g
+      let (ts, t) ← lift_i (callable_ty ge u) s!"E0618: expected function, found {show_ty u}"
       let code := match g.kind with
         | .EPath _ _ => "E0061"
         | _ => "E0057"
@@ -244,6 +306,10 @@ def instance_node (theta : TyContext) (self : Option Ty) (prev : Inference) (ge 
       | .TyVar _ => false
       | t => has_inherent_clone ge t
     if n == SYM_CLONE && ts.isEmpty && args.isEmpty && !inherent then clone_i ge env x
+    else if let some (some_, none_, u, msg) := expected_option ge (← expr_type x) n args then do
+      let y := Name.Gen 3
+      finish (.EMatch x [.mk (.PCtor some_ (some [.PVar .Shared y])) none (.mk (.EVar y) (some u)),
+        .mk (.PCtor none_ none) none (.mk (.EPanic (some msg)) (some .TyNever))]) u
     else if target == some [] then do
       let t ← expr_type x
       let s ← get
@@ -285,20 +351,32 @@ def instance_node (theta : TyContext) (self : Option Ty) (prev : Inference) (ge 
     let q ← lift_i p.resolved_path "unresolved constructor"
     let (fs, us, t, vs) ← ctor_i ge q (← types ts)
     guard_i (ctor_pat_shape fs (some (args.map fun _ => .PWild))) "E0061: wrong number of arguments"
-    finish (.ECtor p vs (← arguments_i ge env visit args us t want)) t
+    let xs ← arguments_i ge env visit args us t want
+    bind_ctor ge q vs true
+    finish (.ECtor p vs xs) t
   | .EStruct p ts fs => do
     let q ← lift_i p.resolved_path "unresolved struct"
     let (fields, us, t, vs) ← ctor_i ge q (← types ts)
     match fields with
     | .FNamed gs => do
       let names := gs.map (·.2.1)
+      let (fs, base) := match fs.getLast? with
+        | some (n, .mk (.ETuple base) _) => if n == BASE_FIELD then (fs.dropLast, base) else (fs, [])
+        | _ => (fs, [])
       guard_i (distinct (fs.map (·.1))) "E0062: a field is given twice"
       let given ← fs.mapM fun (n, _) => lift_i ((names.zip us).lookup n)
         s!"E0560: the struct has no field `{symbol_name ge.symbols n}`"
-      if let some n := names.find? fun n => !(fs.map (·.1)).contains n then
-        throw s!"E0063: missing field `{symbol_name ge.symbols n}`"
+      let missing := (names.zip us).filter fun (n, _) => !(fs.map (·.1)).contains n
       let xs ← arguments_i ge env visit (fs.map (·.2)) given t want
-      finish (.EStruct p vs ((fs.map (·.1)).zip xs)) t
+      bind_ctor ge q vs true
+      let make := fun fs => Expr.mk (.EStruct p vs fs) (some t)
+      match base, missing.head? with
+      | [], some (n, _) => throw s!"E0063: missing field `{symbol_name ge.symbols n}`"
+      | [], none => return make ((fs.map (·.1)).zip xs)
+      | e :: variables, _ => do
+        let e ← visit e (some t)
+        unify_ty (← expr_type e) t
+        return struct_update make t missing ((fs.map (·.1)).zip xs) e variables
     | _ => throw "E0574: not a struct with named fields"
   | .EClosure mv args rt e => closure_i prev ge m env norm mv args rt e want
   | .ECast e raw => do
@@ -310,8 +388,15 @@ def instance_node (theta : TyContext) (self : Option Ty) (prev : Inference) (ge 
       finish (.ECast (.mk e.kind (some .TyUnit)) t) t
     | .TyInt _ => do cast_i ge env (← visit e (if cast_literal_hint e then some t else none)) t
     | .TyPtr _ _ => do cast_i ge env (← hinted e none) t
+    | .TyChar => do
+      let u8 := Ty.TyInt .U8
+      let x ← visit e (if cast_literal_hint e then some u8 else none)
+      let a ← expr_type x
+      if a == t then return x
+      guard_i (← try_unify a u8) s!"E0604: only `u8` can be cast as `char`, not `{show_ty a}`"
+      finish (.ECast (.mk (.ECast x (.TyInt .U32)) (some (.TyInt .U32))) t) t
     | _ =>
-      if (callable_ty t).isSome then do finish (.ECast (← visit e (some t)) t) t
+      if (callable_ty ge t).isSome then do finish (.ECast (← visit e (some t)) t) t
       else do
         let x ← hinted e none
         match (coerce_i ge env x t).run (← get) with
@@ -330,13 +415,11 @@ def instance_node (theta : TyContext) (self : Option Ty) (prev : Inference) (ge 
     let xs ← arguments_i ge env visit [e] [t] t want
     finish (.EIdentity p us (← lift_i xs.head? "no argument")) t
   | .EBoxNew p e => do
-    let t ← fresh_ivar .IKGeneral
-    let xs ← arguments_i ge env visit [e] [t] (.TyBox t) want
-    finish (.EBoxNew p (← lift_i xs.head? "no argument")) (.TyBox t)
+    let (x, t) ← owned want e .TyBox
+    finish (.EBoxNew p x) (.TyBox t)
   | .ERcNew p e => do
-    let t ← fresh_ivar .IKGeneral
-    let xs ← arguments_i ge env visit [e] [t] (.TyRc t) want
-    finish (.ERcNew p (← lift_i xs.head? "no argument")) (.TyRc t)
+    let (x, t) ← owned want e .TyRc
+    finish (.ERcNew p x) (.TyRc t)
   | .EBorrow mode e => do
     let x ← hinted e (operand_hint e want)
     borrow_i ge env mode x (← expr_type x)
@@ -376,15 +459,18 @@ def instance_node (theta : TyContext) (self : Option Ty) (prev : Inference) (ge 
     solve_or_defer ge (.ObField (← expr_type x) f u)
     finish (.EField x f) u
   | .EIndex e i => do
-    let x ← expose ge (fun t => (index_ty t).isSome) (← visit e none)
+    let x ← expose ge (fun t => (index_ty t).isSome || is_str t) (← visit e none)
     let u ← expr_type x
-    let t ← lift_i (index_ty u) s!"E0608: cannot index into {show_ty u}"
     let usize := Ty.TyInt .Usize
     match i.kind with
     | .ERange lo hi k => do
+      let t ← if is_str u then pure .TyStr
+        else do pure (.TySlice (← lift_i (index_ty u) s!"E0608: cannot index into {show_ty u}"))
       let range := EKind.ERange (← opt_i (visit · (some usize)) lo) (← opt_i (visit · (some usize)) hi) k
-      finish (.EIndex x (.mk range (some .TyUnit))) (.TySlice t)
+      finish (.EIndex x (.mk range (some .TyUnit))) t
     | _ => do
+      guard_i (!is_str u) "E0277: a string cannot be indexed by an integer"
+      let t ← lift_i (index_ty u) s!"E0608: cannot index into {show_ty u}"
       let ix ← hinted i (some usize)
       let v ← expr_type ix
       guard_i (← try_unify v usize) s!"E0277: the type {show_ty u} cannot be indexed by {show_ty v}"
@@ -433,6 +519,8 @@ def instance_node (theta : TyContext) (self : Option Ty) (prev : Inference) (ge 
     defer_i (.ObBinOp op t (← expr_type y) t)
     defer_write .Compound env x
     finish (.EAssignOp op x y) .TyUnit
+  -- A character is the cast of its number, which is how it is represented.
+  | .ELit (.LChar n) => finish (.ECast (.mk (.ELit (.LInt n (some .U32))) (some (.TyInt .U32))) .TyChar) .TyChar
   | .ELit (.LStr _) => finish e.kind (.TyRef none .Shared .TyStr)
   | .ELit (.LByteStr bs) => finish e.kind (.TyRef none .Shared (.TyArray (.TyInt .U8) bs.length))
   | .EBlock b => do
@@ -664,7 +752,12 @@ def check_instance (original : Genv) (m : PathId) (theta : TyContext) (self : Op
     | some (.Written _ gs ws) => bounds_assumed ge m params none gs ws
     | some (.Parameter tr) => [(tr, self_param)]
     | none => []
-  let ge := { ge with assumed := with_supertraits ge ge.trait_table.length assumed }
+  let callables := callables_assumed ge m params open_self f.sig.gparams f.sig.preds ++ match self_type with
+    | some (.Written _ gs ws) => callables_assumed ge m params none gs ws
+    | _ => []
+  let ge := { ge with
+    assumed := with_supertraits ge ge.trait_table.length assumed
+    callables }
   let ((open_ts, open_ret), _) ← (shape ge params open_self).run {}
   let fuel := body_fuel (blk_size f.body)
   let (decl, _) ← (resolve_decl_with (resolve_block fuel) ge m f).run 0
@@ -680,7 +773,7 @@ def check_instance (original : Genv) (m : PathId) (theta : TyContext) (self : Op
   let actual := (params.zip theta).map (fun ((_, a), (_, t)) => (a, t)) ++ (self.map (self_param, ·)).toList
   let typed := map_blk (fun e => settle_clone closed (fill_instance (close_type actual ∘ resolve_ivar final) e)) block
   let own := filter_stmts (!is_local_item ·) typed
-  let scope := { scope with assumed := [], self_type := closed.self_type }
+  let scope := { scope with assumed := [], callables := [], self_type := closed.self_type }
   if let some why := (fold_blk (node_error scope) own).findSome? id then throw why
   if let some why := unsafe_error scope f.sig.is_unsafe own then throw why
   if ground_type (.TyDynFn ts ret) then return ⟨patterns.zip ts, ret, typed⟩ else throw "E0282: type annotations needed"
@@ -737,4 +830,4 @@ def drop_impl (ge : Genv) (t : Ty) : Option (TraitId × SymId) := written_method
 /-- `impl Clone for t`; not `derive(Clone)` -/
 def clone_impl (ge : Genv) (t : Ty) : Option (TraitId × SymId) := written_method ge ["clone", "Clone"] "clone" t
 
-end RustSource
+end RustLight

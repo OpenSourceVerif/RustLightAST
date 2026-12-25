@@ -7,7 +7,7 @@ The paths and the signatures are in `Elab/Library.lean`; what is written in
 Rust itself (`Option`, `Vec::pop`, ...) is in `Elab/Prelude.lean`.
 -/
 
-namespace RustSource
+namespace RustLight
 
 /-- `Ref` and `RefMut` are the guards of a `RefCell`. `Layout` has no parameter;
 it is written `TyLib Layout TyUnit`. -/
@@ -43,7 +43,7 @@ inductive Builtin
   -- `Box<T>`
   | BoxIntoRaw | BoxFromRaw | BoxLeak
   -- `[T]` and `str`
-  | Len | IsEmpty | StrLen | StrAsBytes
+  | Len | IsEmpty
   | SliceAsPtr | SliceAsMutPtr | SliceSwap | SplitAt | SplitAtMut | SliceFromRaw | SliceFromRawMut
   -- `std::mem`
   | MemSwap | MemReplace | MemForget | MemDrop | MemTransmute
@@ -77,4 +77,4 @@ def Builtin.is_unsafe (f : Builtin) : Bool :=
    .UninitAssumeInitMut, .ManuallyDropDrop, .ManuallyDropTake, .Alloc, .Dealloc, .RcFromRaw, .RcGetMut,
    .RcTake, .WeakUpgrade, .VecSetLen].contains f
 
-end RustSource
+end RustLight

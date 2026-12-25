@@ -8,7 +8,7 @@ paths, the unique names and the types that elaboration has added. The result
 of an elaboration is accepted only if its projection is that of the source.
 -/
 
-namespace RustSource
+namespace RustLight
 
 def surface_ident : Name → Name
   | .Local s _ | .Global s _ => .Raw s
@@ -227,4 +227,4 @@ def surface_crate (c : Crate) : Crate :=
 /-- `certify_surface`: the elaborated crate, if it still is the source. -/
 def same_surface (source elaborated : Crate) : Bool := surface_crate elaborated == surface_crate source
 
-end RustSource
+end RustLight

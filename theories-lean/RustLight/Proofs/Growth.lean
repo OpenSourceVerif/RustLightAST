@@ -13,7 +13,7 @@ the evaluator is in `Proofs/Evaluator.lean`.
 lemma here extends it.
 -/
 
-namespace RustSource
+namespace RustLight
 
 /-! ## The order of memories -/
 
@@ -325,4 +325,4 @@ theorem clone_at_grows {user : AdtId → Option (Pointer → Act Val)} (hu : ∀
     grows
     all_goals with_reducible first | exact ih _ _ | exact weak _ | exact hu _ _ ‹_› _
 
-end RustSource
+end RustLight

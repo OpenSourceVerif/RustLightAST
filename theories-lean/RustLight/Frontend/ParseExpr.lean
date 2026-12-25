@@ -9,7 +9,7 @@ import RustLight.Frontend.Printer
 macro and `while let` are read as what they expand to.
 -/
 
-namespace RustSource
+namespace RustLight
 open Lexeme Delim LexKind
 
 def expr_node (k : EKind) : Expr := .mk k none
@@ -292,9 +292,13 @@ def read_prefix (fuel : Nat) (tab : Symtab) (records : Bool) (ts : List Lexeme) 
           (expr_node (.EAssocPath (source_path p) tys n), tail)
       else match rest with
         | Group Curly fields :: tail =>
-          if records then
-            (whole (delimited_list (fields.length + 1) (field_expr tab expression)) fields).map fun fs =>
-              (expr_node (.EStruct (source_path p) tys fs), tail)
+          if records then do
+            let field := fun us => match us with
+              | Atom PunctTok ".." :: more => (expression more).map fun (e, r) => ((BASE_FIELD, e), r)
+              | _ => field_expr tab expression us
+            let fs ← whole (delimited_list (fields.length + 1) field) fields
+            guard (!fs.dropLast.any (·.1 == BASE_FIELD))
+            some (expr_node (.EStruct (source_path p) tys fs), tail)
           else some (make_path_expr p tys, rest)
         | _ => some (make_path_expr p tys, rest)
     match ts with
@@ -584,4 +588,4 @@ termination_by structural fuel
 
 end
 
-end RustSource
+end RustLight

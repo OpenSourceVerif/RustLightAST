@@ -17,7 +17,7 @@ type (`S::<i32>::new`, `T::f`), statics, and the forms that are replaced by othe
 `for`, `let else`.
 -/
 
-namespace RustSource
+namespace RustLight
 
 /-- The result of a pass: a value, or the reason why there is none. -/
 abbrev Elab := Except String
@@ -251,6 +251,7 @@ def library_call (g : LibFn) (p : PathId) (ts : List Ty) (es : List Expr) : Fres
   | .Call f, _ => return .EBuiltin f ts es
   | .NewBox, [e] => return .EBoxNew none (typed e)
   | .NewRc, [e] => return .ERcNew none (typed e)
+  | .Same, [e] => return .EIdentity p ts e
   | .Clone, [e] => return .EMethod e SYM_CLONE [] [] none
   | .Operator op, [a, b] =>
     let pointer := fun e => Expr.mk (.ECast e (.TyPtr .Shared (ts.headD .TyInfer))) none
@@ -344,6 +345,20 @@ end
 def assign_parts (ge : Genv) (l r : Expr) : Fresh EKind := do
   let (p, places) ← assigned_pattern ge l
   return .EBlock (.mk (.SLet p none (some r) :: places.map fun (e, x) => .SExpr (bare (.EAssign e (bare (.EVar x)))) true) none)
+
+/-- A place that can be named twice. -/
+def plain_place : Expr → Bool
+  | .mk (.EVar _) _ => true
+  | .mk (.EField e _) _ | .mk (.EUnOp .OpDeref e) _ => plain_place e
+  | _ => false
+
+/-- `S { a: x, ..e }`, which `CheckInstance.struct_update` makes when types are known. The
+last field is the tuple of `e` and, if `e` is not a place, of variables for the values of
+`e` and of the other fields. -/
+def struct_base (ge : Genv) (fields : Nat) (e : Expr) : Fresh Expr := do
+  require_f ge.late_types "`..` is not in the monomorphic fragment"
+  let xs ← if plain_place e then pure [] else (List.replicate (fields + 1) ()).mapM fun _ => hidden_name ge
+  return bare (.ETuple (e :: xs.map fun x => bare (.EVar x)))
 
 /-- `for p in lo..hi { body }`:
 
@@ -530,7 +545,11 @@ def resolve_expr (fuel : Nat) (ge : Genv) (m : PathId) (env : Scope) (e : Expr) 
       | .ECtor p ts es => do pure (.ECtor (← ctor p) ts (← es.mapM sub))
       | .EStruct p ts fs => do
         let ts := if ge.late_types && begins_with_self ge p.written_path then self_arguments ge else ts
-        pure (.EStruct (← struct p) ts (← fs.mapM fun (n, e) => return (n, ← sub e)))
+        let q ← struct p
+        let fs ← fs.mapM fun (n, e) => do
+          let x ← sub e
+          return (n, ← if n == BASE_FIELD then struct_base ge (fs.length - 1) x else pure x)
+        pure (.EStruct q ts fs)
       | .ETuple es => do pure (.ETuple (← es.mapM sub))
       | .EField e f => do pure (.EField (← sub e) f)
       | .EUnOp op e => do pure (.EUnOp op (← sub e))
@@ -762,4 +781,4 @@ def select_entries (roots : List PathId) (c : Crate) : Elab Crate := do
   let ps ← reachable_paths fuel ge [] roots.eraseDups
   return { c with modules := c.modules.map fun m => { m with items := select_items ge ps m.path m.items } }
 
-end RustSource
+end RustLight

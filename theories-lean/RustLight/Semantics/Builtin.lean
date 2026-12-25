@@ -15,8 +15,7 @@ behind its last element. A pointer to anything else counts as one into an array
 of length 1; `elems := some (n, 0)` stands for the place `n` elements behind it.
 -/
 
-namespace RustSource
-open RustLight (IntTy)
+namespace RustLight
 
 /-! ## Values without content -/
 
@@ -242,8 +241,7 @@ def pointer_call (ge : Genv) (d : Dropper) (t : Ty) (f : Builtin) (vs : List Val
 def slice_call (ge : Genv) (d : Dropper) (ts : List Ty) (t : Ty) (f : Builtin) (vs : List Val) (other : Act Val) : Act Val :=
   match f, vs with
   -- `[T]` and `str`
-  | .Len, [.VStr bs] | .StrLen, [.VStr bs] => return usize bs.length
-  | .StrAsBytes, [.VStr bs] => return .VStr bs
+  | .Len, [.VStr bs] => return usize bs.length
   | .Len, [v] => do return usize (← slice_of v).2.2
   | .IsEmpty, [.VStr bs] => return .VBool bs.isEmpty
   | .IsEmpty, [v] => do return .VBool ((← slice_of v).2.2 == 0)
@@ -319,8 +317,7 @@ def cell_call (ge : Genv) (d : Dropper) (t : Ty) (f : Builtin) (vs : List Val) (
   | .RefCellBorrowMut, [c] => do
     let p ← target c
     let state ← int_arg (← read_place (content p))
-    if state < 0 then emit (.ResPanic .AlreadyMutBorrowed)
-    else if 0 < state then emit (.ResPanic .AlreadyBorrowed)
+    if state != 0 then emit (.ResPanic .AlreadyBorrowed)
     else do
       write_place (content p) (.VInt .Isize (-1))
       return .VGuard .Mut p
@@ -441,4 +438,4 @@ def eval_builtin (ge : Genv) (d : Dropper) (user : AdtId → Option (Pointer →
   pointer_call ge d t f vs <| slice_call ge d ts t f vs <| cell_call ge d t f vs <| owner_call ge t f vs <|
     vec_call d user t f vs stuck
 
-end RustSource
+end RustLight

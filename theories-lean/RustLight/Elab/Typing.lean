@@ -16,8 +16,7 @@ for a function that is elaborated for its type arguments (`Genv.late_types`) mor
 exact rules on what may be written, with the error codes of rustc.
 -/
 
-namespace RustSource
-open RustLight (IntTy)
+namespace RustLight
 
 /-! ## Local variables -/
 
@@ -54,6 +53,7 @@ A name such as `u8` may also be the name of a declaration. -/
 
 def written_primitive_name : Ty → Option String
   | .TyBool => some "bool"
+  | .TyChar => some "char"
   | .TyInt i => (int_types.find? (·.2 == i)).map (·.1)
   | _ => none
 
@@ -400,7 +400,7 @@ def binary_type (op : Bop) (a b : Ty) : Option Ty :=
       | .TyPtr _ _ => true
       | _ => false) then some .TyBool
   else if is_logic op then if a == .TyBool then some .TyBool else none
-  else if comparison op then if a == .TyBool || integer_ty a then some .TyBool else none
+  else if comparison op then if a == .TyBool || a == .TyChar || integer_ty a then some .TyBool else none
   else if integer_ty a || (a == .TyBool && [Bop.OpBitAnd, .OpBitOr, .OpBitXor].contains op) then some a
   else none
 
@@ -438,7 +438,7 @@ mutual
 /-- The type has a `clone`: that of the compiler or of the standard library, or
 one that is written in the crate, which `clone_impl` finds. -/
 def cloneable (ge : Genv) : Ty → Bool
-  | .TyUnit | .TyBool | .TyInt _ | .TyRef _ .Shared _ | .TyRc _ | .TyPhantom _ | .TyDynFn _ _ => true
+  | .TyUnit | .TyBool | .TyChar | .TyInt _ | .TyRef _ .Shared _ | .TyRc _ | .TyPhantom _ | .TyDynFn _ _ => true
   | .TyBox t | .TyArray t _ => cloneable ge t
   | .TyTuple ts => cloneables ge ts
   | .TyAdt p args => match p.resolved_path.bind (List.lookup · ge.adt_table) with
@@ -455,7 +455,7 @@ def cloneables (ge : Genv) : List Ty → Bool
 
 /-- `Copy` -/
 def copyable (ge : Genv) : Ty → Bool
-  | .TyUnit | .TyBool | .TyInt _ | .TyRef _ .Shared _ | .TyPhantom _ => true
+  | .TyUnit | .TyBool | .TyChar | .TyInt _ | .TyRef _ .Shared _ | .TyPhantom _ => true
   | .TyTuple ts => copyables ge ts
   | .TyArray t _ => copyable ge t
   | .TyAdt p ts => match p.resolved_path.bind (List.lookup · ge.adt_table) with
@@ -604,6 +604,8 @@ structure IState where
   closures : List Nat := []
   closure_vars : List (Name × Nat × Bool) := []
   closure_calls : List (LocalTypes × Name) := []
+  /-- Lean only: the variables for type arguments with a bound like `Fn(A) -> B`. -/
+  callable_vars : List Nat := []
 
 abbrev Infer := StateT IState Elab
 
@@ -702,6 +704,7 @@ mutual
 def show_ty : Ty → String
   | .TyUnit => "()"
   | .TyBool => "bool"
+  | .TyChar => "char"
   | .TyInt i => ((int_types.find? (·.2 == i)).map (·.1)).getD ""
   | .TyBigInt => "BigInt"
   | .TyStr => "str"
@@ -828,7 +831,8 @@ def unsized_type : Ty → Bool
 found in the elaboration of an instance. -/
 def cast_allowed (ge : Genv) (a t : Ty) : Bool :=
   match a, t with
-  | .TyInt _, .TyInt _ | .TyBool, .TyInt _ => true
+  | .TyInt _, .TyInt _ | .TyBool, .TyInt _ | .TyChar, .TyInt _ => true
+  | .TyInt .U32, .TyChar => ge.late_types
   | .TyPtr _ u, .TyInt _ => ge.late_types && !unsized_type u
   | .TyInt .Usize, .TyPtr _ u => ge.late_types && !unsized_type u
   | .TyPtr _ (.TyArray u _), .TyPtr _ (.TySlice v) => ge.late_types && u == v
@@ -881,7 +885,7 @@ def show_obligation (ge : Genv) (s : IState) (ob : Obligation) : String :=
     | _ => true
   match ob with
   | .ObField t _ _ => match resolve_ivar s t with
-    | .TyInt _ | .TyBool => s!"E0610: type {sh t} does not have fields"
+    | .TyInt _ | .TyBool | .TyChar => s!"E0610: type {sh t} does not have fields"
     | _ => s!"E0609: no such field on type {sh t}"
   | .ObDeref t _ => s!"E0614: type {sh t} cannot be dereferenced"
   | .ObClone t _ => s!"E0599: no method `clone` found for type {sh t}"
@@ -1585,4 +1589,4 @@ def elaborate_crate (ge : Genv) (c : Crate) : Elab Crate := do
   if !same_surface c c' then throw "inference has changed the source"
   if c'.modules.all (check_module ge) then return c' else throw "the result of inference does not check"
 
-end RustSource
+end RustLight

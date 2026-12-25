@@ -22,8 +22,7 @@ runs for each alternative of a pattern that matches; the references a function
 gets as arguments are protected while it runs.
 -/
 
-namespace RustSource
-open RustLight (IntTy)
+namespace RustLight
 
 /-- Where an expression stands. `static`: in the value of a constant or a static,
 where a temporary that is kept lives forever. -/
@@ -228,9 +227,19 @@ inductive Callee
   | Function (key : FnKey)
   | Closure (code : ClosureCode) (captures : List (SymId × Val)) (self : Val)
 
+/-- A reference to a callable is a callable, too, and has its type
+(`impl Fn for &F`): the place of the callable itself. -/
+def callee_place : Nat → Pointer → Act Pointer
+  | 0, _ => emit .ResTimeout
+  | k + 1, p => do
+    match ← peek_place p with
+    | .VRef _ _ => do callee_place k (← there (← deref_place p))
+    | _ => return p
+
 /-- The callable at a place, ready to be called. It is taken before the arguments
 are evaluated. -/
-def callee_at (ge : Genv) (t : Ty) (p : Pointer) : Act Callee := do
+def callee_at (fuel : Nat) (ge : Genv) (t : Ty) (p : Pointer) : Act Callee := do
+  let p ← callee_place fuel p
   match ← peek_place p with
   | .VFunction key => do
     let _ ← read_place p
@@ -367,7 +376,7 @@ def eval_expr (fuel : Nat) (cx : Ctx) (ext : Bool) (e : Expr) : Act Val :=
       | .CatchUnwind, [g, r] => do
         let t ← type_of (← require_v es.head?)
         let ok ← local_scope d <| catch_panic do
-          let callee ← callee_at ge t (← alloc_slot (.Alive g))
+          let callee ← callee_at k ge t (← alloc_slot (.Alive g))
           let v ← call_callee k cx.prog callee []
           write_place ((← follow r).sub (.TupleIdx 0)) v
         return .VBool ok
@@ -589,7 +598,7 @@ def eval_call (fuel : Nat) (cx : Ctx) (ext : Bool) (f : Expr) (es : List Expr) :
     let through := do
       let t ← type_of f
       let p ← eval_place k cx false f
-      let callee ← callee_at ge (pointee_type t) (← follow_all t p)
+      let callee ← callee_at k ge (pointee_type t) (← follow_all t p)
       let held := match callee with
         | .Closure _ _ v => v
         | _ => .VUnit
@@ -647,4 +656,4 @@ termination_by structural fuel
 
 end
 
-end RustSource
+end RustLight

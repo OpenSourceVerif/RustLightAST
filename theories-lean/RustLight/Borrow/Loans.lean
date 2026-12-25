@@ -9,8 +9,7 @@ region goes on, and the places it is of are not replaced. Every access is
 compared with the loans in force: the rules are those of `rustc_borrowck`.
 -/
 
-namespace RustSource.Borrow
-open RustSource
+namespace RustLight.Borrow
 
 /-! ## Live variables -/
 
@@ -94,9 +93,10 @@ def blame (way : List Constraint) : Option Constraint :=
   (way.find? (·.reason == .Return)).orElse fun _ =>
     (way.reverse.find? fun c => c.reason != .Other && c.reason != .Branch).orElse fun _ => way.getLast?
 
-/-- Where the value that is returned is made, in the last branch of the way. -/
+/-- Where the value that is returned is made: if it is that of branches, in one of
+them. -/
 def returned_at (way : List Constraint) : Nat :=
-  ((way.reverse.takeWhile fun c => c.reason == .Return || c.reason == .Branch).getLast?.map (·.pos)).getD 0
+  (((way.reverse.takeWhile fun c => c.reason == .Return || c.reason == .Branch).find? (·.pos != 0)).map (·.pos)).getD 0
 
 /-! ## Loans in force -/
 
@@ -189,8 +189,9 @@ def outlived (ge : Genv) (g : Graph) (sol : Solution) (n : Nat) (l : Loan) (i : 
     else if reason == some .Return then ("E0515", s!"cannot return value referencing local variable {name}")
     else if (g.locals.getD l.place.root default).name.isNone then ("E0716", "temporary value dropped while borrowed")
     else ("E0597", s!"{name} does not live long enough")
-  let pos := if code == "E0515" then returned_at way else l.pos
-  ⟨pos, code, what, .Ended i⟩
+  if body != 0 && (code == "E0597" || code == "E0716") && reason == some .Assignment && last != 0 && !g.universal.contains last then
+    ⟨(blamed.map (·.pos)).getD l.pos, "E0521", "borrowed data escapes outside of closure", .Ended i⟩
+  else ⟨if code == "E0515" then returned_at way else l.pos, code, what, .Ended i⟩
 
 def loan_faults_at (ge : Genv) (g : Graph) (sol : Solution) (known : Known) (k : Nat) (n : Node)
     (inForce : List (Loan × Nat)) (a : Act) : List Fault :=
@@ -228,6 +229,11 @@ def loan_faults_at (ge : Genv) (g : Graph) (sol : Solution) (known : Known) (k :
 
 def loan_faults (ge : Genv) (g : Graph) (known : Array (Option Known)) (sol : Solution) : List Fault :=
   let force := loans_in_force g sol
+  -- Of several loans, rustc speaks of the one it found first.
+  let numbered := g.orders.1.flatMap fun n => (g.nodes.getD n default).acts.flatMap fun a => match a with
+    | .Borrow l => if (g.loans.getD l default).reserved then [l, l + 1] else [l]
+    | _ => []
+  let all := numbered.map fun l => (g.loans.getD l default, l)
   collect g fun k => match known.getD k none with
     | none => []
     | some s =>
@@ -235,7 +241,7 @@ def loan_faults (ge : Genv) (g : Graph) (known : Array (Option Known)) (sol : So
       let loans := force.getD k 0
       if loans == 0 then []
       else
-        let ls := g.loans.toList.zipIdx.filter fun (_, i) => loans.has i
+        let ls := all.filter fun (_, i) => loans.has i
         n.acts.flatMap (loan_faults_at ge g sol s k n ls)
 
 /-- What a closure lends of its own goes on after the call. -/
@@ -274,9 +280,9 @@ def Promise.knows (p : Promise) : Nat → List Nat → List Nat → Nat → Bool
       let next := (p.outlives.filter fun (x, y) => x == a && !seen.contains y).map (·.2)
       p.knows k (next ++ seen) (rest ++ next) b
 
-/-- The body needs `a` to outlive `b`, and the signature does not say so. -/
-def broken_promise (g : Graph) (sol : Solution) (p : Promise) (a b : Nat) : Fault :=
-  let way := path_to sol.constraints (· == b) (g.regions + 1) [a] [(a, [])]
+/-- The body needs `a` to outlive `b`, because of the constraints on the `way`, and
+the signature does not say so. -/
+def broken_promise (p : Promise) (a b : Nat) (way : List Constraint) : Fault :=
   let blamed := blame way
   let pos := if blamed.any (·.reason == .Return) then returned_at way else (blamed.map (·.pos)).getD 0
   let index := fun r => p.regions.idxOf? r
@@ -292,9 +298,12 @@ def broken_promise (g : Graph) (sol : Solution) (p : Promise) (a b : Nat) : Faul
     err pos "E0521" "borrowed data escapes outside of function"
   else err pos "lifetime" "lifetime may not live long enough"
 
+/-- One error for each region of the signature. -/
 def promise_faults (g : Graph) (sol : Solution) (p : Promise) : List Fault :=
-  p.regions.flatMap fun a =>
-    ((0 :: p.regions).filter fun b => a != b && (sol.values.getD a 0).has (end_bit g b) &&
-      !p.knows (p.outlives.length + 2) [a] [a] b).map (broken_promise g sol p a)
+  p.regions.filterMap fun a =>
+    let broken := (0 :: p.regions).filter fun b => a != b && (sol.values.getD a 0).has (end_bit g b) &&
+      !p.knows (p.outlives.length + 2) [a] [a] b
+    let way := path_to sol.constraints broken.contains (g.regions + 1) [a] [(a, [])]
+    ((way.getLast?.map (·.shorter)).orElse fun _ => broken.head?).map fun b => broken_promise p a b way
 
-end RustSource.Borrow
+end RustLight.Borrow

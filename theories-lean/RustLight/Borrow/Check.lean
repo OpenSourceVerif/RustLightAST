@@ -8,11 +8,24 @@ It runs after elaboration and before the run, on every function that the run may
 call, once for its type arguments. rustc checks a generic function once, for all
 of them; here a type parameter only keeps what its bounds say (`Con.Param`).
 
-What the checker does not know, it accepts.
+What the checker does not know, it accepts. This is accepted, although rustc rejects it:
+
+* A closure that lends or keeps a parameter which is a reference: `|x: &i32| x`,
+  `|x: &i32| v.push(x)` (E0521 or an error of a lifetime). The regions of the
+  parameters are found like those of variables, and are not new for every call.
+* A closure that changes or moves away what it has captured, where a callable that is
+  `Fn`, or one that is `FnMut`, is wanted (E0507, E0525, E0594, E0596).
+* A guard that assigns to what is matched (E0510).
+* An assignment to a reference that a closure compares, as `p == &3` does (E0506):
+  the closure is said to read it, and in rustc it borrows it.
+* A `*mut T` that becomes a `*const T` without a cast forgets the regions in `T`.
+* The drops when a panic leaves the function: they are not in the graph.
+
+Of several errors in one function another one than in rustc may come first, for
+instance if a variable is lent to the caller by more than one `return`.
 -/
 
-namespace RustSource.Borrow
-open RustSource
+namespace RustLight.Borrow
 
 /-- What there is to know of a function besides its elaborated body: the generics
 and the bounds that hold in it, the type of its implementation as written, with the
@@ -160,4 +173,4 @@ def borrow_check (prog : Program) : Except Refusal Unit := do
   for (p, e) in prog.consts ++ prog.statics.map fun (p, _, _, e) => (p, e) do
     judge (show_path ge p) (Borrow.item_faults prog vt p e).1
 
-end RustSource
+end RustLight

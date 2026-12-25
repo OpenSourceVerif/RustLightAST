@@ -9,10 +9,10 @@ no path are under a name of ours: `const_ptr`, `mut_ptr`, `slice`, `str`.
 What can be written in Rust is in `Elab/Prelude.lean`.
 -/
 
-namespace RustSource
-open RustLight (IntTy)
+namespace RustLight
 
-/-- What a call becomes: a `Builtin`, a cast, an operator, or `clone`. -/
+/-- What a call becomes: a `Builtin`, a cast, an operator, or `clone`. `Same` is its
+argument: `AssertUnwindSafe` is a struct in Rust, but one that is only made to be called. -/
 inductive LibCall
   | Call (f : Builtin)
   | Cast
@@ -20,6 +20,7 @@ inductive LibCall
   | Clone
   | NewBox
   | NewRc
+  | Same
   deriving Repr, BEq, DecidableEq
 
 /-- A function of the library. In the types, `TyVar 0` and `TyVar 1` are its type
@@ -100,8 +101,6 @@ def functions : List LibFn :=
    m "slice::split_at_mut" .SplitAtMut [mref (.TySlice T), usize] (.TyTuple [mref (.TySlice T), mref (.TySlice T)]),
    f "slice::from_raw_parts" .SliceFromRaw [cptr T, usize] (cref (.TySlice T)),
    f "slice::from_raw_parts_mut" .SliceFromRawMut [mptr T, usize] (mref (.TySlice T)),
-   m "str::len" .StrLen [cref .TyStr] usize,
-   m "str::as_bytes" .StrAsBytes [cref .TyStr] (cref (.TySlice (.TyInt .U8))),
    f "mem::swap" .MemSwap [mref T, mref T],
    f "mem::replace" .MemReplace [mref T, T] T,
    f "mem::forget" .MemForget [T],
@@ -155,6 +154,7 @@ def functions : List LibFn :=
    m "rc::Weak::strong_count" .WeakStrongCount [cref (.TyLib .Weak T)] usize,
    f "intrinsics::weak_upgrade" .WeakUpgrade [cref (.TyLib .Weak T)] (.TyRc T),
    f "intrinsics::catch_unwind" .CatchUnwind [.TyDynFn [] T, mref (.TyLib .MaybeUninit T)] .TyBool,
+   ⟨["panic", "AssertUnwindSafe"], .Same, [T], T, false⟩,
    f "vec::Vec::new" .VecNew [] (.TyLib .Vec T),
    f "vec::Vec::with_capacity" .VecWithCapacity [usize] (.TyLib .Vec T),
    f "vec::Vec::from" .VecFrom [.TyInfer] (.TyLib .Vec T),
@@ -175,7 +175,7 @@ def library_function (path : List String) : Option LibFn := Library.functions.fi
 def LibFn.arity (g : LibFn) : Nat :=
   match g.call, g.path.getLastD "" with
   | .Cast, "cast" | .Call .MemTransmute, _ => 2
-  | .Call .Alloc, _ | .Call .Dealloc, _ | .Call .StrLen, _ | .Call .StrAsBytes, _ => 0
+  | .Call .Alloc, _ | .Call .Dealloc, _ => 0
   | _, _ => 1
 
-end RustSource
+end RustLight

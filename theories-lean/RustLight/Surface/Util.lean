@@ -8,7 +8,7 @@ variables of a pattern, the free variables of an expression. `mk_while` is not
 ported: nothing uses it. `wf_mono` is in `Mono.lean`.
 -/
 
-namespace RustSource
+namespace RustLight
 
 /-! ## Rewriting, from the leaves up -/
 
@@ -490,4 +490,4 @@ end
 
 def free_vars (e : Expr) : List Name := (fv_expr e).eraseDups
 
-end RustSource
+end RustLight

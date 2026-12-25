@@ -12,8 +12,7 @@ itself before those of traits.
 A type parameter has the methods of its bounds alone (`opaque_type`).
 -/
 
-namespace RustSource
-open RustLight (IntTy)
+namespace RustLight
 
 /-! ## What is called -/
 
@@ -23,6 +22,7 @@ def call_i (ge : Genv) (env : LocalTypes) (visit : Expr → Option Ty → Infer 
   guard_i (!target.needs_unsafe || (env.lookup UNSAFE_MARK).isSome) "E0133: call to unsafe function needs an `unsafe` block"
   let first := receiver.toList
   let xs ← arguments_i ge env visit args (target.args.drop first.length) target.ret want
+  target.settle
   let node := target.make (first ++ xs)
   if let .EBuiltin .CellGet [t] _ := node then defer_i (.ObCopy t "E0599")
   return .mk node (some target.ret)
@@ -308,4 +308,4 @@ def assoc_target (ge : Genv) (m : PathId) (theta : TyContext) (self : Option Ty)
     | [] => throw s!"E0599: no function `{name}` found for {show_ty u}"
     | _ => throw s!"E0034: multiple applicable functions `{name}`"
 
-end RustSource
+end RustLight

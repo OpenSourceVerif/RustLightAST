@@ -12,7 +12,7 @@ Lean only: statics, the functions of generic implementations, statics and
 constants in functions, and the names of the standard library.
 -/
 
-namespace RustSource
+namespace RustLight
 
 abbrev PathTable (α : Type) := List (PathId × α)
 
@@ -26,7 +26,8 @@ Lean only: `fn_impls` gives for a function of an `impl S` the parameters of the
 `local_items` are the statics and constants declared in functions, by the module
 and the function, and `function_items` those of the current function; `assumed` are
 the traits that the types have by the bounds of the current function; `deref_impls` are
-the functions of `impl Deref` and `impl DerefMut`. -/
+the functions of `impl Deref` and `impl DerefMut`; `callables` gives for a type with a
+bound like `Fn(A) -> B` the name of the trait, and the type `dyn Fn(A) -> B`. -/
 structure Genv where
   symbols : Symtab
   adt_table : PathTable Item := []
@@ -49,6 +50,7 @@ structure Genv where
   function_items : List (SymId × PathId) := []
   assumed : List (TraitId × Ty) := []
   deref_impls : List PathId := []
+  callables : List (Ty × String × Ty) := []
   module_paths : List PathId := []
   loaded_modules : List PathId := []
   deriving Inhabited
@@ -260,7 +262,7 @@ def std_prelude : List (String × List String) :=
    ("Result", ["result", "Result"]), ("Ok", ["result", "Result", "Ok"]), ("Err", ["result", "Result", "Err"]),
    ("Box", ["boxed", "Box"]), ("Vec", ["vec", "Vec"]), ("drop", ["mem", "drop"]), ("Drop", ["ops", "Drop"]),
    ("Clone", ["clone", "Clone"]), ("Copy", ["marker", "Copy"]), ("Send", ["marker", "Send"]),
-   ("Sync", ["marker", "Sync"]), ("Default", ["default", "Default"])]
+   ("Sync", ["marker", "Sync"]), ("Default", ["default", "Default"]), ("String", ["string", "String"])]
 
 /-- A path that begins with the name of the standard library, without that name. -/
 def below_std (tab : Symtab) (p : PathId) : Option (List String) :=
@@ -659,4 +661,4 @@ def build_genv (c : Crate) : Genv :=
     module_paths := c.modules.map (·.path) ++ base.module_paths, loaded_modules := loaded }
   (all_functions ge).zipIdx.foldl (fun ge ((m, f), i) => register_function i m f ge) ge
 
-end RustSource
+end RustLight

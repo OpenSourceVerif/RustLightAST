@@ -7,7 +7,7 @@ The first part of `theories/semantics/RL_Semantics.thy`: what depends on the typ
 of a place, and matching a value against a pattern.
 -/
 
-namespace RustSource
+namespace RustLight
 
 /-! ## Transfer -/
 
@@ -267,9 +267,15 @@ def all_plans : List (Act (Option BindingPlan)) → Act (Option BindingPlan)
     | none => return none
     | some bs => return (← all_plans as).map (bs ++ ·)
 
+/-- The constructor is that of a struct, whose values all have it. -/
+def only_ctor (path : PathId) : Ty → Bool
+  | .TyAdt p _ => p.resolved_path == some path
+  | _ => false
+
 /-- `RL_Semantics.match_pattern_with`: whether the value of type `t` at `p` matches,
 and the bindings. It is stuck if the pattern does not fit the value. Finding out
-the variant of an enum does not count as an access. -/
+the variant of an enum does not count as an access. What the type tells is not
+looked at: the value may have been moved. -/
 def match_pattern (ge : Genv) : Nat → Option Mut → Pat → Ty → Pointer → Act (Option BindingPlan)
   | 0, _, _, _, _ => emit .ResTimeout
   | k + 1, mode, pat, t, p =>
@@ -303,20 +309,22 @@ def match_pattern (ge : Genv) : Nat → Option Mut → Pat → Ty → Pointer �
       let path ← require_v target.resolved_path
       let (fs, ts, _) ← require_v (ctor_for ge path t)
       let args ← require_v (ctor_pattern_args fs ps)
-      match ← peek_place p with
+      if only_ctor path t then positional args ts else match ← peek_place p with
       | .VCtor adt n _ => if path == adt.path ++ [n] || path == adt.path then positional args ts else return none
       | .VStruct _ _ _ => return none
       | v => stuck (if v == .VHole then .Uninit else .Unknown)
     | .PStruct target pats _ => do
       let path ← require_v target.resolved_path
-      match ← require_v (ctor_for ge path t), ← peek_place p with
-      | (.FNamed gs, ts, _), .VStruct _ q _ =>
-        if path != q then return none
-        else
+      let (fs, ts, _) ← require_v (ctor_for ge path t)
+      let named := fun (_ : Unit) => match fs with
+        | .FNamed gs =>
           let types := (gs.map fun (g : Vis × SymId × Ty) => g.2.1).zip ts
           all_plans (pats.map fun (n, pat) => do sub pat (← require_v (types.lookup n)) (p.sub (.NamedField n)))
-      | _, .VHole => stuck .Uninit
-      | _, _ => return none
+        | _ => return none
+      if only_ctor path t then named () else match ← peek_place p with
+      | .VStruct _ q _ => if path != q then return none else named ()
+      | .VHole => stuck .Uninit
+      | _ => return none
     | .POr ps => first_plan (sub · t p) ps
     -- Lean only. The variable of `rest @ ..` stands for the elements in between.
     | .PSlice before rest after => do
@@ -324,7 +332,9 @@ def match_pattern (ge : Genv) : Nat → Option Mut → Pat → Ty → Pointer �
         | .TySlice u => pure (u, true)
         | .TyArray u _ => pure (u, false)
         | _ => stuck
-      let (q, start, n) ← array_at p
+      let (q, start, n) ← match t, p.elems with
+        | .TyArray _ n, none => pure (p, 0, n)
+        | _, _ => array_at p
       let least := before.length + after.length
       if n < least || (rest.isNone && least < n) then return none
       else do
@@ -401,4 +411,4 @@ def field_alternatives : List (SymId × Pat) → List (List (SymId × Pat))
 
 end
 
-end RustSource
+end RustLight

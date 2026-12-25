@@ -10,8 +10,7 @@ where the reference may still be used. Regions are variables, and `Loans.lean`
 solves for them.
 -/
 
-namespace RustSource.Borrow
-open RustSource
+namespace RustLight.Borrow
 
 /-- `Free 0` is `'static`. `Bound i` belongs to a signature: every call replaces
 it by a new variable. -/
@@ -471,4 +470,4 @@ def dropped_regions (ge : Genv) (t : RTy) : DropUse :=
 
 def needs_drop (ge : Genv) (t : RTy) : Bool := (dropped_regions ge t).isSome
 
-end RustSource.Borrow
+end RustLight.Borrow

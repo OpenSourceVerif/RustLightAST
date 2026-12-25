@@ -8,8 +8,7 @@ made for the borrow checker. The body of a closure is a part of its own in the
 graph of the function around it: it uses the same variables and regions.
 -/
 
-namespace RustSource.Borrow
-open RustSource
+namespace RustLight.Borrow
 
 /-! ## Places -/
 
@@ -55,6 +54,9 @@ def Proj.meets : Proj → Proj → Bool
 
 /-- `p` is `q` or a place around it. -/
 def Place.contains (p q : Place) : Bool := p.root == q.root && p.path.isPrefixOf q.path
+
+/-- One of the places may be in the other one, or they may share elements. -/
+def Place.overlaps (p q : Place) : Bool := p.root == q.root && (p.path.zip q.path).all fun (x, y) => x.meets y
 
 /-- The type of a step into a place of type `t`. -/
 def project (ge : Genv) (t : RTy) (x : Proj) : Option RTy :=
@@ -128,10 +130,12 @@ structure Node where
   body : Nat := 0
   deriving Repr, Inhabited
 
-/-- A variable of the source, declared at `pos`, or a temporary if there is no name. -/
+/-- A variable of the source, declared at `pos`, or a temporary if there is no name.
+`by_ref`: a pattern makes it a reference to what it matches. -/
 structure Local where
   name : Option Name := none
   pos : Nat := 0
+  by_ref : Bool := false
   mutable : Bool := true
   ty : RTy
   body : Nat := 0
@@ -246,19 +250,24 @@ def Graph.forward (g : Graph) : Graph :=
   { g with nodes := g.nodes.mapIdx fun n x =>
       { x with succs := x.succs.filter fun k => !g.loops.any fun (head, before) => k == head && n != before } }
 
-/-- The points that a run may reach, in the order in which rustc looks at them: each
-one before those that come after it, if there is no way back. `stack`: the points on
-the way, with what still has to be visited after each. -/
-def Graph.visit (g : Graph) : Nat → List (Nat × List Nat) → Array Bool → List Nat → List Nat
-  | 0, _, _, done | _, [], _, done => done
-  | k + 1, (n, []) :: stack, seen, done => g.visit k stack seen (n :: done)
-  | k + 1, (n, m :: ms) :: stack, seen, done =>
-    if seen.getD m true then g.visit k ((n, ms) :: stack) seen done
-    else g.visit k ((m, (g.nodes.getD m default).succs) :: (n, ms) :: stack) (seen.setIfInBounds m true) done
+/-- A walk through the points that a run may reach. `stack`: the points on the way,
+with what still has to be visited after each; `found`: the points so far, the last
+one first; `done`: those with nothing left after them, the last one first. -/
+def Graph.walk (g : Graph) : Nat → List (Nat × List Nat) → Array Bool → List Nat → List Nat → List Nat × List Nat
+  | 0, _, _, found, done | _, [], _, found, done => (found.reverse, done)
+  | k + 1, (n, []) :: stack, seen, found, done => g.walk k stack seen found (n :: done)
+  | k + 1, (n, m :: ms) :: stack, seen, found, done =>
+    if seen.getD m true then g.walk k ((n, ms) :: stack) seen found done
+    else g.walk k ((m, (g.nodes.getD m default).succs) :: (n, ms) :: stack) (seen.setIfInBounds m true) (m :: found) done
 
-def Graph.visited (g : Graph) : List Nat :=
+/-- The points in the two orders in which rustc goes through them: in the first it
+numbers the loans, and in the second it looks for errors, where a point comes before
+those that follow it, if there is no way back. -/
+def Graph.orders (g : Graph) : List Nat × List Nat :=
   let edges := g.nodes.foldl (fun k n => k + n.succs.length + 1) 1
-  g.entries.flatMap fun e => g.visit edges [(e, (g.nodes.getD e default).succs)] (Array.replicate g.nodes.size false) []
+  (g.entries.map fun e => g.walk edges [(e, (g.nodes.getD e default).succs)]
+    ((Array.replicate g.nodes.size false).setIfInBounds e true) [e] []).foldr
+    (fun (a, b) (c, d) => (a ++ c, b ++ d)) ([], [])
 
 /-- The points that a run may reach. -/
 def Graph.reachable (g : Graph) : Array Bool :=
@@ -266,4 +275,4 @@ def Graph.reachable (g : Graph) : Array Bool :=
     (Array.replicate g.nodes.size none)
   (flow (fun _ _ => ()) (fun _ _ => ()) g.succs g.order (g.nodes.size + 1) start).map (·.isSome)
 
-end RustSource.Borrow
+end RustLight.Borrow

@@ -10,7 +10,7 @@ functions need of the semantics is in `Elab/Library.lean`; the functions of
 `::std::intrinsics` do not exist in Rust.
 -/
 
-namespace RustSource
+namespace RustLight
 
 def prelude_source : String := r#"
 mod option {
@@ -32,9 +32,9 @@ mod option {
             *self = Some(value);
             match self { Some(x) => x, None => unreachable!() }
         }
-        pub fn map<U>(self, f: dyn Fn(T) -> U) -> Option<U> { match self { Some(x) => Some(f(x)), None => None } }
-        pub fn and_then<U>(self, f: dyn Fn(T) -> Option<U>) -> Option<U> { match self { Some(x) => f(x), None => None } }
-        pub fn unwrap_or_else(self, f: dyn Fn() -> T) -> T { match self { Some(x) => x, None => f() } }
+        pub fn map<U, F: FnOnce(T) -> U>(self, f: F) -> Option<U> { match self { Some(x) => Some(f(x)), None => None } }
+        pub fn and_then<U, F: FnOnce(T) -> Option<U>>(self, f: F) -> Option<U> { match self { Some(x) => f(x), None => None } }
+        pub fn unwrap_or_else<F: FnOnce() -> T>(self, f: F) -> T { match self { Some(x) => x, None => f() } }
         pub fn ok_or<E>(self, e: E) -> Result<T, E> { match self { Some(x) => Ok(x), None => Err(e) } }
     }
 
@@ -59,11 +59,11 @@ mod result {
         pub fn unwrap_or(self, default: T) -> T { match self { Ok(x) => x, Err(_) => default } }
         pub fn as_ref(&self) -> Result<&T, &E> { match self { Ok(x) => Ok(x), Err(e) => Err(e) } }
         pub fn as_mut(&mut self) -> Result<&mut T, &mut E> { match self { Ok(x) => Ok(x), Err(e) => Err(e) } }
-        pub fn map_err<F>(self, f: dyn Fn(E) -> F) -> Result<T, F> { match self { Ok(x) => Ok(x), Err(e) => Err(f(e)) } }
-        pub fn and_then<U>(self, f: dyn Fn(T) -> Result<U, E>) -> Result<U, E> {
+        pub fn map_err<F, O: FnOnce(E) -> F>(self, op: O) -> Result<T, F> { match self { Ok(x) => Ok(x), Err(e) => Err(op(e)) } }
+        pub fn and_then<U, F: FnOnce(T) -> Result<U, E>>(self, f: F) -> Result<U, E> {
             match self { Ok(x) => f(x), Err(e) => Err(e) }
         }
-        pub fn map<U>(self, f: dyn Fn(T) -> U) -> Result<U, E> { match self { Ok(x) => Ok(f(x)), Err(e) => Err(e) } }
+        pub fn map<U, F: FnOnce(T) -> U>(self, f: F) -> Result<U, E> { match self { Ok(x) => Ok(f(x)), Err(e) => Err(e) } }
     }
 }
 
@@ -109,7 +109,7 @@ mod mem {
 }
 
 mod panic {
-    pub fn catch_unwind<T>(f: dyn Fn() -> T) -> Result<T, ()> {
+    pub fn catch_unwind<F: FnOnce() -> T, T>(f: F) -> Result<T, ()> {
         let mut v: ::std::mem::MaybeUninit<T> = ::std::mem::MaybeUninit::uninit();
         if ::std::intrinsics::catch_unwind(f, &mut v) { Ok(unsafe { v.assume_init() }) } else { Err(()) }
     }
@@ -203,7 +203,60 @@ mod mut_ptr {
     }
 }
 
-mod str {}
+mod str {
+    impl str {
+        pub fn len(&self) -> usize { self.as_bytes().len() }
+        pub fn is_empty(&self) -> bool { self.len() == 0 }
+        pub fn as_bytes(&self) -> &[u8] { unsafe { ::std::mem::transmute::<&str, &[u8]>(self) } }
+        pub fn to_string(&self) -> String { String::from(self) }
+        pub fn to_owned(&self) -> String { String::from(self) }
+    }
+}
+
+mod string {
+    // The bytes in UTF-8.
+    #[derive(Clone)]
+    pub struct String { vec: Vec<u8> }
+
+    impl String {
+        pub fn new() -> String { String { vec: Vec::new() } }
+        pub fn with_capacity(capacity: usize) -> String { String { vec: Vec::with_capacity(capacity) } }
+        pub fn from(s: &str) -> String {
+            let mut t: String = String::with_capacity(s.len());
+            t.push_str(s);
+            t
+        }
+        pub fn push_str(&mut self, string: &str) {
+            for b in string.as_bytes() { self.vec.push(*b); }
+        }
+        pub fn push(&mut self, ch: char) {
+            let c: u32 = ch as u32;
+            if c < 0x80 { self.vec.push(c as u8); return; }
+            if c < 0x800 { self.vec.push((0xc0 + c / 0x40) as u8); }
+            else {
+                if c < 0x10000 { self.vec.push((0xe0 + c / 0x1000) as u8); }
+                else {
+                    self.vec.push((0xf0 + c / 0x40000) as u8);
+                    self.vec.push((0x80 + c / 0x1000 % 0x40) as u8);
+                }
+                self.vec.push((0x80 + c / 0x40 % 0x40) as u8);
+            }
+            self.vec.push((0x80 + c % 0x40) as u8);
+        }
+        pub fn len(&self) -> usize { self.vec.len() }
+        pub fn capacity(&self) -> usize { self.vec.capacity() }
+        pub fn is_empty(&self) -> bool { self.vec.is_empty() }
+        pub fn clear(&mut self) { self.vec.clear(); }
+        pub fn as_str(&self) -> &str { unsafe { ::std::mem::transmute::<&[u8], &str>(self.vec.as_slice()) } }
+        pub fn into_bytes(self) -> Vec<u8> { self.vec }
+    }
+
+    impl ::std::ops::Deref for String {
+        type Target = str;
+        fn deref(&self) -> &str { self.as_str() }
+    }
+    impl Default for String { fn default() -> String { String::new() } }
+}
 
 mod slice {
     // The pointer is to the first of `len` elements.
@@ -360,4 +413,4 @@ mod vec {
 def prelude_items (tab : Symtab) : Symtab × List Item :=
   (parse_text tab (source_chars (bytes_of_string prelude_source))).getD (tab, [])
 
-end RustSource
+end RustLight

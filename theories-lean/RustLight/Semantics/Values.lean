@@ -16,8 +16,7 @@ Not in Isabelle:
   implementation is found.
 -/
 
-namespace RustSource
-open RustLight (IntTy)
+namespace RustLight
 
 /-! ## Addresses -/
 
@@ -164,8 +163,8 @@ end
 
 /-- `RL_Execute.callable_copy`. -/
 def callable_copy : Val → Bool
-  | .VFunction _ => true
+  | .VFunction _ | .VRef .Shared _ => true
   | .VClosure code _ => code.copy
   | _ => false
 
-end RustSource
+end RustLight

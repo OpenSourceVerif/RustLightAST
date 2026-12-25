@@ -7,7 +7,7 @@ import RustLight.Surface.Util
 characters below 256. The tokens are grouped by their brackets.
 -/
 
-namespace RustSource
+namespace RustLight
 
 inductive Delim
   | Round | Square | Curly
@@ -275,4 +275,4 @@ def intern_tokens (tab : Symtab) (ts : List Lexeme) : Symtab :=
   let names := tokens_names ts
   ("" :: names ++ names.flatMap expansion_names).foldl (fun t s => (intern t (source_bytes s)).1) tab
 
-end RustSource
+end RustLight

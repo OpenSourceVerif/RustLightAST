@@ -8,7 +8,7 @@ use has type arguments. A trait goal `(trait, type)` is solved by the only
 implementation that matches.
 -/
 
-namespace RustSource
+namespace RustLight
 
 /-- The type arguments of a use: those written, or fresh variables. -/
 def instantiate_i (gs : List Gparam) (ts : List Ty) : Infer TyContext := do
@@ -55,6 +55,12 @@ def sized_type : Ty → Bool
   | .TyDynFn _ _ | .TySlice _ | .TyStr => false
   | _ => true
 
+/-- Lean only: a bound like `Fn(A) -> B`, as the name of its trait and `dyn Fn(A) -> B`.
+Every closure and every function has such a type here. -/
+def callable_bound (ge : Genv) : Bound → Option (String × Ty)
+  | .BTrait [n] [.TyDynFn ts t] => some (symbol_name ge.symbols n, .TyDynFn ts t)
+  | _ => none
+
 /-- What a bound asks of `t`. A bound on a trait of the crate is a goal; `Clone`,
 `Copy` and `Sized` are decided here. Lifetimes are left to rustc. Lean only: a
 trait may be one of the library, and `Send` and `Sync` always hold. -/
@@ -80,12 +86,17 @@ def bound_goals (ge : Genv) (m : PathId) (t : Ty) : Bound → Option (List Trait
 
 def requirements (ge : Genv) (m : PathId) (theta : TyContext) (self : Option Ty) (gs : List Gparam)
     (ws : List Wpred) : Option (List TraitGoal) := do
-  let bounds := fun t (bs : List Bound) => (bs.mapM (bound_goals ge m t)).map List.flatten
+  let bounds := fun t (bs : List Bound) => (bs.mapM fun b => match callable_bound ge b with
+    | some (_, u) => if type_at ge m theta self u == some t then some [] else none
+    | none => bound_goals ge m t b).map List.flatten
+  let sized := fun t => sized_type t || (ge.late_types && match t with
+    | .TyDynFn _ _ => true
+    | _ => false)
   let xs ← gs.mapM fun g => match g with
     | .GPLifetime _ => some []
     | .GPType n bs => do
       let t ← theta.lookup n
-      if ground_type t && sized_type t then bounds t bs else none
+      if ground_type t && sized t then bounds t bs else none
   let ys ← ws.mapM fun w => match w with
     | .WLifetime _ _ => some []
     | .WType u bs => do bounds (← type_at ge m theta self u) bs
@@ -144,6 +155,19 @@ def bounds_assumed (ge : Genv) (m : PathId) (theta : TyContext) (self : Option T
     | .WType u bs => ((type_at ge m theta self u).map (traits · bs)).getD []
     | .WLifetime _ _ => []
 
+/-- Lean only: the types with a bound like `Fn(A) -> B`. -/
+def callables_assumed (ge : Genv) (m : PathId) (theta : TyContext) (self : Option Ty) (gs : List Gparam)
+    (ws : List Wpred) : List (Ty × String × Ty) :=
+  let of := fun (t : Ty) (bs : List Bound) => bs.filterMap fun b => do
+    let (name, u) ← callable_bound ge b
+    return (t, name, ← type_at ge m theta self u)
+  gs.flatMap (fun g => match g with
+    | .GPType n bs => ((theta.lookup n).map (of · bs)).getD []
+    | .GPLifetime _ => []) ++
+  ws.flatMap fun w => match w with
+    | .WType u bs => ((type_at ge m theta self u).map (of · bs)).getD []
+    | .WLifetime _ _ => []
+
 /-- With the supertraits, and the predicates of the traits. -/
 def with_supertraits (ge : Genv) : Nat → List TraitGoal → List TraitGoal
   | 0, goals => goals
@@ -187,4 +211,4 @@ def method_instance (ge : Genv) (tr : TraitId) (t : Ty) (n : SymId) (ts : List T
       && allowed_signature ge i.module theta (some t) sig
   then some (i.module, theta, f) else none
 
-end RustSource
+end RustLight

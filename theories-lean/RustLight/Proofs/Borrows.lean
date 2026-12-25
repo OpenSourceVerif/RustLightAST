@@ -12,7 +12,7 @@ And a borrow that nobody has can be forgotten (`access_forget`), which is what l
 do (`Mem.sweep`).
 -/
 
-namespace RustSource
+namespace RustLight
 
 /-- After a write that does not come through the reference it allows nothing. The
 exceptions are the content of cells, and a `&mut` to it that has not been used. -/
@@ -145,4 +145,4 @@ theorem access_forget {active : Guard → Bool} {b : Borrow} (free : b.guard.any
     generalize Borrows.access active a _ ps (xs ++ b :: ys) = r
     cases r <;> rfl
 
-end RustSource
+end RustLight

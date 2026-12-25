@@ -7,7 +7,7 @@ import RustLight.Frontend.ParseExpr
 functions, `unsafe` traits and implementations, methods with a default body.
 -/
 
-namespace RustSource
+namespace RustLight
 open Lexeme Delim LexKind
 
 def read_vis : Reader Vis := fun ts =>
@@ -257,4 +257,4 @@ def read_item : Nat → Symtab → Reader Item
       (semicolon r).map (.IStatic attrs v m n t e, ·)
     else none
 
-end RustSource
+end RustLight

@@ -21,7 +21,7 @@ Not in Isabelle: static cells, the borrows, the reason why something is stuck,
 `Drop` implementations, and that a panic ends the scopes it leaves.
 -/
 
-namespace RustSource
+namespace RustLight
 
 /-! ## The state of storage -/
 
@@ -674,4 +674,4 @@ that returns. -/
 def memory_clean (m : Mem) : Bool :=
   m.open_slots.isEmpty && m.heap_cells.all (· == .Dead) && m.rc_extra.isEmpty
 
-end RustSource
+end RustLight

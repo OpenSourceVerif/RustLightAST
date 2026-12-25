@@ -17,8 +17,7 @@ them: `ERepeatOf`, `TyArrayOf`, `EFor`, `EAssocPath`, `SLetElse`, `TyLifetime`.
 Others only appear after elaboration: `EBuiltin`, `TyLib`.
 -/
 
-namespace RustSource
-open RustLight (IntTy)
+namespace RustLight
 
 /-! ## Literals, operators and types -/
 
@@ -61,7 +60,7 @@ written with the path `p`.
 Lean only: `TyPtr m t` is `*const T` or `*mut T`; `TyLib k t` a type of the
 standard library; `TyLifetime l` a lifetime among the arguments of a `TyAdt`,
 in written types alone; `TyArrayOf t n` an array whose length is the constant
-`n`, in written types alone. -/
+`n`, in written types alone; `TyChar` is `char`. -/
 inductive Ty
   | TyUnit | TyBool | TyInt (i : IntTy) | TyBigInt | TyStr | TyNever
   | TyTuple (ts : List Ty)
@@ -81,6 +80,7 @@ inductive Ty
   | TyLib (k : LibTy) (t : Ty)
   | TyLifetime (l : Lt)
   | TyArrayOf (t : Ty) (n : PathRef)
+  | TyChar
   deriving Repr, BEq, Inhabited
 
 def container_type : ContainerKind → Ty → Ty
@@ -159,6 +159,10 @@ structure MacroStringLiteral where
   deriving Repr, BEq, Inhabited
 
 /-! ## Expressions -/
+
+/-- Lean only: the name of the last field of a struct expression that ends with `..e`,
+until elaboration. It is outside of every table of symbols. -/
+def BASE_FIELD : SymId := 2 ^ 32
 
 mutual
 
@@ -306,4 +310,4 @@ structure Crate where
   modules : List Module
   deriving Repr, BEq, Inhabited
 
-end RustSource
+end RustLight

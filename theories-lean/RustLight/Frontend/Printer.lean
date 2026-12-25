@@ -7,8 +7,7 @@ import RustLight.Frontend.ExprPrecedence
 printed is read back as the same tree.
 -/
 
-namespace RustSource
-open RustLight (IntTy)
+namespace RustLight
 
 def comma_join (ss : List String) : String := ", ".intercalate ss
 
@@ -66,6 +65,7 @@ mutual
 def type_text (tab : Symtab) : Ty → String
   | .TyUnit => "()"
   | .TyBool => "bool"
+  | .TyChar => "char"
   | .TyInt t => integer_type_text t
   | .TyBigInt => "BigInt"
   | .TyStr => "str"
@@ -211,6 +211,8 @@ def attr_text : Attr → String
 def attrs_text (attrs : List Attr) : String := String.join (attrs.map attr_text)
 
 def bound_text (tab : Symtab) : Bound → String
+  | .BTrait p [.TyDynFn args ret] =>
+    path_text tab p ++ parens (comma_join (types_text tab args)) ++ " -> " ++ type_text tab ret
   | .BTrait p ts => path_text tab p ++ angles (types_text tab ts)
   | .BLifetime l => lifetime_text tab l
 
@@ -283,7 +285,7 @@ def expressions_text (tab : Symtab) : List Expr → List String
 termination_by structural es => es
 
 def field_expression_text (tab : Symtab) : SymId × Expr → String
-  | (n, e) => name_text tab n ++ ": " ++ expression_text tab 0 e
+  | (n, e) => (if n == BASE_FIELD then ".." else name_text tab n ++ ": ") ++ expression_text tab 0 e
 termination_by structural x => x
 
 def field_expressions_text (tab : Symtab) : List (SymId × Expr) → List String
@@ -517,4 +519,4 @@ def print_module (tab : Symtab) (m : Module) : Bytes :=
 def print_crate (c : Crate) : List (PathId × Bytes) :=
   c.modules.map fun m => (m.path, print_module c.symtab m)
 
-end RustSource
+end RustLight

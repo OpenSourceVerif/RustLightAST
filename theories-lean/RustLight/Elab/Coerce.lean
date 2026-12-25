@@ -9,8 +9,7 @@ reborrow of a `&mut`, `&mut T` as `&T`, a reference as a raw pointer, the
 dereferences of `&Box<T>` as `&T`, an array as a slice.
 -/
 
-namespace RustSource
-open RustLight (IntTy)
+namespace RustLight
 
 /-! ## Written types with holes -/
 
@@ -158,18 +157,34 @@ def require_fit (ok : Bool) (actual expected : Ty) : Infer Unit := if ok then pu
 
 /-- A function for given type arguments: the call as an expression, the types of the
 parameters and of the result. `value`: the function itself, if it can be a value.
-`needs_unsafe`: it is an `unsafe fn` of the crate or written in the library. -/
+`needs_unsafe`: it is an `unsafe fn` of the crate or written in the library. `settle` is
+for when the types of the arguments are known. -/
 structure Target where
   make : List Expr → EKind
   args : List Ty
   ret : Ty
   value : Option Expr := none
   needs_unsafe : Bool := false
+  settle : Infer Unit := pure ()
 
 def signature_i (ge : Genv) (m : PathId) (theta : TyContext) (self : Option Ty) (sig : FnSig) : Infer Ty :=
   let types := sig.args.map (·.2) ++ sig.ret.toList
   let wrong := types.find? fun t => (type_at ge m theta self t).isNone
   lift_i (signature_at ge m theta self sig) ((wrong.map (type_error ge m theta)).getD "the signature is not supported")
+
+/-- A type argument with a bound like `Fn(A) -> B` is a `dyn Fn(A) -> B` here, or a type
+parameter with such a bound. If there are some, the arguments decide first
+(`callable_vars`): `late` says that they are known. `scope` is where the bounds are written. -/
+def bind_callables (ge scope : Genv) (m : PathId) (theta : TyContext) (gs : List Gparam) (ws : List Wpred)
+    (late : Bool) : Infer Unit := do
+  if late || ge.callables.isEmpty then
+    (callables_assumed scope m theta none gs ws).forM fun (t, _, u) => do
+      match ge.callables.lookup (← current_ty t) with
+      | some (_, v) => unify_ty v u
+      | none => unify_ty t u
+  else
+    (callables_assumed scope m theta none gs ws).forM fun (t, _, _) => do
+      if let .TyVar v := ← current_ty t then modify fun s => { s with callable_vars := v :: s.callable_vars }
 
 /-- The function `p` of the crate or of the library. `own` are the type arguments that
 are written for the function itself, `owner` is the type it is looked up in. -/
@@ -184,13 +199,15 @@ def function_target (ge : Genv) (path : PathId) (p : PathId) (own : List Ty) (ow
   let us ← if own.length == total then pure own
     else do pure ((← (List.range (total - own.length)).mapM fun _ => fresh_ivar .IKGeneral) ++ own)
   let theta ← lift_i (type_args f.sig.gparams us) "wrong number of type arguments"
+  let bind := bind_callables ge scope m theta f.sig.gparams f.sig.preds
+  bind false
   if let (some (_, t), some u) := (impl, owner) then
     let t ← lift_i (type_at scope m theta none t) "the type of an implementation is not supported"
     guard_i (← try_unify t u) s!"E0599: no function `{show_path ge path}` for {show_ty u}"
   match ← signature_i scope m theta none f.sig with
   | .TyDynFn args ret =>
     let g := Expr.mk (.EPath ⟨path, some p⟩ us) (some (.TyDynFn args ret))
-    return { make := .ECall g [], args, ret, value := some g, needs_unsafe := f.sig.is_unsafe }
+    return { make := .ECall g [], args, ret, value := some g, needs_unsafe := f.sig.is_unsafe, settle := bind true }
   | _ => throw "not a function"
 
 /-! ## Dereference -/
@@ -327,6 +344,32 @@ def coerce_i (ge : Genv) (env : LocalTypes) (x : Expr) (want : Ty) : Infer Expr 
   | .TyPtr .Mut u, .TyPtr .Shared v => do
     require_fit (← try_unify u v) a want
     return .mk (.ECast x (.TyPtr .Shared v)) (some (.TyPtr .Shared v))
+  | .TyBox (.TyArray u _), .TyBox (.TySlice v) => do
+    require_fit (← try_unify u v) a want
+    return .mk (.ECast x (.TyBox (.TySlice v))) (some (.TyBox (.TySlice v)))
+  | .TyRc (.TyArray u _), .TyRc (.TySlice v) => do
+    require_fit (← try_unify u v) a want
+    return .mk (.ECast x (.TyRc (.TySlice v))) (some (.TyRc (.TySlice v)))
+  -- `impl Fn for &F` and `impl FnMut for &mut F`: the reference is the callable.
+  | .TyRef _ _ u, .TyDynFn ts t => do
+    let u ← current_ty u
+    unify_ty (((ge.callables.lookup u).map (·.2)).getD u) (.TyDynFn ts t)
+    return .mk (.ECast x want) (some want)
+  | .TyRef m l u, .TyVar v => do
+    match (← get).callable_vars.contains v, ge.callables.lookup (← current_ty u) with
+    | true, some (_, u) => do
+      unify_ty want u
+      return .mk (.ECast x u) (some u)
+    | _, _ => do
+      unify_ty (.TyRef m l u) want
+      return x
+  | a, .TyDynFn ts t => match ge.callables.lookup a with
+    | some (_, u) => do
+      unify_ty u (.TyDynFn ts t)
+      return .mk (.ECast x u) (some u)
+    | none => do
+      unify_ty a (.TyDynFn ts t)
+      return x
   | _, w => do
     unify_ty a w
     return x
@@ -351,7 +394,9 @@ def cast_i (ge : Genv) (env : LocalTypes) (x : Expr) (t : Ty) : Infer Expr := do
       | _ => throw s!"E0606: cast from {show_ty a} to {show_ty t}"
   | .TyPtr _ u, .TyPtr _ v => do
     if pending_ty v then unify_ty v u
-    if a == (← current_ty t) then return x else cast x
+    -- A cast to the same type stays in the tree, since its lifetimes may be others.
+    let t ← current_ty t
+    if a == t then return .mk (.ECast x t) (some t) else cast x
   | .TyVar v, .TyPtr _ _ => do
     if kind_of (← get) v != some .IKInt then throw "E0282: type annotations needed for the operand of a cast"
     unify_ty a (.TyInt .Usize)
@@ -395,4 +440,4 @@ def arguments_i (ge : Genv) (env : LocalTypes) (visit : Expr → Option Ty → I
     | some x => return x
     | none => one e t t
 
-end RustSource
+end RustLight

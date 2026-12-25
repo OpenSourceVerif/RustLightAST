@@ -9,7 +9,7 @@ library or of a trait, outside of an `unsafe` block. A call of an `unsafe fn` of
 crate is refused where it is typed (`call_i`).
 -/
 
-namespace RustSource
+namespace RustLight
 
 /-- What is wrong with an expression, given whether it is in an `unsafe` block.
 `place`: the same if only its address is taken, by `&raw`. -/
@@ -42,4 +42,4 @@ def unsafe_rule (ge : Genv) (e : Expr) (children : List UnsafeUse) : UnsafeUse :
 def unsafe_error (ge : Genv) (inside : Bool) (b : Blk) : Option String :=
   (fold_blk (unsafe_rule ge) b).findSome? (·.value inside)
 
-end RustSource
+end RustLight

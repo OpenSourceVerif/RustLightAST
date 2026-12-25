@@ -116,8 +116,9 @@ lake build
 | `python3 tests-lean/check.py` | 固定的测试，见下 |
 | `python3 tests-lean/random_test.py [个数 [种子]]` | 随机生成的函数，和 rustc 比较结果 |
 | `python3 tests-lean/random_alias.py [个数 [种子]]` | 随机生成的 unsafe 程序，和 Miri 比较返回值或未定义行为的种类 |
+| `python3 tests-lean/random_borrow.py [个数 [种子]]` | 随机生成的安全程序，大约一半违反借用规则；和 rustc 比较是否接受、错误码和返回值 |
 | `python3 tests-lean/coverage.py [编号...] [-v]` | 覆盖表的 212 个特性，结果写到 [STATUS.md](../tests-lean/coverage/STATUS.md) |
-| `python3 tests-lean/memory.py [文件名前缀...] [-v]` | 内存模型的 592 个用例，结果写到 [STATUS.md](../tests-lean/memory/STATUS.md) |
+| `python3 tests-lean/memory.py [文件名前缀...] [-v]` | 内存模型的 655 个用例，结果写到 [STATUS.md](../tests-lean/memory/STATUS.md) |
 
 `check.py` 检查：
 

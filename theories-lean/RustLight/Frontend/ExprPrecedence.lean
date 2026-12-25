@@ -2,7 +2,7 @@ import RustLight.Frontend.ParseTypes
 
 /-! # Operators and their precedence: `theories/frontend/Expr_Precedence.thy` -/
 
-namespace RustSource
+namespace RustLight
 
 def write_operator : Bop → String × Nat
   | .OpOr => ("||", 2)
@@ -44,4 +44,4 @@ def cast_precedence : Nat := 11
 def unary_precedence : Nat := 12
 def postfix_precedence : Nat := 13
 
-end RustSource
+end RustLight

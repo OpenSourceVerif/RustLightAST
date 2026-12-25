@@ -11,8 +11,7 @@ length of an array, slice patterns, bounds on lifetimes in `<..>`, receivers,
 `const` and `unsafe` functions.
 -/
 
-namespace RustSource
-open RustLight (IntTy)
+namespace RustLight
 open Lexeme Delim LexKind
 
 mutual
@@ -254,7 +253,7 @@ def named_type (s : String) (path : PathId) (args : List Ty) : Ty :=
   match args with
   | [] =>
     if s == "bool" then .TyBool else if s == "Self" then .TySelf
-    else if s == "BigInt" then .TyBigInt else if s == "str" then .TyStr
+    else if s == "BigInt" then .TyBigInt else if s == "str" then .TyStr else if s == "char" then .TyChar
     else match int_types.lookup s with
       | some t => .TyInt t
       | none => .TyAdt (source_path path) []
@@ -472,13 +471,22 @@ def token_name (s : String) : Lexeme := Atom NameTok s
 def after_token (t : Lexeme) (ts : List Lexeme) : Option (List Lexeme) :=
   if ty_starts t ts then some (ts.drop 1) else none
 
+/-- Lean only: `Fn(A) -> B` is the bound `Fn` with the argument `dyn Fn(A) -> B`. -/
 def read_bound (fuel : Nat) (tab : Symtab) (ts : List Lexeme) : Option Bound :=
   let lifetime := match ts with
     | [t] => read_lifetime tab t
     | _ => none
+  let callable : Option Bound := match ts with
+    | Atom NameTok s :: Group Round args :: more =>
+      if ["Fn", "FnMut", "FnOnce"].contains s then do
+        let n ← symbol tab s
+        (whole (read_type fuel tab) (token_name "dyn" :: token_name "Fn" :: Group Round args :: more)).map fun t =>
+          .BTrait [n] [t]
+      else none
+    | _ => none
   match lifetime with
   | some l => some (.BLifetime l)
-  | none => do
+  | none => callable.orElse fun _ => do
     let (p, r) ← read_path tab ts
     if r.isEmpty then some (.BTrait p [])
     else do
@@ -611,4 +619,4 @@ def read_signature (fuel : Nat) (tab : Symtab) : Reader FnSig := fun ts => do
   let ((is_const, is_unsafe), rest) ← read_fn_word ts
   (read_fn_sig fuel tab rest).map fun (sig, r) => ({ sig with is_unsafe, is_const }, r)
 
-end RustSource
+end RustLight

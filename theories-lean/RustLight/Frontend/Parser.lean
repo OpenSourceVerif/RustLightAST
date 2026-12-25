@@ -2,7 +2,7 @@ import RustLight.Frontend.ParseItems
 
 /-! # Source files and crates: `theories/frontend/Parser.thy` -/
 
-namespace RustSource
+namespace RustLight
 
 /-- A module without its path: the items of a source text. -/
 def parse_text (tab : Symtab) (source : List Char) : Option (Symtab × List Item) := do
@@ -31,4 +31,4 @@ def parse_modules (tab : Symtab) : List (List Bytes × Bytes) → Option (Symtab
 def parse_crate (sources : List (List Bytes × Bytes)) : Option Crate :=
   (parse_modules initial_symtab sources).map fun (tab, modules) => ⟨tab, modules⟩
 
-end RustSource
+end RustLight

@@ -13,7 +13,7 @@ through a captured `&mut` counts as a write. Isabelle takes the first for a
 move and the second for a read.
 -/
 
-namespace RustSource
+namespace RustLight
 
 /-! ## Places of the environment -/
 
@@ -127,6 +127,34 @@ def scrutinee_use (ge : Genv) (ps : List Pat) (e : Expr) : CaptureUse :=
   | some t => strongest (ps.flatMap fun p => pattern_use ge (pat_size p + ty_size t + 1) none p t)
   | none => .Take
 
+mutual
+
+/-- How a block uses the expressions right in it, in the order of `fold_blk`: after a
+`let` as its pattern says, and else (`none`) for their values. -/
+def block_uses (ge : Genv) : Blk → List (Option CaptureUse)
+  | .mk ss tail => stmts_uses ge ss ++ tail.toList.map fun _ => none
+termination_by structural b => b
+
+def stmt_uses (ge : Genv) : Stmt → List (Option CaptureUse)
+  | .SLet p _ (some e) => [some (scrutinee_use ge [p] e)]
+  | .SLetElse p _ e b => some (scrutinee_use ge [p] e) :: block_uses ge b
+  | .SLocalFn f => fn_uses ge f
+  | .SReturn e => e.toList.map fun _ => none
+  | .SExpr _ _ | .SLocalStatic _ _ _ _ | .SLocalConst _ _ _ => [none]
+  | .SLet _ _ none | .SBreak | .SContinue => []
+termination_by structural s => s
+
+def stmts_uses (ge : Genv) : List Stmt → List (Option CaptureUse)
+  | [] => []
+  | s :: ss => stmt_uses ge s ++ stmts_uses ge ss
+termination_by structural ss => ss
+
+def fn_uses (ge : Genv) : FnDecl → List (Option CaptureUse)
+  | .mk _ _ _ b => block_uses ge b
+termination_by structural f => f
+
+end
+
 /-- The uses of the variables in the body, each with the type of the variable.
 The result for an expression depends on how its place is used; `none`: it is
 evaluated, which moves a value that is not `Copy`. -/
@@ -138,6 +166,10 @@ def capture_uses (ge : Genv) (body : Expr) : List (Name × Ty × CaptureUse) :=
     let first := fun u => (children.head?.map (· (some u))).getD []
     let rest := (children.drop 1).flatMap (· none)
     let type_of := fun e => (typeof_expr e).getD .TyUnit
+    -- The children from the number `i` on: a block, and what comes after it.
+    let block := fun (b : Blk) (i : Nat) =>
+      let uses := block_uses ge b
+      (children.drop i).zipIdx.flatMap fun (child, j) => child (uses[j]?.join)
     match e.kind with
     | .EVar x => [(x, t, use)]
     | .EUnOp .OpDeref a => first (through (type_of a) use)
@@ -148,10 +180,11 @@ def capture_uses (ge : Genv) (body : Expr) : List (Name × Ty × CaptureUse) :=
     | .EBuiltin _ _ _ => children.flatMap (· none)
     | .EAssign _ _ | .EAssignOp _ _ _ => first .Write ++ rest
     | .EMatch a arms => first (scrutinee_use ge (arms.map fun | .mk p _ _ => p) a) ++ rest
-    | .EIfLet p a _ _ => first (scrutinee_use ge [p] a) ++ rest
-    | .EIfLetChain cs _ _ =>
-      ((cs.zip children).flatMap fun ((p, a), child) => child (p.map fun q => scrutinee_use ge [q] a))
-        ++ (children.drop cs.length).flatMap (· none)
+    | .EIfLet p a b _ => first (scrutinee_use ge [p] a) ++ block b 1
+    | .EIfLetChain cs b _ =>
+      ((cs.zip children).flatMap fun ((p, a), child) => child (p.map fun q => scrutinee_use ge [q] a)) ++ block b cs.length
+    | .EBlock b | .ELoop b | .EUnsafe b => block b 0
+    | .EIf _ b _ | .EWhile _ b | .EFor _ _ b => (children.take 1).flatMap (· none) ++ block b 1
     | .EClosure true _ _ _ => (children.flatMap (· none)).map fun (x, t, _) => (x, t, copied t)
     | _ => children.flatMap (· none)) body none
 
@@ -170,4 +203,4 @@ def closure_mode (uses : List CaptureUse) : Option Mut :=
   | .Write => some .Mut
   | .Read => some .Shared
 
-end RustSource
+end RustLight

@@ -9,8 +9,7 @@ type has regions, or whose drop does something, is kept in a temporary until it
 is taken: so the regions last from where it is made to where it is used.
 -/
 
-namespace RustSource.Borrow
-open RustSource
+namespace RustLight.Borrow
 
 /-- Why there is no graph: an error of the program, or something the checker does
 not know; a body with that is accepted. -/
@@ -233,12 +232,19 @@ def store (cx : Cx) (pos x : Nat) (v : Val) : B Unit := do
     flow_into cx v.pos .Branch x v.ty
     if !v.take.isEmpty || tracked cx v.ty then emit pos (v.take ++ [.Assign ⟨x, []⟩])
 
+/-- The value of an expression with blocks. A `&mut` is borrowed again at the end of
+the whole expression, and so it counts as made there. -/
+def Val.of_blocks (pos : Nat) (v : Val) : Val :=
+  match v.ty with
+  | .mk (.Ref .Mut) _ _ => { v with pos }
+  | _ => v
+
 /-- Its value once the branches have come together. -/
-def join_value (cx : Cx) (t : Ty) (x : Nat) : B Val := do
+def join_value (cx : Cx) (pos : Nat) (t : Ty) (x : Nat) : B Val := do
   let u ← local_ty x
   if is_never u then return { ty := plain t }
   if needs_drop cx.ge u then schedule_here x
-  return { ty := u, take := if tracked cx u then [.Move ⟨x, []⟩] else [] }
+  return Val.of_blocks pos { ty := u, take := if tracked cx u then [.Move ⟨x, []⟩] else [] }
 
 /-- A value that is made in a scope of its own. -/
 def within (cx : Cx) (pos : Nat) (a : B Val) : B Val := do
@@ -438,19 +444,22 @@ def commit (cx : Cx) (pos : Nat) (vars : List (Name × Nat)) (bs : List Binding)
       let (t, acts) ← match b.mode with
         | none => transfer_of cx b.place
         | some m => do
+          modify fun b => { b with locals := b.locals.modify x ({ · with by_ref := true }) }
           let (t, l) ← borrow cx pos m b.place
           pure (t, [.Borrow l])
       flow_into cx pos .Assignment x t
       emit pos (acts ++ [.Assign ⟨x, []⟩])
 
-/-- What a guard sees of the variables that are bound by value: they are still in
-the place, behind a shared reference. -/
-def guard_refs (cx : Cx) (pos : Nat) (bs : List Binding) : B (List (Name × Place)) :=
-  (bs.filter (·.mode.isNone)).mapM fun b => do
-    let (t, l) ← borrow cx pos .Shared b.place
+/-- What a guard sees of the variables of the pattern: they are behind a shared
+reference. Those that are bound by value are still in their place. -/
+def guard_refs (cx : Cx) (pos : Nat) (vars : List (Name × Nat)) (bs : List Binding) : B (List (Name × Place)) :=
+  bs.filterMapM fun b => do
+    let place := if b.mode.isNone then some b.place else (vars.lookup b.name).map (⟨·, []⟩)
+    let some p := place | return none
+    let (t, l) ← borrow cx pos .Shared p
     let x ← new_local { ty := t }
     emit pos [.Borrow l, .Assign ⟨x, []⟩]
-    return (b.name, ⟨x, [.Deref]⟩)
+    return some (b.name, ⟨x, [.Deref]⟩)
 
 /-- The elaborated type of a variable, from its first use in the statements. -/
 def type_of_use (x : Name) (ss : List Stmt) (tail : Option Expr) : Option Ty :=
@@ -648,7 +657,7 @@ def lower_expr (fuel : Nat) (cx : Cx) (ext : Option Nat) (e : Expr) : B Val :=
       if let some a := alt then store cx pos x (← within cx pos (lower_expr k cx ext a))
       goto join
       start join
-      join_value cx t x
+      join_value cx pos t x
     if is_place cx.prog e.kind then do
       let p ← lower_place k cx .Shared none none e
       let (u, acts) ← transfer_of cx p
@@ -672,10 +681,16 @@ def lower_expr (fuel : Nat) (cx : Cx) (ext : Option Nat) (e : Expr) : B Val :=
       hold cx pos (plain t) (v.take ++ w.take)
     | .ECast a _ => do
       let v ← lower_expr k cx ext a
-      let u ← erased cx t
-      constrain cx pos .Other v.ty u
+      let u ← match v.ty with
+        -- A reference as a callable: a callable that has captured the reference.
+        | .mk (.Ref m) _ [.mk (.Fn f) rs parts] =>
+          if t matches .TyDynFn _ _ then pure (.mk (.Fn { f with mode := some m, copy := m == .Shared }) rs (parts ++ [v.ty]))
+          else erased cx t
+        | _ => erased cx t
+      -- A cast between raw pointers says nothing about the regions.
+      if !(v.ty.con matches .Ptr _ && u.con matches .Ptr _) then constrain cx pos .Other v.ty u
       hold cx pos u v.take
-    | .EIdentity _ _ a => lower_expr k cx ext a
+    | .EIdentity _ _ a => value a
     | .EBorrow m a => do
       if m == .Shared && !is_place cx.prog a.kind && promotable cx.prog a && plain_value cx.ge a then
         return { ty := erased_static cx t }
@@ -739,7 +754,7 @@ def lower_expr (fuel : Nat) (cx : Cx) (ext : Option Nat) (e : Expr) : B Val :=
         for (u, w) in (strip elements).parts.zip s.ret.parts do constrain cx pos .Argument u w
       call cx pos s [] vs
     | .EPanic _ => diverge
-    | .EBlock b | .EUnsafe b => lower_block k cx ext b
+    | .EBlock b | .EUnsafe b => return (← lower_block k cx ext b).of_blocks pos
     | .ELabeled l a => match a.kind with
       | .ELoop b => lower_loop k cx pos t (some l) none b
       | .EWhile c b => lower_loop k cx pos t (some l) (some c) b
@@ -752,7 +767,7 @@ def lower_expr (fuel : Nat) (cx : Cx) (ext : Option Nat) (e : Expr) : B Val :=
         modify fun b => { b with inside }
         goto done
         start done
-        join_value cx t x
+        join_value cx pos t x
     | .EReturn a => do
       let v ← match a with
         | none => pure unit
@@ -789,13 +804,14 @@ def lower_expr (fuel : Nat) (cx : Cx) (ext : Option Nat) (e : Expr) : B Val :=
           let cx ← lower_chain k cx pos cs ⟨no, d⟩
           lower_block k cx ext b
     | .EMatch a arms => do
+      let at_place := (← get).next_pos
       let p ← lower_place k cx .Shared none none a
-      emit pos [.Check p]
+      emit at_place [.Mention p]
       let x ← new_slot
       let join ← label
-      lower_arms k cx ext pos p arms x join
+      lower_arms k cx ext at_place p arms x join
       start join
-      join_value cx t x
+      join_value cx pos t x
     | .ELoop b => lower_loop k cx pos t none none b
     | .EWhile c b => lower_loop k cx pos t none (some c) b
     | .EAddrOf m a => do
@@ -849,8 +865,11 @@ def lower_place (fuel : Nat) (cx : Cx) (m : Mut) (ext sub : Option Nat) (e : Exp
   | k + 1 => do
     if !is_place cx.prog e.kind then do
       let v ← lower_expr k cx sub e
-      let x ← new_local { ty := v.ty }
-      emit ((← get).next_pos - 1) (v.take ++ [.Assign ⟨x, []⟩])
+      -- The variable may last less long than a `'static` in the value.
+      let x ← new_slot
+      let pos := (← get).next_pos - 1
+      flow_into cx pos .Other x v.ty
+      emit pos (v.take ++ [.Assign ⟨x, []⟩])
       schedule x (ext.getD (← depth))
       return ⟨x, []⟩
     let pos ← tick
@@ -880,7 +899,7 @@ def lower_place (fuel : Nat) (cx : Cx) (m : Mut) (ext sub : Option Nat) (e : Exp
         return q
       | _ => do
         let v ← lower_expr k cx none i
-        if !v.take.isEmpty then emit pos v.take
+        emit pos (v.take ++ [.Check p])
         return p.step .Index
     | _ => unknown "a place"
 termination_by structural fuel
@@ -927,46 +946,56 @@ def lower_chain (fuel : Nat) (cx : Cx) (pos : Nat) (cs : List (Option Pat × Exp
       lower_cond k cx c no
       lower_chain k cx pos cs no
     | (some p, a) :: cs => do
+      let at_pat ← tick
+      let pos := (← get).next_pos
       let place ← lower_place k cx .Shared none none a
-      emit pos [.Check place]
-      let vars ← declare pos (← depth) (pat_vars p)
+      emit pos [.Mention place]
+      let vars ← declare at_pat (← depth) (pat_vars p)
       let yes ← label
-      lower_alternatives k cx pos vars place (pat_alternatives p) none yes no
+      let _ ← lower_alternatives k cx pos at_pat vars place (pat_alternatives p) none yes no
       start yes
       lower_chain k (cx.bind vars) pos cs no
 termination_by structural fuel
 
 /-- Match the place against the patterns: the variables get their values from the
-first one that fits and whose guard holds, and the run goes on at `yes`. -/
-def lower_alternatives (fuel : Nat) (cx : Cx) (pos : Nat) (vars : List (Name × Nat)) (place : Place) (ps : List Pat)
-    (guard : Option Expr) (yes : Nat) (no : Target) : B Unit :=
+first one that fits and whose guard holds, and the run goes on at `yes`. What the
+patterns before have looked at (`known`) is not looked at again. The result is all
+that is known in the end. The place stands at `pos` in the source, and the patterns
+at `at_pat`. -/
+def lower_alternatives (fuel : Nat) (cx : Cx) (pos at_pat : Nat) (vars : List (Name × Nat)) (place : Place) (ps : List Pat)
+    (guard : Option Expr) (yes : Nat) (no : Target) (known : List Act := []) : B (List Act) :=
   match fuel with
   | 0 => unknown "fuel"
   | k + 1 => match ps with
-    | [] => return ()
+    | [] => return known
     | p :: ps => do
       let t ← place_ty cx place
       let (acts, bs, fails) := pattern_plan cx.ge (pat_size p + rty_size t + 1) none p t place
       let other ← if ps.isEmpty then pure no else pure ⟨← label, ← depth⟩
+      let acts := acts.filter (!known.contains ·)
       if !acts.isEmpty then emit pos acts
       if fails then may_jump cx pos other true
       match guard with
-      | none => commit cx pos vars bs
+      | none => commit cx at_pat vars bs
       | some g => do
         enter
-        commit cx pos vars (bs.filter (·.mode.isSome))
-        let refs ← guard_refs cx pos bs
+        commit cx at_pat vars (bs.filter (·.mode.isSome))
+        let refs ← guard_refs cx at_pat vars bs
         lower_cond k { cx.bind vars with vars := refs ++ (cx.bind vars).vars } g other
+        -- The references last as long as the guard.
+        emit pos (refs.map fun (_, p) => .Look { p with path := [] })
         leave cx pos
-        commit cx pos vars (bs.filter (·.mode.isNone))
+        commit cx at_pat vars (bs.filter (·.mode.isNone))
       goto yes
       if !ps.isEmpty then start other.node
-      lower_alternatives k cx pos vars place ps guard yes no
+      lower_alternatives k cx pos at_pat vars place ps guard yes no (known ++ acts)
 termination_by structural fuel
 
-/-- `Execute.eval_arms`. The value of the arm goes to the variable `x`. -/
-def lower_arms (fuel : Nat) (cx : Cx) (ext : Option Nat) (pos : Nat) (place : Place) (arms : List Arm) (x join : Nat) :
-    B Unit :=
+/-- `Execute.eval_arms`. The value of the arm goes to the variable `x`. Where no arm
+fits, the whole place has to have a value: rustc does not know that all variants
+and numbers are there, but it knows it of `bool`. -/
+def lower_arms (fuel : Nat) (cx : Cx) (ext : Option Nat) (pos : Nat) (place : Place) (arms : List Arm) (x join : Nat)
+    (known : List Act := []) : B Unit :=
   match fuel with
   | 0 => unknown "fuel"
   | k + 1 => match arms with
@@ -976,14 +1005,24 @@ def lower_arms (fuel : Nat) (cx : Cx) (ext : Option Nat) (pos : Nat) (place : Pl
       let yes ← label
       let d ← depth
       enter
-      let vars ← declare (← get).next_pos (d + 1) (pat_vars p)
-      lower_alternatives k cx pos vars place (pat_alternatives p) g yes ⟨next, d⟩
+      let at_pat ← tick
+      let vars ← declare at_pat (d + 1) (pat_vars p)
+      let known ← lower_alternatives k cx pos at_pat vars place (pat_alternatives p) g yes ⟨next, d⟩ known
       start yes
       store cx pos x (← lower_expr k (cx.bind vars) ext body)
       leave cx pos
       goto join
       start next
-      lower_arms k cx ext pos place arms x join
+      if arms.isEmpty then
+        if let some q := (pat_alternatives p).getLast? then
+          let t ← place_ty cx place
+          let (acts, _, _) := pattern_plan cx.ge (pat_size q + rty_size t + 1) none q t place
+          let tests ← acts.anyM fun a => match a with
+            | .Look _ => return true
+            | .Read p => return (← place_ty cx p).con != .Plain .TyBool
+            | _ => return false
+          if tests then emit pos [.Check place]
+      lower_arms k cx ext pos place arms x join known
 termination_by structural fuel
 
 /-- A loop, with its label and the condition of a `while`. -/
@@ -1010,7 +1049,7 @@ def lower_loop (fuel : Nat) (cx : Cx) (pos : Nat) (t : Ty) (here : Option SymId)
     goto head
     modify fun b => { b with inside }
     start done
-    join_value cx t x
+    join_value cx pos t x
 termination_by structural fuel
 
 /-- `Execute.eval_block`. -/
@@ -1089,10 +1128,10 @@ def lower_stmts (fuel : Nat) (cx : Cx) (ext : Option Nat) (ss : List Stmt) (tail
               schedule_here i
               emit pos (v.take ++ [.Assign ⟨i, []⟩])
               pure ⟨i, []⟩
-            emit pos [.Check place]
+            emit pos [.Mention place]
             let vars ← declare pos d (pat_vars p)
             let yes ← label
-            lower_alternatives k cx pos vars place (pat_alternatives p) none yes ⟨yes, ← depth⟩
+            let _ ← lower_alternatives k cx pos pos vars place (pat_alternatives p) none yes ⟨yes, ← depth⟩
             start yes
             pure vars
         leave cx pos
@@ -1163,7 +1202,7 @@ def lower_closure (fuel : Nat) (cx : Cx) (pos : Nat) (moved : Bool) (args : List
           let i ← new_local { ty := t }
           let vs ← declare pos 1 (pat_vars p)
           let yes ← label
-          lower_alternatives k cx pos vs ⟨i, []⟩ (pat_alternatives p) none yes ⟨yes, 1⟩
+          let _ ← lower_alternatives k cx pos pos vs ⟨i, []⟩ (pat_alternatives p) none yes ⟨yes, 1⟩
           start yes
           pure (i, vs)
       schedule i 1
@@ -1184,6 +1223,13 @@ def lower_closure (fuel : Nat) (cx : Cx) (pos : Nat) (moved : Bool) (args : List
       let around := heads cx.ge (b.locals.getD p.root default).ty p.path
       let (path, raw) := capture_path cx.ge (moved || u == .Take) p.path around
       add_capture cs ⟨p.root, path⟩ (if moved then .Take else if raw then .Read else u)) []
+    -- What it matches on has to have a value here, also if it is not captured.
+    let matched := ((b.nodes.toList.filter (·.body == me)).flatMap fun n => n.acts.filterMap fun a => match a with
+      | .Mention p | .Check p =>
+        if p.root < first then
+          some (Act.Check ⟨p.root, (capture_path cx.ge false p.path (heads cx.ge (b.locals.getD p.root default).ty p.path)).1⟩)
+        else none
+      | _ => none).eraseDups
     let roots := ((b.nodes.toList.filter (·.body == me)).flatMap fun n => n.acts.flatMap fun a => match a with
       | .Read p | .Look p | .Move p | .Check p | .Mention p | .Assign p | .Replace p => [p.root]
       | .Borrow l => [(b.loans.getD l default).place.root]
@@ -1193,7 +1239,7 @@ def lower_closure (fuel : Nat) (cx : Cx) (pos : Nat) (moved : Bool) (args : List
       entries := entry :: b.entries
       cur := outer.cur, body := outer.body, scopes := outer.scopes, inside := outer.inside }
     -- The captures are taken.
-    let mut acts := []
+    let mut acts := matched
     let mut parts := []
     let mut lent := []
     for (p, u) in captures do
@@ -1262,7 +1308,7 @@ def build_function (cx : Cx) (sig : Sig) (params : List Pat) (body : Blk) : B Un
       given := i :: given
       let vs ← declare 0 1 (pat_vars p)
       let yes ← label
-      lower_alternatives (blk_size body + 1) cx 0 vs ⟨i, []⟩ (pat_alternatives p) none yes ⟨yes, 1⟩
+      let _ ← lower_alternatives (blk_size body + 1) cx 0 0 vs ⟨i, []⟩ (pat_alternatives p) none yes ⟨yes, 1⟩
       start yes
       vars := vs ++ vars
   let v ← lower_block (4 * blk_size body + 8) { cx.bind vars with ret, exit } none body
@@ -1291,4 +1337,4 @@ def build_item (cx : Cx) (e : Expr) : B Unit := do
   leave cx (← get).next_pos
   modify fun b => { b with entries := entry :: b.entries }
 
-end RustSource.Borrow
+end RustLight.Borrow

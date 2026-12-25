@@ -20,7 +20,7 @@ Left out: the access that Miri makes for a protected argument when the function
 returns.
 -/
 
-namespace RustSource
+namespace RustLight
 
 /-! ## The permission of a tag for a location -/
 
@@ -255,4 +255,4 @@ def Borrows.reborrow (active : Guard → Bool) (parent tag : Tag) (m : Mut) (gua
       if b.tag = old.tag then { b with guard := b.guard <|> guard } else b)
   | none => some (tag, { tag, parent, guard, perms } :: bs)
 
-end RustSource
+end RustLight

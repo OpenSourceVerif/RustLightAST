@@ -13,7 +13,7 @@ Isabelle elaborates the body of a function at every call
 (`RL_Execute.prepare_call`).
 -/
 
-namespace RustSource
+namespace RustLight
 
 /-- The passes a program goes through before it runs. -/
 inductive Stage
@@ -218,4 +218,4 @@ def collect : Nat → Program → List Use → Collect Program
 def build_program (ge : Genv) (p : PathId) : Collect Program :=
   collect 100000 { ge := { ge with block_functions := [] } } [.Function (.Fn p [] [])]
 
-end RustSource
+end RustLight

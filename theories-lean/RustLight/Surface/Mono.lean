@@ -9,7 +9,7 @@ closures, arrays or loops. The elaboration of one instance of a function
 (`Elab/CheckInstance.lean`), which running a program uses, is not limited to it.
 -/
 
-namespace RustSource
+namespace RustLight
 
 mutual
 
@@ -186,4 +186,4 @@ def wf_mono (c : Crate) : Bool := c.modules.all fun m => wf_mono_items m.items
 def mono_items (c : Crate) : Crate :=
   { c with modules := c.modules.map fun m => { m with items := m.items.filter wf_mono_item } }
 
-end RustSource
+end RustLight

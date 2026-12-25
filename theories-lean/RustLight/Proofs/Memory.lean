@@ -14,7 +14,7 @@ The main lemmas of `RL_Stack_Props.thy`:
 That no program brings back storage that has ended is in `Proofs/Evaluator.lean`.
 -/
 
-namespace RustSource
+namespace RustLight
 
 /-! ## Entries -/
 
@@ -195,4 +195,4 @@ theorem retire_slot_entry (i : Nat) (m : Mem) (a : Address) :
   rw [this, this]
   by_cases h : a = .StackSlot i <;> simp [h]
 
-end RustSource
+end RustLight

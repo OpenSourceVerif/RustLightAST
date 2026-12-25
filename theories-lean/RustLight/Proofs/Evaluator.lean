@@ -12,7 +12,7 @@ The proof follows the text of the evaluator (`grows`): a new operation needs a
 lemma of its own, a new form of expression needs nothing.
 -/
 
-namespace RustSource
+namespace RustLight
 
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible first
   | exact read_place_grows _ | exact end_guard_grows _ _ | exact retire_slot_grows _)
@@ -238,7 +238,16 @@ theorem capture_env_grows (c : ClosureCode) (caps : List (SymId × Val)) (p : Po
   unfold capture_env; grows
 theorem address_of_grows (t : Ty) (p : Pointer) : (address_of t p).Grows := by unfold address_of; grows
 theorem cast_value_grows (ge : Genv) (u t : Ty) (v : Val) : (cast_value ge u t v).Grows := by unfold cast_value; grows
-theorem callee_at_grows (ge : Genv) (t : Ty) (p : Pointer) : (callee_at ge t p).Grows := by unfold callee_at; grows
+theorem callee_place_grows : ∀ k p, (callee_place k p).Grows
+  | 0, _ => emit_grows _
+  | k + 1, p => by
+    have ih := callee_place_grows k
+    unfold callee_place
+    grows
+
+theorem callee_at_grows (k : Nat) (ge : Genv) (t : Ty) (p : Pointer) : (callee_at k ge t p).Grows := by
+  have := callee_place_grows k
+  unfold callee_at; grows; exact this _
 theorem alloc_argument_grows (ge : Genv) (t : Ty) (v : Val) : (alloc_argument ge t v).Grows := by unfold alloc_argument; grows
 
 theorem bind_args_grows (ge : Genv) : ∀ ps vs, (bind_args ge ps vs).Grows
@@ -252,7 +261,7 @@ theorem bind_args_grows (ge : Genv) : ∀ ps vs, (bind_args ge ps vs).Grows
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible first
   | exact expect_bool_grows _ | exact temporary_grows _ _ _ | exact type_of_grows _ | exact construct_grows _ _ _ | exact construct_applied_grows _ _ _ _
   | exact ordered_fields_grows _ _ _ | exact make_closure_grows _ _ _ _ _ | exact capture_env_grows _ _ _
-  | exact address_of_grows _ _ | exact cast_value_grows _ _ _ _ | exact callee_at_grows _ _ _
+  | exact address_of_grows _ _ | exact cast_value_grows _ _ _ _ | exact callee_at_grows _ _ _ _
   | exact alloc_argument_grows _ _ _ | exact bind_args_grows _ _ _
   | apply catch_return_grows | apply catch_break_grows | apply catch_panic_grows | apply iterate_grows)
 
@@ -340,4 +349,4 @@ theorem dangling_forever {m : Mem} {p : Pointer} (h : m.entry p.root = some .Dea
       move_place p m' = (.ResStuck .Dangling, m') :=
   (dead_access ((eval_expr_later k cx ext e m).dead _ h) v).2
 
-end RustSource
+end RustLight

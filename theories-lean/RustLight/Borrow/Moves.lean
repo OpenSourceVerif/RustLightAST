@@ -8,8 +8,7 @@ away. Every use of a place needs its value, and every write a place that may be
 written.
 -/
 
-namespace RustSource.Borrow
-open RustSource
+namespace RustLight.Borrow
 
 /-- What an error is about: a loan when it is made and when it becomes a full one, at
 the point `n`; a loan when the storage it is of ends; the use of a place after some
@@ -130,17 +129,25 @@ def known_states (g : Graph) (table : MoveTable) : Array (Option Known) :=
 /-- The place, or the whole array if it is an element that is not known. -/
 def Place.known_part (p : Place) : Place := { p with path := p.path.takeWhile (· != .Index) }
 
+/-- The place that the use of a place is said to be one of: the array for a part of it. -/
+def Place.used (p : Place) : Place := match p.path.getLast? with
+  | some (.Part _ _ _) => { p with path := p.path.dropLast }
+  | _ => p
+
 /-- The error of a use of the place at the point `i`, if a part of it may be without
-a value. `around`: only what is around the place counts. A move in an earlier round
+a value. `around`: only what is around the place counts, as for an element that is
+not known: there is a check of its own for the parts of the array. A move in an earlier round
 of a loop is not to blame if there may be no value when the loop starts. -/
 def missing_value (ge : Genv) (g : Graph) (table : MoveTable) (s : Known) (i pos : Nat) (p : Place)
     (around : Bool := false) : List Fault :=
-  let moves := moves_where table p.root fun q => q.contains p || (!around && p.known_part.contains q)
+  let known := p.known_part
+  let moves := moves_where table p.root fun q =>
+    q.overlaps known && (q.path.length ≤ known.path.length || !around && known == p)
   let unset := fun (_ : Unit) => s.unset.has p.root &&
     let first := ((known_states g.forward table).getD i none).getD {}
     first.gone &&& moves == 0 && first.unset.has p.root
   if s.gone &&& moves != 0 && !unset () then
-    [⟨pos, "E0382", s!"use of moved value: {show_place ge g p}", .Moved (s.gone &&& moves) p⟩]
+    [⟨pos, "E0382", s!"use of moved value: {show_place ge g p}", .Moved (s.gone &&& moves) p.used⟩]
   else if s.unset.has p.root then
     [⟨pos, "E0381", s!"used binding {show_place ge g ⟨p.root, []⟩} isn't initialized", .Unset p.root⟩]
   else []
@@ -216,7 +223,7 @@ def add_fault (g : Graph) (faults : List Fault) (f : Fault) : List Fault :=
 
 /-- The errors at the points, without those that rustc leaves out. -/
 def collect (g : Graph) (faults : Nat → List Fault) : List Fault :=
-  ((g.visited.flatMap faults).foldl (add_fault g) []).reverse
+  ((g.orders.2.flatMap faults).foldl (add_fault g) []).reverse
 
 /-- Several mutable borrows of a variable that is not `mut` are one error, at its
 declaration. -/
@@ -225,7 +232,7 @@ def merge_immutable (g : Graph) (faults : List Fault) : List Fault :=
     | "E0596", .Borrowed l n =>
       let l := g.loans.getD l default
       let x := g.locals.getD l.place.root default
-      if x.mutable || x.body != (g.nodes.getD n default).body || !writable true (l.place.path.zip l.heads).reverse then none else some (l.place.root, x)
+      if x.mutable || x.by_ref || x.body != (g.nodes.getD n default).body || !writable true (l.place.path.zip l.heads).reverse then none else some (l.place.root, x)
     | _, _ => none
   faults.map fun f => match owner f with
     | some (r, x) => if (faults.filter fun f => (owner f).any (·.1 == r)).length > 1 then { f with pos := x.pos } else f
@@ -239,4 +246,4 @@ def move_faults (ge : Genv) (g : Graph) (table : MoveTable) (states : Array (Opt
       (n.acts.foldl (fun (s, faults) a =>
         (known_step table i s a, faults ++ move_faults_at ge g table i n s a)) (s, [])).2
 
-end RustSource.Borrow
+end RustLight.Borrow

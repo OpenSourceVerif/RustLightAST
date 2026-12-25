@@ -13,7 +13,7 @@ A crate is one file, or all `.rs` files of a directory, or of its `src`. As in
 `main.rs` is the root.
 -/
 
-open RustSource System
+open RustLight System
 
 /-- The path of the module in the file `path`, relative to the directory of the
 crate and without its extension. -/

@@ -8,8 +8,7 @@ import RustLight.Borrow.Check
 The outcome of a run as text is what the tests compare with rustc.
 -/
 
-namespace RustSource
-open RustLight (IntTy)
+namespace RustLight
 
 /-! ## Crates -/
 
@@ -138,4 +137,4 @@ def RunResult.show (name : SymId → String) : RunResult → String
     s!"refused ({r.stage.name}{place}): {r.why}"
   | .Ran ex => show_execution name ex
 
-end RustSource
+end RustLight

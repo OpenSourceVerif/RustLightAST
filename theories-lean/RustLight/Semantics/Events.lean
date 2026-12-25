@@ -7,8 +7,7 @@ import RustLight.Semantics.Values
 that is stuck; Isabelle has neither.
 -/
 
-namespace RustSource
-open RustLight (IntTy)
+namespace RustLight
 
 /-! ## Outcomes -/
 
@@ -196,4 +195,4 @@ def literal_val : Ty → Lit → Outcome Val
   | _, .LStr bs | _, .LByteStr bs => .ResVal (.VStr bs)
   | _, _ => .ResStuck
 
-end RustSource
+end RustLight

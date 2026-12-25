@@ -7,8 +7,7 @@ The lifetimes of a function come from its declaration, since elaboration drops
 them: those written, those left out (elision), and what the bounds say.
 -/
 
-namespace RustSource.Borrow
-open RustSource
+namespace RustLight.Borrow
 
 /-- A signature. The first regions it binds are the ones with a name. -/
 structure Sig where
@@ -143,4 +142,4 @@ def lacks_lifetime (ge : Genv) (p : PathId) : Bool :=
       (read_ty (m := Option) none (some static) (read_fuel ge t)
         { env with lifetimes := (written_lifetimes t).map (·, static) } (some static) t).isNone
 
-end RustSource.Borrow
+end RustLight.Borrow

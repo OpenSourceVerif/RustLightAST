@@ -1,4 +1,4 @@
-import RustLight.Syntax.Types
+import RustLight.Surface.IntTy
 
 /-!
 # Identifiers of the surface language
@@ -10,7 +10,7 @@ One difference: an index is a `Nat` and not a 64-bit word, so the tests for the
 end of the index space (`checked_index`, `index_next`) are not needed.
 -/
 
-namespace RustSource
+namespace RustLight
 
 abbrev SymId := Nat
 abbrev PathId := List SymId
@@ -109,4 +109,4 @@ def show_symbol (tab : Symtab) (s : SymId) : String :=
   | some bs => String.ofList (bs.map fun b => Char.ofNat b.toNat)
   | none => s!"?{s}"
 
-end RustSource
+end RustLight
