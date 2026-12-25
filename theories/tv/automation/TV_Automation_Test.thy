@@ -1,6 +1,7 @@
 theory TV_Automation_Test
 imports TV_Cases TV_Preserve TV_Box_Result TV_Derive_Link TV_Fixed "RustLight_TV_Direct.TV_Forward_Test"
   TV_Resource_Entry_Test TV_Reuse_Test
+  TV_Match_Dispatch TV_Borrow_Call TV_Borrow_Wrapper
 begin
 
 section \<open>Preservation across successive heap extensions\<close>
@@ -134,6 +135,7 @@ end
 ML \<open>
 TV_Certificate.symbolic @{thms flag_rep_exclusive trail_rep_exclusive by_cases two_appends visit_after_append
   clone_then_box old_after_child box_result_exit
-  duplicate_labels inconsistent_field fallback_on_mismatch fixed_forward fixed_backward resource_box_test resource_entry_iff resource_var}
+  duplicate_labels inconsistent_field fallback_on_mismatch fixed_forward fixed_backward resource_box_test resource_entry_iff resource_var
+  dispatch_test dispatch_hit dispatch_miss borrow_item_path borrow_pass bw_fixed bw_fresh}
 \<close>
 end

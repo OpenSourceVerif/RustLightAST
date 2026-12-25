@@ -60,3 +60,11 @@ fixed_fwd、fixed_wp 先匹配 scalar_entry，再按顺序匹配 scalar_call 和
 [TV_Reuse](TV_Reuse.thy) 为结构化证明提供三个局部方法。用 `[tv_keep_rules]` 注册表示保持或副条件引理，用 `[tv_call_rules]` 注册调用规则。已有的局部假设也可进入候选集。`by tv_rec` 先匹配 obtain 的结果，再回溯求出调用前提。`by tv_invoke` 处理有前提的直接调用，`by tv_keep` 关闭局部资源目标。默认限制为三层、2048 次候选尝试和 10 秒。设 `tv_reuse_enabled = false` 可单独停用保持规则和空交集规则，局部事实和调用选择仍然可用。见[正负测试](TV_Reuse_Test.thy)。
 
 两组方法均不依赖 WP。具体程序的链接事实、接口和归纳证明仍须另行建立。
+
+## 模式选择与共享借用调用
+
+* [TV_Match_Dispatch](TV_Match_Dispatch.thy) 的 `apply (tv_dispatch links)` 接在 `resource_start` 的匹配目标后。按输入表示注册构造器消去引理 `[tv_match_cases]`，给出构造器查找和复制属性等静态事实。方法确定外层构造器或字面量测试涉及的位置数，按消去规则和局部前提的匹配顺序分解输入，支持本层变量组成的元组。每个分支都须证明前面的模式未命中、当前模式命中以及绑定成功。模式测试用三个 Suc 的展开界，适合浅层模式。表示消去顺序不合适或嵌套太深可能停下。结果保留分支主体、退出清理和原后置条件。后续可单独用源方程改写。
+* [TV_Borrow_Call](TV_Borrow_Call.thy) 的 `apply (tv_borrow_call item)` 使用已证明的路径事实，按实参顺序处理一个或多个变量的共享借用，留下内层 `eval_call` 及调用后的义务。这里只推进外层调用。
+* [TV_Borrow_Wrapper](TV_Borrow_Wrapper.thy) 的 `tv_wrapper` 从辅助函数的执行契约证明单参包装器的执行和退出效果。输入按值移动，在尾调用中被共享借用。用 `[bw_rules]` 注册 `bw_fixed`、`bw_fresh` 或适配后的引理，分别处理固定值且旧堆不变的辅助结果和新分配的独占结果。前者对辅助调用的栈只允许追加失效槽。方法可以从局部环境选取准备式、函数查找和非 Copy 事实。辅助定理、表示和必要的数据法则由调用者给出，如 `by (tv_wrapper law r borrowed[OF law])`。设 `tv_wrapper_context = false` 可改为手工传入静态事实。方法只接受能闭合的目标。
+
+三种方法可以分开使用。两种调用方法分别用于留下内层义务和消费已有的内层契约。函数级输入覆盖和对公开接口的核对仍需独立证明。
