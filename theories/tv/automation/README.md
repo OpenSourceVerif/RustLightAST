@@ -48,3 +48,15 @@ isabelle build -b -d Isabelle2Rust -d RustLightAST/theories -o threads=4 RustLig
 这些规则使用 exclusive_shape 的保持性质。独占盒的释放规则不能直接套用到允许共享的 Rc。调用者还须证明具体执行、足迹条件及入口契约与上述关系的衔接。TV_Automation_Test 检查了克隆后装箱的正向推导，并检查缺少分离证据时保持推理不能关闭目标。
 
 fixed_fwd、fixed_wp 先匹配 scalar_entry，再按顺序匹配 scalar_call 和传入的准备式。若接口或准备式不适用，方法保留原目标并分别记录 TV_BLOCK 的 scalar_entry 或 scalar_call，允许后续策略继续。未产生 PLAN 时不计为函数体搜索。
+
+## 资源型入口与局部证明复用
+
+[TV_Resource_Entry](TV_Resource_Entry.thy) 从固定的 `validates_entry g p C f (interface C I Out E)` 开始。给出 `prepare_call g p []` 查表等式和输入覆盖证明后，`resource_entry_iff` 给出等价的关系型 Hoare 判断。它保留实参、初态、原来的输出解释和资源要求。求值仍含参数绑定、返回捕获及退出清理。
+
+* `apply (resource_entry prep cover)` 只做上述等价变换。可直接使用已经证明的执行引理。
+* `apply (resource_bind input_def intact_facts)` 继续走正常结束的充分规则。输入定义须能展开出实参列表和表示证据。方法逐个检查变量形参对应值的完整性，并按原顺序更新内存和局部变量表。提前返回仍需在上一层处理。
+* 用 `[tv_entry_cover]`、`[tv_entry_input]`、`[tv_entry_intact]` 按接口注册上述事实后，`apply (resource_start prep)` 组合这两步并对块内第一条语句或尾表达式应用规则。首项为 `ECall` 时另传静态事实 `item_callee ge f` 或其否定。构造器路径也可能出现在调用位置。保留所有后继目标，不能把该方法成功等同于完成翻译验证。[装箱测试](TV_Resource_Entry_Test.thy) 给出含栈清理和堆效果的完整例子。
+
+[TV_Reuse](TV_Reuse.thy) 为结构化证明提供三个局部方法。用 `[tv_keep_rules]` 注册表示保持或副条件引理，用 `[tv_call_rules]` 注册调用规则。已有的局部假设也可进入候选集。`by tv_rec` 先匹配 obtain 的结果，再回溯求出调用前提。`by tv_invoke` 处理有前提的直接调用，`by tv_keep` 关闭局部资源目标。默认限制为三层、2048 次候选尝试和 10 秒。设 `tv_reuse_enabled = false` 可单独停用保持规则和空交集规则，局部事实和调用选择仍然可用。见[正负测试](TV_Reuse_Test.thy)。
+
+两组方法均不依赖 WP。具体程序的链接事实、接口和归纳证明仍须另行建立。
