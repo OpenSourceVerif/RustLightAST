@@ -1,0 +1,112 @@
+import RustLight.Syntax.Types
+
+/-!
+# Identifiers of the surface language
+
+`theories/base/RL_Ident.thy`. A symbol is the position of its spelling in the
+table of the crate, which starts with the names the language itself knows.
+
+One difference: an index is a `Nat` and not a 64-bit word, so the tests for the
+end of the index space (`checked_index`, `index_next`) are not needed.
+-/
+
+namespace RustSource
+
+abbrev SymId := Nat
+abbrev PathId := List SymId
+abbrev TyvarId := SymId
+abbrev TraitId := PathId
+
+/-- A path as written, and the item it means once names are resolved. -/
+structure PathRef where
+  written_path : PathId
+  resolved_path : Option PathId := none
+  deriving Repr, BEq, DecidableEq, Inhabited
+
+abbrev source_path (p : PathId) : PathRef := ⟨p, none⟩
+
+/-- `Raw`: a name before resolution. `Local s uid`: a local variable, made
+unique by `uid`. -/
+inductive Name
+  | Raw (s : SymId)
+  | Local (s : SymId) (uid : Nat)
+  | Global (s : SymId) (p : PathId)
+  | Gen (uid : Nat)
+  deriving Repr, BEq, DecidableEq, Inhabited
+
+inductive Mut
+  | Shared
+  | Mut
+  deriving Repr, BEq, DecidableEq, Inhabited
+
+inductive Vis
+  | Priv
+  | Pub
+  | PubCrate
+  deriving Repr, BEq, DecidableEq, Inhabited
+
+inductive Lt
+  | LtStatic
+  | LtAnon
+  | LtNamed (s : SymId)
+  deriving Repr, BEq, DecidableEq, Inhabited
+
+inductive Member
+  | NamedField (s : SymId)
+  | TupleIdx (n : Nat)
+  deriving Repr, BEq, DecidableEq, Inhabited
+
+inductive Derive
+  | DClone | DCopy | DPartialEq | DEq | DDebug
+  deriving Repr, BEq, DecidableEq
+
+structure LintSettings where
+  paths : List (List String)
+  reason : Option (List UInt8)
+  deriving Repr, BEq, DecidableEq
+
+/-- Lean only: `Unsafe` is no attribute in Rust, but the word before `impl` and
+`trait`; `Repr` is `#[repr(..)]`, which has no meaning here, since values are not
+stored as bytes. -/
+inductive Attr
+  | Derive (ds : List Derive)
+  | Inline
+  | Allow (s : LintSettings)
+  | Unsafe
+  | Repr (names : List String)
+  deriving Repr, BEq, DecidableEq
+
+/-! ## The symbol table -/
+
+abbrev Bytes := List UInt8
+
+/-- The spellings, by symbol. -/
+abbrev Symtab := Array Bytes
+
+def spelling (tab : Symtab) (i : SymId) : Option Bytes := tab[i]?
+
+def lookup_symbol (tab : Symtab) (name : Bytes) : Option SymId := tab.findIdx? (· == name)
+
+/-- The symbol of a spelling, which is added to the table if it is new. -/
+def intern (tab : Symtab) (name : Bytes) : Symtab × SymId :=
+  match lookup_symbol tab name with
+  | some i => (tab, i)
+  | none => (tab.push name, tab.size)
+
+def bytes_of_string (s : String) : Bytes := s.toUTF8.toList
+
+def SYM_CLONE : SymId := 0
+def SYM_COPY : SymId := 1
+def SYM_BOX : SymId := 2
+def SYM_RC : SymId := 3
+def SYM_IDENTITY : SymId := 4
+
+def initial_symtab : Symtab := #["clone", "Copy", "Box", "Rc", "identity"].map bytes_of_string
+
+/-- A symbol as text, for messages. -/
+def show_symbol (tab : Symtab) (s : SymId) : String :=
+  match spelling tab s with
+  | some bs => String.ofList (bs.map fun b => Char.ofNat b.toNat)
+  | none => s!"?{s}"
+
+end RustSource

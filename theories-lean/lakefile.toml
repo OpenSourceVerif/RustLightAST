@@ -1,0 +1,20 @@
+name = "rustlight"
+version = "0.1.0"
+defaultTargets = ["RustLight", "rustlight"]
+
+[[lean_lib]]
+name = "RustLight"
+
+[[lean_exe]]
+name = "rustlight"
+root = "Main"
+
+# The tests live next to this folder, in ../tests-lean.
+[[lean_lib]]
+name = "RustLightTests"
+srcDir = "../tests-lean"
+
+[[lean_exe]]
+name = "rltest"
+srcDir = "../tests-lean"
+root = "TestMain"
