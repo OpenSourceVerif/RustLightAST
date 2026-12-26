@@ -1,5 +1,5 @@
 theory TV_Domain_Entry
-imports TV_Shape_Domain TV_Instance_Value
+imports TV_Mixed_Domain TV_Instance_Value
 begin
 
 lemma domain_entry:
@@ -65,13 +65,14 @@ fun enter typed prep shapes ctxt =
   val layout = put_simpset HOL_basic_ss ctxt addsimps
      @{thms list.size zip_Cons_Cons zip_Nil concat.simps append.simps enter_block.simps}
   val input = layout addsimps @{thms owned_inputs_def final_rep_def more_reps_def
-      unique_fields.simps unique_cons_def TV_Shape_Witness.ref_input_def}
+      unique_fields.simps unique_cons_def TV_Shape_Witness.ref_input_def
+      mixed_inputs_def mixed_fields.simps argument_shape_def comp_apply nat.case if_True if_False}
   val intact = SOLVED' (rule @{thms domain_intact} THEN' rule shapes THEN' assume_tac ctxt)
       ORELSE' SOLVED' (simp_tac ctxt)
   val bind = rule @{thms resource_var} THEN' intact
  in
   (if typed then K all_tac else rule [@{thm instance_empty} RS @{thm iffD1}]) THEN'
-  simp_tac (put_simpset HOL_basic_ss ctxt addsimps @{thms owned_values_def}) THEN'
+  simp_tac (put_simpset HOL_basic_ss ctxt addsimps @{thms owned_values_def mixed_values_def}) THEN'
   rule [@{thm domain_entry} OF [prep]] THEN'
   full_simp_tac input THEN'
   (REPEAT_DETERM o eresolve_tac ctxt @{thms exE conjE}) THEN'

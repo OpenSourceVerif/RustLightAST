@@ -55,7 +55,7 @@ fun prove mode pack (facts as {prep,equations,links,shapes,...}:facts) ctxt = SU
    val c = TV_Forward.conclusion goal
    val typed = TV_Forward.head c = "instance_refinement"
    val spec = TV_Forward.at (if typed then 4 else 3) c
-   val domain = TV_Forward.head spec = "owned_values" orelse
+   val domain = member (op =) ["owned_values","mixed_values"] (TV_Forward.head spec) orelse
      (TV_Forward.head spec = "interface" andalso
       TV_Forward.head (TV_Forward.at 0 spec) = "ref_scope" andalso
       TV_Forward.head (TV_Forward.at 1 spec) = "ref_input" andalso
