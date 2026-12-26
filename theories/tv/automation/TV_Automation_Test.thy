@@ -1,7 +1,7 @@
 theory TV_Automation_Test
 imports TV_Cases TV_Preserve TV_Box_Result TV_Derive_Link TV_Fixed "RustLight_TV_Direct.TV_Forward_Test"
   TV_Resource_Entry_Test TV_Reuse_Test TV_Heap_Exit_Test TV_Moved_Let
-  TV_Match_Dispatch TV_Trait_Call TV_Borrow_Call TV_Borrow_Wrapper
+  TV_Match_Dispatch TV_Construct TV_Borrow_Wrapper
 begin
 
 section \<open>Nested dispatch and retired temporaries\<close>
@@ -15,6 +15,18 @@ lemma after_call_temp:
    stack_slots s @ replicate (k+1) StackDead @ [StackValue v]"
   by (subst end_moved_temp, assumption) (simp only: replicate_add, simp)
 
+lemma nested_constructor:
+  assumes facts: "function_context ge p = None" "map_of (const_table ge) p = None"
+    "map_of (ctor_table ge) p = Some (adt,FUnit)"
+  shows "tv_expr_at ge fr
+    (Expr (EBoxNew a (Expr (EBoxNew b
+      (Expr (EPath (PathRef raw (Some p)) []) (Some t))) (Some u))) (Some v)) s
+    (\<lambda>x z. x = VBox (Suc (length (heap_cells s))) \<and>
+       heap_cells z = heap_cells s @
+       [BoxValue (VCtor adt (last p) []), BoxValue (VBox (length (heap_cells s)))] \<and>
+       stack_slots z = stack_slots s)"
+  by (tv_construct facts, simp)
+
 lemma checked_trait_empty:
   assumes link: "tv_trait_body ge tr t name ts = Some (m,theta,ps,r,b)"
     and run: "reaches (\<lambda>k. finish_call (run_body k (eval_fuel k)
@@ -23,6 +35,7 @@ lemma checked_trait_empty:
   by (tv_trait link, rule tv_list_nil, rule run)
 
 ML \<open>
+TV_Certificate.symbolic @{thms nested_constructor construct_unit construct_item construct_prepared construct_trait construct_tail};
 TV_Certificate.symbolic @{thms peano_layout.rep_exclusive checked_trait_empty tv_trait_call};
 TV_Certificate.symbolic @{thms dispatch_read_append dispatch_nested dispatch_miss_from tv_let_moved_bind tv_item_call_args tv_let_moved_result after_call_temp}
 \<close>
