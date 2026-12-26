@@ -12,6 +12,17 @@ lemma borrow_item_path:
   apply (rule expr_stepI)
   using link suffix by (simp add: eval_expr_step_def Let_def eval_path_def)
 
+lemma tv_item_call_args:
+  assumes link: "item_callee ge (Expr (EPath (PathRef raw (Some p)) []) (Some ft))"
+    and args: "tv_args_at ge fr es s P"
+    and call: "\<And>vs t. P vs t \<Longrightarrow> tv_call_at ge p vs t Q"
+  shows "tv_expr_at ge fr
+    (Expr (ECall (Expr (EPath (PathRef raw (Some p)) []) (Some ft)) [] es) (Some ty)) s Q"
+  apply (rule resource_call[OF link], rule borrow_item_path[OF link])
+  apply (rule reaches_weaken[OF args])
+  apply (simp only: rval.case eval_call_def[symmetric])
+  by (rule call, assumption)
+
 lemma borrow_pass:
   "map_of (variables fr) uid = Some p \<Longrightarrow>
     tv_args_at ge fr rest s (\<lambda>xs. Q (VRef Shared p # xs)) \<Longrightarrow>

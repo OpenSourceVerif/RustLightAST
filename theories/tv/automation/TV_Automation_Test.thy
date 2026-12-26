@@ -16,7 +16,7 @@ lemma after_call_temp:
   by (subst end_moved_temp, assumption) (simp only: replicate_add, simp)
 
 ML \<open>
-TV_Certificate.symbolic @{thms dispatch_nested dispatch_miss_from tv_let_moved_result after_call_temp}
+TV_Certificate.symbolic @{thms dispatch_nested dispatch_miss_from tv_let_moved_bind tv_item_call_args tv_let_moved_result after_call_temp}
 \<close>
 
 section \<open>Preservation across successive heap extensions\<close>

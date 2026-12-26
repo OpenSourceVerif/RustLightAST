@@ -55,4 +55,13 @@ proof -
   qed
   done
 qed
+
+lemma tv_let_moved_bind:
+ assumes mat: "materializes node" and ext: "\<not> extends_borrow (Expr node (Some ty))"
+  and mv: "moves_by_type ge ty"
+  and rhs: "tv_expr_at ge fr (Expr node (Some ty)) s (\<lambda>v t. intact v \<and>
+   (\<exists>k. stack_slots t = stack_slots s @ replicate k StackDead) \<and>
+   Q (local_frame fr uid t) (local_result t v))"
+ shows "tv_stmt_at ge fr (SLet (PVar mode (Local name uid)) ann (Some (Expr node (Some ty)))) s Q"
+ by (rule tv_let_moved_result[OF mat ext mv rhs], blast+)
 end
