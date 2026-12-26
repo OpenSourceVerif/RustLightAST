@@ -69,12 +69,17 @@ fun split ctxt =
  in eresolve_tac ctxt rules THEN_ALL_NEW
     (REPEAT_DETERM o hyp_subst_tac ctxt) end
 
-fun dispatch_known links ctxt =
+fun pattern_test links ctxt =
  let
    val calc = (ctxt delsimps @{thms builtin_copy.simps ctor_for_mono}) addsimps (links @ @{thms parameter_memory_def nth_append at_nat.simps
        pure_v_def emit_def bind_v_def Let_def positional_def checked_index_def
        at_index_def index_value_def dispatch_idx literal_val_def read_place_def list_update_append})
    val solve = SOLVED' (simp_tac calc THEN_ALL_NEW resolve_tac ctxt @{thms refl})
+ in solve end
+
+fun dispatch_known links ctxt =
+ let
+   val solve = pattern_test links ctxt
    fun step i st = (((resolve_tac ctxt @{thms dispatch_hit} THEN' solve) ORELSE'
       (resolve_tac ctxt @{thms dispatch_miss} THEN' solve THEN' step)) i) st
  in step end

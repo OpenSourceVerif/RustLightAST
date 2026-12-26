@@ -260,9 +260,9 @@ fun advance pats ctxt =
    in (REPEAT_DETERM (take 1) THEN TRY (rule @{thms tv_block_nil(1)} 1 THEN simp_tac context 1)) end
  in resolve_tac ctxt @{thms tv_block} THEN' simp_tac simple THEN' Subgoal.FOCUS run ctxt end
 
-fun calls items defs legal laws ctxt =
+fun enter_operand direct initial items defs legal laws ctxt =
  let
-  fun enter initial ({context, prems,...}:Subgoal.focus) =
+  fun enter ({context, prems,...}:Subgoal.focus) =
    let
     (* Match the quantified induction premise as a whole. Partial
        resolution here could introduce fresh side conditions. *)
@@ -295,8 +295,9 @@ fun calls items defs legal laws ctxt =
       rule @{thms reaches_bind} THEN' rule @{thms tv_place_rvalue} THEN' solve
     val copy = rule @{thms tv_var_copy} THEN' solve THEN' solve THEN' solve
     val clone = rule @{thms tv_clone_var_exact[unfolded SYM_CLONE_def zero_ast_index_def]} THEN' solve THEN' solve
-    val argument = rule @{thms tv_list_cons} THEN' (TRY o borrow) THEN' item THEN'
-       rule @{thms singleton_operand} THEN' (clone ORELSE' copy)
+    val inner = rule @{thms singleton_operand} THEN' (clone ORELSE' copy)
+    val argument = if direct then inner else
+       rule @{thms tv_list_cons} THEN' (TRY o borrow) THEN' item THEN' inner
     val read = SOLVED' (simp_tac (ss delsimps @{thms at_nat.simps}) THEN_ALL_NEW rule @{thms refl})
     val frame = rule [@{thm box_facts(3)} OF [laws]] THEN' rule reps
     val bits = maps (TV_Match_Dispatch.pieces o Simplifier.simplify context) ps
@@ -305,12 +306,19 @@ fun calls items defs legal laws ctxt =
     val hold = SOLVED' (asm_full_simp_tac cost)
    in ((if initial then item else K all_tac) THEN' argument THEN'
        rule rules THEN' (rule [laws] ORELSE' read) THEN' frame THEN' hold THEN' solve) 1 end
+ in Subgoal.FOCUS enter ctxt end
+
+fun unary items defs legal laws ctxt =
+  enter_operand true true items defs legal laws ctxt
+
+fun calls items defs legal laws ctxt =
+ let
   val temporary = resolve_tac ctxt @{thms reaches_const} THEN'
     SOLVED' (simp_tac (ctxt addsimps @{thms alloc_slot_def}) THEN_ALL_NEW resolve_tac ctxt @{thms refl}) THEN'
     simp_tac (put_simpset HOL_basic_ss ctxt addsimps @{thms reaches_pure})
-  val one = Subgoal.FOCUS (enter true) ctxt
+  val one = enter_operand false true items defs legal laws ctxt
   val keep = if Config.get ctxt TV_Heap_Exit.carry then eresolve_tac ctxt @{thms keep_suffix} else K all_tac
-  val more = keep THEN' (TRY o temporary) THEN' Subgoal.FOCUS (enter false) ctxt
+  val more = keep THEN' (TRY o temporary) THEN' enter_operand false false items defs legal laws ctxt
   val done = (TRY o temporary) THEN' resolve_tac ctxt @{thms tv_list_nil}
  in one THEN' (REPEAT_DETERM o more) THEN' (TRY o done) end
 
