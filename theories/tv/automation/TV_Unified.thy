@@ -1,5 +1,5 @@
 theory TV_Unified
-imports TV_Callback "RustLight_TV_Direct.TV_Forward_Method" "RustLight_TV_Direct.TV_Forward_Match"
+imports TV_Callback TV_Domain_Entry "RustLight_TV_Direct.TV_Forward_Method" "RustLight_TV_Direct.TV_Forward_Match"
 begin
 
 text \<open>Run from the execution proposition. The legacy scalar and constructor
@@ -50,14 +50,23 @@ fun plain mode pack ({prep,equations,patterns,links,items,api,legal,laws,exact,s
  in FIRST' ([simple] @ resource @ [TV_Resource_Entry.start (prep,links) ctxt,
              TV_Resource_Entry.entry (prep,[]) ctxt]) end
 
-fun prove mode pack (facts as {prep,equations,...}:facts) ctxt = SUBGOAL (fn (goal,i) =>
+fun prove mode pack (facts as {prep,equations,links,shapes,...}:facts) ctxt = SUBGOAL (fn (goal,i) =>
  let
    val c = TV_Forward.conclusion goal
    val typed = TV_Forward.head c = "instance_refinement"
+   val spec = TV_Forward.at (if typed then 4 else 3) c
+   val domain = TV_Forward.head spec = "owned_values" orelse
+     (TV_Forward.head spec = "interface" andalso
+      TV_Forward.head (TV_Forward.at 0 spec) = "ref_scope" andalso
+      TV_Forward.head (TV_Forward.at 1 spec) = "ref_input" andalso
+      Term.exists_subterm (fn Const (name,_) => name = @{const_name TV_Shape_Domain.belongs}
+        | _ => false) (TV_Forward.at 0 spec))
    val values = if Config.get ctxt exits then TV_Instance_Value.prove mode prep equations ctxt
                 else resolve_tac ctxt [@{thm pure_entry} OF [prep]]
  in
-   if typed andalso TV_Forward.head (TV_Forward.at 4 c) = "callback_spec"
+   if domain then TV_Domain_Entry.prove mode (Config.get ctxt exits)
+       typed prep equations links shapes ctxt i
+   else if typed andalso TV_Forward.head (TV_Forward.at 4 c) = "callback_spec"
    then (if Config.get ctxt exits then TV_Callback.prove prep equations ctxt
          else resolve_tac ctxt [@{thm callback_entry} OF [prep]]) i
    else if typed then values i

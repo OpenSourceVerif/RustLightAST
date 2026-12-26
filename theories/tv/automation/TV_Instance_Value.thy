@@ -112,7 +112,7 @@ fun pattern_bound ctxt prep =
                                 | _ => I) (Thm.concl_of prep) (succ HOLogic.zero)
  in Drule.infer_instantiate ctxt [(("d",0), Thm.cterm_of ctxt d)] end
 
-fun prove mode prep equations ctxt =
+fun walk mode prep equations links ctxt =
  let
   val rule = resolve_tac ctxt
   fun solved ss = SOLVED' (simp_tac ss THEN_ALL_NEW rule @{thms refl})
@@ -128,6 +128,7 @@ fun prove mode prep equations ctxt =
       at_index_def dispatch_idx commit_bindings_def list_update_append alloc_slot_def end_let_def
       cleanup_scope_def let_temps_def cleanup_from_def retire_from_def Let_def}
   val side = solved calc
+  val ownership = solved (calc addsimps links delsimps @{thms builtin_copy.simps})
   val begin_call = rule [@{thm pure_entry} OF [prep]] THEN'
     rule @{thms resource_normal_body} THEN' solved layout THEN' simp_tac layout THEN'
     (REPEAT_DETERM o (rule @{thms resource_var} THEN' solved ctxt)) THEN'
@@ -141,17 +142,20 @@ fun prove mode prep equations ctxt =
   val place = rule @{thms tv_place_var tv_place_rvalue} THEN' side
   val clone = rule @{thms tv_clone_var_exact[unfolded SYM_CLONE_def zero_ast_index_def]} THEN'
     side THEN' side THEN' rule @{thms same_clone} THEN'
-    SOLVED' (REPEAT_ALL_NEW (rule @{thms same_tuple_clone same_fields_clone same_nil_clone same_bit_clone}))
-  val copy = rule @{thms tv_var_copy} THEN' side THEN' side THEN' side
+    SOLVED' (REPEAT_ALL_NEW (rule @{thms same_tuple_clone same_ctor_clone same_fields_clone same_nil_clone same_bit_clone}))
+  val copy = rule @{thms tv_var_copy} THEN' side THEN' (side ORELSE' ownership) THEN' side
+  val move = rule @{thms tv_var_move} THEN' side THEN' ownership THEN' side
   val structural = rule @{thms tv_block_nil(1) tv_block_cons tv_tuple tv_list_cons tv_list_nil}
   val alloc = rule @{thms reaches_const} THEN' side
   val compare = if paired then
     rule @{thms aligned_tuple aligned_cons aligned_nil aligned_open} else K no_tac
   val proceed = rule @{thms conjI} THEN' side
-  val step = FIRST' [compare,proceed,structural,rule @{thms tv_block} THEN' simp_tac layout,tag,place,clone,copy,hit,bind,alloc]
+  val step = FIRST' [compare,proceed,structural,rule @{thms tv_block} THEN' simp_tac layout,tag,place,clone,copy,move,hit,bind,alloc]
   val close = solved (calc addsimps (equations @
-    @{thms case_prod_beta product_encode_def quiet_def retire_suffix numeral_eq_Suc}))
+    @{thms case_prod_beta product_encode_def quiet_def retire_suffix numeral_eq_Suc release_field}))
  in begin_call THEN' (REPEAT_DETERM o step) THEN' (TRY o close) end
+
+fun prove mode prep equations ctxt = walk mode prep equations [] ctxt
 end
 \<close>
 end
