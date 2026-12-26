@@ -1,7 +1,7 @@
 theory TV_Automation_Test
 imports TV_Cases TV_Preserve TV_Box_Result TV_Derive_Link TV_Fixed "RustLight_TV_Direct.TV_Forward_Test"
   TV_Resource_Entry_Test TV_Reuse_Test TV_Heap_Exit_Test TV_Moved_Let
-  TV_Match_Dispatch TV_Construct TV_Borrow_Wrapper
+  TV_Match_Dispatch TV_Construct_Exit TV_Borrow_Wrapper
 begin
 
 section \<open>Nested dispatch and retired temporaries\<close>
@@ -35,6 +35,7 @@ lemma checked_trait_empty:
   by (tv_trait link, rule tv_list_nil, rule run)
 
 ML \<open>
+TV_Certificate.symbolic @{thms retire_suffix release_field read_heap_suffix read_both_suffix cell_after peano_layout.via_suffix peano_layout.next_outside};
 TV_Certificate.symbolic @{thms nested_constructor construct_unit construct_item construct_prepared construct_trait construct_tail};
 TV_Certificate.symbolic @{thms peano_layout.rep_exclusive checked_trait_empty tv_trait_call};
 TV_Certificate.symbolic @{thms dispatch_read_append dispatch_nested dispatch_miss_from tv_let_moved_bind tv_item_call_args tv_let_moved_result after_call_temp}
