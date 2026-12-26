@@ -46,6 +46,17 @@ text \<open>Register a constructor elimination rule for each represented input
   A wrong elimination or an unsupported nested pattern cannot skip any arm.
   An explicit hit must include a concrete plan and a successful commit.\<close>
 
+lemma dispatch_root_append:
+  assumes "root_value s r = Some x"
+  shows "root_value (s\<lparr>stack_slots := stack_slots s @ slots\<rparr>) r = Some x"
+  using assms by (cases r) (auto simp: nth_append split: if_splits)
+
+lemma dispatch_read_append:
+  assumes "Option.bind (root_value s r) (project_value ps) = Some x"
+  shows "Option.bind (root_value (s\<lparr>stack_slots := stack_slots s @ slots\<rparr>) r)
+            (project_value ps) = Some x"
+  using assms by (cases "root_value s r") (auto simp: dispatch_root_append)
+
 named_theorems tv_match_cases
 
 ML \<open>
@@ -58,7 +69,7 @@ fun split ctxt =
  in eresolve_tac ctxt rules THEN_ALL_NEW
     (REPEAT_DETERM o hyp_subst_tac ctxt) end
 
-fun dispatch links ctxt =
+fun dispatch_known links ctxt =
  let
    val calc = (ctxt delsimps @{thms builtin_copy.simps ctor_for_mono}) addsimps (links @ @{thms parameter_memory_def nth_append at_nat.simps
        pure_v_def emit_def bind_v_def Let_def positional_def checked_index_def
@@ -67,6 +78,17 @@ fun dispatch links ctxt =
    fun step i st = (((resolve_tac ctxt @{thms dispatch_hit} THEN' solve) ORELSE'
       (resolve_tac ctxt @{thms dispatch_miss} THEN' solve THEN' step)) i) st
  in step end
+
+(* After a constructor split a shared argument may still refer to the
+   caller's memory. Lift successful reads only within the current branch. *)
+fun dispatch links ctxt =
+ let
+   fun extend th = try (fn h => @{thm dispatch_read_append} OF [h]) th
+   fun retry ({context, prems, ...}: Subgoal.focus) =
+     (case map_filter extend prems of
+        [] => no_tac
+      | reads => dispatch_known (links @ reads) context 1)
+ in dispatch_known links ctxt ORELSE' Subgoal.FOCUS_PREMS retry ctxt end
 
 fun commit links ctxt =
  let
