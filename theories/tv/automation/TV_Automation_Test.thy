@@ -35,6 +35,36 @@ lemma tuple_with_instance:
           (\<lambda>v u. v = VTuple [VCtor adt (last p) [],VBool b] \<and> u=s)"
   by (tv_construct facts, simp)
 
+lemma pair_constructor_order:
+  assumes facts: "function_context ge p = None" "prepare_call ge p [] = None"
+    "map_of (const_table ge) p = None"
+    "map_of (ctor_table ge) p = Some (adt,FTuple [f,g])"
+  shows "tv_expr_at ge fr
+    (Expr (ECall (Expr (EPath (PathRef raw (Some p)) []) (Some ft)) []
+       [Expr (EBoxNew a (Expr (ELit (LBool x)) (Some TyBool))) (Some (TyBox TyBool)),
+        Expr (EBoxNew b (Expr (ELit (LBool y)) (Some TyBool))) (Some (TyBox TyBool))]) (Some ty)) s
+    (\<lambda>v t. v = VCtor adt (last p)
+          [VBox (length (heap_cells s)),VBox (Suc (length (heap_cells s)))] \<and>
+       heap_cells t = heap_cells s @ [BoxValue (VBool x),BoxValue (VBool y)] \<and>
+       stack_slots t = stack_slots s @ [StackValue (VFunction p)])"
+  by (tv_construct facts, simp)
+
+lemma three_field_constructor:
+  assumes facts: "function_context ge p = None" "prepare_call ge p [] = None"
+    "map_of (const_table ge) p = None"
+    "map_of (ctor_table ge) p = Some (adt,FTuple [f,g,h])"
+  shows "tv_expr_at ge fr
+    (Expr (ECall (Expr (EPath (PathRef raw (Some p)) []) (Some ft)) []
+       [Expr (ELit (LBool x)) (Some TyBool),Expr (ELit (LBool y)) (Some TyBool),
+        Expr (ELit (LBool z)) (Some TyBool)]) (Some ty)) s
+    (\<lambda>v t. v = VCtor adt (last p) [VBool x,VBool y,VBool z] \<and> t=callee_memory s p)"
+  by (tv_construct facts, simp)
+
+lemma ctor_wrong_size:
+  assumes "map_of (ctor_table ge) p = Some (adt,FTuple fs)" "length xs \<noteq> length fs"
+  shows "run (make_ctor ge p xs) s = (ResStuck,s)"
+  by (simp add: assms emit_def)
+
 lemma checked_trait_empty:
   assumes link: "tv_trait_body ge tr t name ts = Some (m,theta,ps,r,b)"
     and run: "reaches (\<lambda>k. finish_call (run_body k (eval_fuel k)
@@ -43,6 +73,7 @@ lemma checked_trait_empty:
   by (tv_trait link, rule tv_list_nil, rule run)
 
 ML \<open>
+TV_Certificate.symbolic @{thms ctor_path_args pair_constructor_order three_field_constructor ctor_wrong_size};
 TV_Certificate.symbolic @{thms project_execution realizeE realize_bit realize_box realize_fields realize_ctor realize_pairE realize_stack ref_source ref_target};
 TV_Certificate.symbolic @{thms heap_append_shape clone_operand suffix_clear clear_start clear_live product_scope box_join one_field field_front rebuild_fields pair_value pair_law heap_step region_apart region_before region_after region_fresh region_members};
 TV_Certificate.symbolic @{thms instance_fields guard_clean guard_memory allocated_args fresh_last fresh_push fresh_build bare_bit bare_ctor bare_cons bare_nil};
