@@ -1,6 +1,6 @@
 theory TV_Automation_Test
 imports TV_Cases TV_Preserve TV_Box_Result TV_Derive_Link TV_Fixed "RustLight_TV_Direct.TV_Forward_Test"
-  TV_Resource_Entry_Test TV_Reuse_Test
+  TV_Resource_Entry_Test TV_Reuse_Test TV_Heap_Exit_Test
   TV_Match_Dispatch TV_Borrow_Call TV_Borrow_Wrapper
 begin
 
