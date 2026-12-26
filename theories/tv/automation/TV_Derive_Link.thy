@@ -22,8 +22,13 @@ fun camel name =
   let fun upper word = String.implode (Char.toUpper (String.sub (word,0)) :: tl (String.explode word))
   in space_implode "" (map upper (space_explode "_" (Long_Name.base_name name))) end
 
-fun setup env module specs ctxt =
+(* An outer datatype can use independently verified representations for
+   non-recursive fields. Keep the type table and the ownership laws in sync. *)
+fun setup_with (fields:field list) env module specs ctxt =
  let
+  val initial = bit :: fields
+  val _ = if has_duplicates (op =) (map #source initial @ map snd specs)
+          then error "Duplicate source type in field or datatype registration" else ()
   val _ = if null specs orelse has_duplicates (op =) (map fst specs) orelse
                has_duplicates (op =) (map snd specs)
           then error "Expected distinct representation names and source types" else ()
@@ -53,7 +58,7 @@ fun setup env module specs ctxt =
        val data = (T,ty)
    in (data::known,(name,T,owner,tags,HOLogic.mk_conj (eq,layout))::valid) end
     | compile _ _ = error "not a datatype"
-  val (_,backwards) = fold compile ((requests ~~ names) ~~ ids) ([(#source bit,#rust bit)],[])
+  val (_,backwards) = fold compile ((requests ~~ names) ~~ ids) (map (fn f => (#source f,#rust f)) initial,[])
   val verified = rev backwards
   val proposition = HOLogic.mk_Trueprop
     (foldr1 HOLogic.mk_conj (@{term check_definitions} $ g :: map #5 verified)) |> Envir.beta_norm
@@ -63,7 +68,9 @@ fun setup env module specs ctxt =
   val (_,base) = Local_Theory.note ((Binding.name "verified_layout",[]),[cert]) ctxt
   fun introduce (name,T,owner,tags,_) (known,ctxt) =
     let val (value,next) = derive name T owner tags known ctxt in (value::known,next) end
- in snd (fold introduce verified ([bit],base)) end
+ in snd (fold introduce verified (initial,base)) end
+
+fun setup env module specs ctxt = setup_with [] env module specs ctxt
 end
 \<close>
 end
