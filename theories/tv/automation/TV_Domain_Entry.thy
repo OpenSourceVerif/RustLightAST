@@ -1,5 +1,5 @@
 theory TV_Domain_Entry
-imports TV_Mixed_Domain TV_Instance_Value
+imports TV_Returned_Function TV_Instance_Value
 begin
 
 lemma domain_entry:
@@ -66,7 +66,7 @@ fun enter typed prep shapes ctxt =
      @{thms list.size zip_Cons_Cons zip_Nil concat.simps append.simps enter_block.simps}
   val input = layout addsimps @{thms owned_inputs_def final_rep_def more_reps_def
       unique_fields.simps unique_cons_def TV_Shape_Witness.ref_input_def
-      mixed_inputs_def mixed_fields.simps argument_shape_def comp_apply nat.case if_True if_False}
+      binary_inputs_def mixed_inputs_def mixed_fields.simps argument_shape_def comp_apply nat.case if_True if_False}
   val intact = SOLVED' (rule @{thms domain_intact} THEN' rule shapes THEN' assume_tac ctxt)
       ORELSE' SOLVED' (simp_tac ctxt)
   val bind = rule @{thms resource_var} THEN' intact
