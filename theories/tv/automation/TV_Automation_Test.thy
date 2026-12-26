@@ -35,6 +35,7 @@ lemma checked_trait_empty:
   by (tv_trait link, rule tv_list_nil, rule run)
 
 ML \<open>
+TV_Certificate.symbolic @{thms operand_resources operand_borrow operand_values operand_temporary};
 TV_Certificate.symbolic @{thms size_induct_entry move_deref_let recur_clone recur_shared keep_suffix prefix_keep};
 TV_Certificate.symbolic @{thms retire_suffix release_field read_heap_suffix read_both_suffix cell_after peano_layout.via_suffix peano_layout.next_outside};
 TV_Certificate.symbolic @{thms nested_constructor construct_unit construct_item construct_prepared construct_trait construct_tail};

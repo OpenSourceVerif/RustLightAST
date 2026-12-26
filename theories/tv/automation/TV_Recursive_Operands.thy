@@ -172,6 +172,58 @@ lemma prefix_keep:
   heap_cells t=heap_cells s @ cs \<Longrightarrow> box_effect s {} t"
  by (auto simp: box_effect_def nth_append)
 
+text \<open>Before calling a binary function, re-establish both arguments
+  in the actual call memory. The first result may be passed by value or
+  borrowed through a temporary. The second must occupy a fresh region.\<close>
+
+lemma operand_resources:
+ assumes first: "fresh_result P s t a" and second: "fresh_result Q u z b"
+   and effect: "box_effect u {} z" and extension: "heap_cells t = heap_cells s @ cs"
+   and same: "heap_cells u = heap_cells t" and law: "exclusive_shape P"
+ obtains F G where "P z F a" "Q z G b" "F \<inter> G = {}"
+   "F \<subseteq> fresh_heap s" "G \<subseteq> fresh_heap u" "F \<union> G \<subseteq> fresh_heap s"
+proof -
+ obtain F G where l: "P t F a" and r: "Q z G b" and f: "F \<subseteq> fresh_heap s" and g: "G \<subseteq> fresh_heap u"
+  using first second unfolding fresh_result_def by blast
+ have before: "P u F a" by (rule box_facts(3)[OF law l], simp add: same)
+ have after: "P z F a" by (rule box_effect_keep[OF law before effect], simp)
+ have sep: "F \<inter> G = {}" by (rule roots_apart[OF box_facts(2)[OF law before] g])
+ show thesis by (rule that[OF after r sep f g]) (use f g in \<open>auto simp: fresh_heap_def same extension\<close>)
+qed
+
+lemma operand_temporary:
+ assumes "box_effect (t\<lparr>stack_slots:=stack_slots t @ [StackValue x]\<rparr>) {} z"
+ shows "Option.bind (root_value z (StackSlot (length (stack_slots t)))) (project_value []) = Some x"
+ using assms unfolding box_effect_def by (auto simp: nth_append)
+
+
+lemma operand_values:
+ assumes first: "fresh_result P s t a" and second: "fresh_result Q t z b"
+    and eff: "box_effect t {} z" and ext: "heap_cells t = heap_cells s @ cs"
+    and law: "exclusive_shape P"
+    and cont: "\<And>F G. P z F a \<Longrightarrow> Q z G b \<Longrightarrow> F \<inter> G = {} \<Longrightarrow>
+       F \<subseteq> fresh_heap s \<Longrightarrow> G \<subseteq> fresh_heap t \<Longrightarrow> F \<union> G \<subseteq> fresh_heap s \<Longrightarrow>
+       tv_call_at ge p [a,b] z R"
+ shows "tv_call_at ge p [a,b] z R"
+ by (rule operand_resources[OF first second eff ext refl law], rule cont, assumption+)
+
+lemma operand_borrow:
+ assumes first: "fresh_result P s t a"
+    and second: "fresh_result Q (t\<lparr>stack_slots:=stack_slots t @ [StackValue a]\<rparr>) z b"
+    and eff: "box_effect (t\<lparr>stack_slots:=stack_slots t @ [StackValue a]\<rparr>) {} z"
+    and ext: "heap_cells t = heap_cells s @ cs"
+    and law: "exclusive_shape P"
+    and cont: "\<And>F G. P z F a \<Longrightarrow> Q z G b \<Longrightarrow> F \<inter> G = {} \<Longrightarrow>
+       F \<subseteq> fresh_heap s \<Longrightarrow> G \<subseteq> fresh_heap t \<Longrightarrow> F \<union> G \<subseteq> fresh_heap s \<Longrightarrow>
+       Option.bind (root_value z (StackSlot (length (stack_slots t)))) (project_value []) = Some a \<Longrightarrow>
+       tv_call_at ge p [VRef Shared (Place (StackSlot (length (stack_slots t))) []),b] z R"
+ shows "tv_call_at ge p [VRef Shared (Place (StackSlot (length (stack_slots t))) []),b] z R"
+ apply (rule operand_resources[OF first second eff ext _ law], simp)
+ apply (rule cont, assumption, assumption, assumption, assumption)
+   apply (simp add: fresh_heap_def)
+  apply assumption
+ by (rule operand_temporary[OF eff])
+
 ML \<open>
 structure TV_Recursive_Operands =
 struct
@@ -276,9 +328,30 @@ fun induct prep patterns links ctxt =
   (TV_Match_Dispatch.cases patterns ctxt THEN_ALL_NEW (TRY o SOLVED' (TV_Construct_Exit.finish links ctxt)))
  end
 
+fun pair law ctxt =
+ let
+  fun with_facts ({context,prems,...}: Subgoal.focus) =
+   let
+    val ground = filter (fn th => Thm.nprems_of th=0 andalso can HOLogic.dest_Trueprop (Thm.concl_of th)) prems
+    fun by_head h = filter (fn th => TV_Forward.head (TV_Forward.conclusion (Thm.prop_of th)) = h) ground
+    val results = by_head "fresh_result"
+    val effects = by_head "box_effect"
+    val facts = by_head "eq"
+    val rule = resolve_tac context
+    fun ready th = rule [th] THEN' rule results THEN' rule results THEN'
+      rule effects THEN' rule facts THEN' rule [law]
+   in FIRST' (map ready @{thms operand_borrow operand_values}) 1 end
+ in Subgoal.FOCUS with_facts ctxt end
+
+fun pair_results ctxt =
+ (case TV_Heap_Exit.layouts ctxt of
+   [layout] => pair (@{thm peano_layout.rep_exclusive} OF [layout]) ctxt
+ | _ => K no_tac)
+
 fun prove (prep,patterns,links,items,defs,legal,laws) ctxt =
   induct prep patterns links ctxt THEN_ALL_NEW
-   (TRY o (advance patterns ctxt THEN' (TRY o calls items defs legal laws ctxt)))
+   (TRY o (advance patterns ctxt THEN' (TRY o calls items defs legal laws ctxt) THEN'
+      (TRY o pair_results ctxt)))
 end
 \<close>
 
