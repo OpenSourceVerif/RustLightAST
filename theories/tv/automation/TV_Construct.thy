@@ -10,7 +10,7 @@ lemma construct_unit:
   assumes "function_context ge p = None" "map_of (const_table ge) p = None"
     "map_of (ctor_table ge) p = Some (adt,FUnit)"
     "Q (VCtor adt (last p) []) s"
-  shows "tv_expr_at ge fr (Expr (EPath (PathRef raw (Some p)) []) (Some ty)) s Q"
+  shows "tv_expr_at ge fr (Expr (EPath (PathRef raw (Some p)) ts) (Some ty)) s Q"
   apply (rule expr_stepI)
   using assms by (simp add: eval_expr_step_def Let_def eval_path_def)
 
@@ -52,7 +52,7 @@ ML \<open>
 structure TV_Construct =
 struct
 (* Match the concrete expression before resolving any static premises.
-   Descend strictly under a box or unary constructor. Do not unfold
+   Descend strictly under a tuple, box or unary constructor. Do not unfold
    recursive calls, or simplify the final postcondition. *)
 fun step facts ctxt =
  let
@@ -61,7 +61,12 @@ fun step facts ctxt =
   fun value i st = FIRST' [
     rule @{thms construct_unit} THEN' link THEN' link THEN' link,
     rule @{thms tv_box_new} THEN' value,
+    rule @{thms tv_lit} THEN'
+      SOLVED' (simp_tac (ctxt addsimps @{thms literal_val_def}) THEN_ALL_NEW resolve_tac ctxt @{thms refl}),
+    rule @{thms tv_tuple} THEN' values,
     rule @{thms ctor_path_call} THEN' link THEN' link THEN' link THEN' link THEN' value] i st
+  and values i st = FIRST' [rule @{thms tv_list_nil},
+    rule @{thms tv_list_cons} THEN' value THEN' values] i st
   val body = rule @{thms construct_tail} THEN' value
   val call = rule @{thms construct_prepared} THEN' link THEN' body
  in FIRST' [value, rule @{thms construct_trait} THEN' link THEN' link THEN' body,

@@ -70,10 +70,25 @@ fun calc layout defs ctxt =
    in simp_tac ss 1 end
  in asm_full_simp_tac init THEN_ALL_NEW Subgoal.FOCUS post ctxt end
 
+(* Outputs without a registered numeric representation can use the same
+   structural evaluation. Unfold only the supplied postcondition and
+   constructor equations, then transport any successful projections. *)
+fun plain defs ctxt =
+ let
+  val init = ctxt addsimps (defs @ @{thms parameter_memory_def cleanup_from_def retire_from_def
+    numeral_eq_Suc box_effect_def fresh_result_def retire_suffix})
+  fun after ({context,prems,...}:Subgoal.focus) =
+   let val reads = if not (Config.get context TV_Heap_Exit.carry) then [] else
+         map_filter (fn x => try (fn () => @{thm dispatch_read_append} OF [x]) ()) prems
+   in simp_tac (context addsimps reads) 1 end
+ in asm_full_simp_tac init THEN_ALL_NEW Subgoal.FOCUS after ctxt end
+
 fun finish links ctxt =
  (case TV_Heap_Exit.layouts ctxt of
    [layout] => TV_Construct.step links ctxt THEN'
      calc layout (Named_Theorems.get ctxt \<^named_theorems>\<open>tv_exit_defs\<close>) ctxt
+ | [] => TV_Construct.step links ctxt THEN'
+     plain (Named_Theorems.get ctxt \<^named_theorems>\<open>tv_exit_defs\<close>) ctxt
  | _ => K no_tac)
 
 fun prove (prep,patterns,links) ctxt =

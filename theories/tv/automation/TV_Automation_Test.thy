@@ -27,6 +27,14 @@ lemma nested_constructor:
        stack_slots z = stack_slots s)"
   by (tv_construct facts, simp)
 
+lemma tuple_with_instance:
+  assumes facts: "function_context ge p = None" "map_of (const_table ge) p = None"
+    "map_of (ctor_table ge) p = Some (adt,FUnit)"
+  shows "tv_expr_at ge fr (Expr (ETuple [Expr (EPath (PathRef raw (Some p)) [t]) (Some a),
+             Expr (ELit (LBool b)) (Some TyBool)]) (Some (TyTuple [a,TyBool]))) s
+          (\<lambda>v u. v = VTuple [VCtor adt (last p) [],VBool b] \<and> u=s)"
+  by (tv_construct facts, simp)
+
 lemma checked_trait_empty:
   assumes link: "tv_trait_body ge tr t name ts = Some (m,theta,ps,r,b)"
     and run: "reaches (\<lambda>k. finish_call (run_body k (eval_fuel k)
@@ -40,7 +48,7 @@ TV_Certificate.symbolic @{thms release_handle release_live suffix_exit cleanup_h
 TV_Certificate.symbolic @{thms operand_resources operand_borrow operand_values operand_temporary};
 TV_Certificate.symbolic @{thms size_induct_entry move_deref_let recur_clone recur_shared keep_suffix prefix_keep};
 TV_Certificate.symbolic @{thms retire_suffix release_field read_heap_suffix read_both_suffix cell_after peano_layout.via_suffix peano_layout.next_outside};
-TV_Certificate.symbolic @{thms nested_constructor construct_unit construct_item construct_prepared construct_trait construct_tail};
+TV_Certificate.symbolic @{thms tuple_with_instance nested_constructor construct_unit construct_item construct_prepared construct_trait construct_tail};
 TV_Certificate.symbolic @{thms peano_layout.rep_exclusive checked_trait_empty tv_trait_call};
 TV_Certificate.symbolic @{thms dispatch_read_append dispatch_nested dispatch_miss_from tv_let_moved_bind tv_item_call_args tv_let_moved_result after_call_temp}
 \<close>
