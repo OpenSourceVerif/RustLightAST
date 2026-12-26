@@ -9,6 +9,26 @@ remain unchanged up to the original heap bound. A call on a clone can
 therefore retire the clone without invalidating its caller's old cells.
 These rules require exclusive shapes. They do not apply to aliased boxes.\<close>
 
+context peano_layout
+begin
+lemma rep_exclusive: "exclusive_shape (\<lambda>s F v. rep s F v n)"
+ unfolding box_laws_def
+proof (intro allI impI)
+ fix s F v assume a: "rep s F v n"
+ have valid: "roots_in s F"
+   unfolding roots_in_def by (rule subsetI, drule member_rank[OF a]) (auto split: if_splits)
+ show "intact v \<and> roots_in s F \<and>
+    (\<forall>t. (\<forall>i. heap_root i \<in> F \<longrightarrow> at_nat (heap_cells t) i = at_nat (heap_cells s) i) \<longrightarrow> rep t F v n) \<and>
+    (\<exists>t G w. exec (\<lambda>k. clone_val k v) s w t \<and> rep t G w n \<and> G \<subseteq> fresh_heap s \<and> appended s t) \<and>
+    (\<forall>k. card F \<le> k \<longrightarrow> cleared s F (release k v s))"
+   apply (rule conjI[OF wf_intact[OF rep_wf a]], rule conjI[OF valid], rule conjI)
+    apply (intro allI impI, rule rep_frame[OF a], blast)
+   apply (rule conjI)
+    using clone_exact[OF a] unfolding appended_def apply blast
+   by (simp add: chain_length[OF a] cleared_def release_exact[OF a] del: at_nat.simps)
+qed
+end
+
 definition box_effect where
  "box_effect s F t \<longleftrightarrow> (\<exists>m. stack_slots t = stack_slots s @ replicate m StackDead) \<and>
   length (heap_cells s) \<le> length (heap_cells t) \<and>

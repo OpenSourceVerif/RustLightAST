@@ -1,7 +1,7 @@
 theory TV_Automation_Test
 imports TV_Cases TV_Preserve TV_Box_Result TV_Derive_Link TV_Fixed "RustLight_TV_Direct.TV_Forward_Test"
   TV_Resource_Entry_Test TV_Reuse_Test TV_Heap_Exit_Test TV_Moved_Let
-  TV_Match_Dispatch TV_Borrow_Call TV_Borrow_Wrapper
+  TV_Match_Dispatch TV_Trait_Call TV_Borrow_Call TV_Borrow_Wrapper
 begin
 
 section \<open>Nested dispatch and retired temporaries\<close>
@@ -15,7 +15,15 @@ lemma after_call_temp:
    stack_slots s @ replicate (k+1) StackDead @ [StackValue v]"
   by (subst end_moved_temp, assumption) (simp only: replicate_add, simp)
 
+lemma checked_trait_empty:
+  assumes link: "tv_trait_body ge tr t name ts = Some (m,theta,ps,r,b)"
+    and run: "reaches (\<lambda>k. finish_call (run_body k (eval_fuel k)
+      (ge\<lparr>block_functions:=[]\<rparr>) m theta ps b [])) s Q"
+  shows "tv_expr_at ge fr (Expr (ETraitCall tr t name ts []) (Some ty)) s Q"
+  by (tv_trait link, rule tv_list_nil, rule run)
+
 ML \<open>
+TV_Certificate.symbolic @{thms peano_layout.rep_exclusive checked_trait_empty tv_trait_call};
 TV_Certificate.symbolic @{thms dispatch_read_append dispatch_nested dispatch_miss_from tv_let_moved_bind tv_item_call_args tv_let_moved_result after_call_temp}
 \<close>
 
