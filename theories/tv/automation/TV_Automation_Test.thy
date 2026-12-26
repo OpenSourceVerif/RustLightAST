@@ -1,7 +1,7 @@
 theory TV_Automation_Test
 imports TV_Cases TV_Preserve TV_Box_Result TV_Derive_Link TV_Fixed "RustLight_TV_Direct.TV_Forward_Test"
   TV_Resource_Entry_Test TV_Reuse_Test TV_Heap_Exit_Test TV_Moved_Let
-  TV_Match_Dispatch TV_Guard TV_Borrow_Wrapper
+  TV_Match_Dispatch TV_Predicate TV_Borrow_Wrapper
 begin
 
 section \<open>Nested dispatch and retired temporaries\<close>
@@ -43,6 +43,7 @@ lemma checked_trait_empty:
   by (tv_trait link, rule tv_list_nil, rule run)
 
 ML \<open>
+TV_Certificate.symbolic @{thms bool_routes check_bit predicate_deref};
 TV_Certificate.symbolic @{thms guard_after guard_split guard_read guard_equality bit_fresh same_bit_clone same_nil_clone same_fields_clone same_ctor_clone same_clone};
 TV_Certificate.symbolic @{thms tuple_release tuple_exclusive fresh_product fresh_productE tv_let_pattern bind_pattern_hit retire_carrier};
 TV_Certificate.symbolic @{thms transfer_prefix transfer_from_effect transfer_fresh transfer_temporary collapse_cleanup fresh_temp};
