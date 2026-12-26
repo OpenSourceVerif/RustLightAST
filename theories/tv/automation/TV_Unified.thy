@@ -1,5 +1,5 @@
 theory TV_Unified
-imports TV_Product_Exit "RustLight_TV_Direct.TV_Forward_Method" "RustLight_TV_Direct.TV_Forward_Match"
+imports TV_Instance_Value "RustLight_TV_Direct.TV_Forward_Method" "RustLight_TV_Direct.TV_Forward_Match"
 begin
 
 text \<open>Run from the execution proposition. The legacy scalar and constructor
@@ -17,7 +17,7 @@ val reuse = Attrib.setup_config_bool \<^binding>\<open>tv_combine_reuse\<close> 
 type facts = {prep: thm, equations: thm list, patterns: thm list, links: thm list,
               items: thm list, api: thm list, legal: thm list, laws: thm list,
               exact: thm list, specs: thm list, shapes: thm list, locale: string}
-fun prove mode pack ({prep,equations,patterns,links,items,api,legal,laws,exact,specs,shapes,locale}:facts) ctxt =
+fun plain mode pack ({prep,equations,patterns,links,items,api,legal,laws,exact,specs,shapes,locale}:facts) ctxt =
  let
    val project = resolve_tac ctxt @{thms project_execution}
    val scalar = TV_Forward.bool_tac mode prep equations ctxt
@@ -49,6 +49,20 @@ fun prove mode pack ({prep,equations,patterns,links,items,api,legal,laws,exact,s
         TV_Match_Dispatch.cases patterns ctxt]
  in FIRST' ([simple] @ resource @ [TV_Resource_Entry.start (prep,links) ctxt,
              TV_Resource_Entry.entry (prep,[]) ctxt]) end
+
+fun prove mode pack (facts as {prep,equations,...}:facts) ctxt = SUBGOAL (fn (goal,i) =>
+ let
+   val c = TV_Forward.conclusion goal
+   val typed = TV_Forward.head c = "instance_refinement"
+   val values = if Config.get ctxt exits then TV_Instance_Value.prove mode prep equations ctxt
+                else resolve_tac ctxt [@{thm pure_entry} OF [prep]]
+ in
+   if typed then values i
+   else if TV_Forward.head c = "fn_refinement" andalso
+           TV_Forward.head (TV_Forward.at 3 c) = "pure_values"
+   then (resolve_tac ctxt [@{thm instance_empty} RS @{thm iffD1}] THEN' values) i
+   else plain mode pack facts ctxt i
+ end)
 end
 \<close>
 
