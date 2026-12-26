@@ -1,5 +1,5 @@
 theory TV_Unified
-imports TV_Instance_Value "RustLight_TV_Direct.TV_Forward_Method" "RustLight_TV_Direct.TV_Forward_Match"
+imports TV_Callback "RustLight_TV_Direct.TV_Forward_Method" "RustLight_TV_Direct.TV_Forward_Match"
 begin
 
 text \<open>Run from the execution proposition. The legacy scalar and constructor
@@ -57,7 +57,10 @@ fun prove mode pack (facts as {prep,equations,...}:facts) ctxt = SUBGOAL (fn (go
    val values = if Config.get ctxt exits then TV_Instance_Value.prove mode prep equations ctxt
                 else resolve_tac ctxt [@{thm pure_entry} OF [prep]]
  in
-   if typed then values i
+   if typed andalso TV_Forward.head (TV_Forward.at 4 c) = "callback_spec"
+   then (if Config.get ctxt exits then TV_Callback.prove prep equations ctxt
+         else resolve_tac ctxt [@{thm callback_entry} OF [prep]]) i
+   else if typed then values i
    else if TV_Forward.head c = "fn_refinement" andalso
            TV_Forward.head (TV_Forward.at 3 c) = "pure_values"
    then (resolve_tac ctxt [@{thm instance_empty} RS @{thm iffD1}] THEN' values) i
