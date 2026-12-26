@@ -7,25 +7,33 @@ section \<open>Verified dispatch from a represented input\<close>
 text \<open>Fuel in the pattern test is independent of the branch expression.
   Even the skipped arms must be shown to return an actual miss.\<close>
 
-lemma dispatch_test:
-  "(\<And>k. run (match_pattern (Suc (Suc (Suc k))) ge pat ty p) s = (ResVal plan,s)) \<Longrightarrow>
-   exec (\<lambda>k. match_pattern k ge pat ty p) s plan s"
-  by (rule exec_shift, rule exec_shift, rule exec_shift, unfold exec_def, blast)
-
-lemma dispatch_miss:
-  assumes miss: "\<And>k. run (match_pattern (Suc (Suc (Suc k))) ge pat ty p) s = (ResVal None,s)"
+lemma dispatch_test_from:
+  assumes run: "\<And>k. run (match_pattern (d+k) ge pat ty p) s = (ResVal plan,s)"
+  shows "exec (\<lambda>k. match_pattern k ge pat ty p) s plan s"
+proof (unfold exec_def, rule exI[of _ d], intro allI impI)
+  fix k assume "d \<le> k"
+  then show "run (match_pattern k ge pat ty p) s = (ResVal plan,s)"
+    using run[of "k-d"] by simp
+qed
+lemma dispatch_miss_from:
+  assumes miss: "\<And>k. run (match_pattern (d+k) ge pat ty p) s = (ResVal None,s)"
       and rest: "tv_arms_at ge fr p ty arms s Q"
   shows "tv_arms_at ge fr p ty (Arm pat guard e # arms) s Q"
-  by (rule tv_arm_miss, rule reaches_from_exec[OF dispatch_test[OF miss]], simp add: rest)
+  by (rule tv_arm_miss, rule reaches_from_exec[OF dispatch_test_from[OF miss]], simp add: rest)
 
-lemma dispatch_hit:
-  assumes hit: "\<And>k. run (match_pattern (Suc (Suc (Suc k))) ge pat ty p) s = (ResVal (Some bs),s)"
+lemma dispatch_hit_from:
+  assumes hit: "\<And>k. run (match_pattern (d+k) ge pat ty p) s = (ResVal (Some bs),s)"
       and body: "reaches (\<lambda>_. commit_bindings ge bs) s (\<lambda>owned u.
         tv_expr_at ge (enter_scope fr owned) e u
          (\<lambda>v z. Q v (cleanup_from (length (stack_slots s)) z)))"
   shows "tv_arms_at ge fr p ty (Arm pat None e # arms) s Q"
-  apply (rule tv_arm_hit, rule reaches_from_exec[OF dispatch_test[OF hit]])
+  apply (rule tv_arm_hit, rule reaches_from_exec[OF dispatch_test_from[OF hit]])
   by (rule exI[of _ bs], rule conjI[OF refl body])
+
+text \<open>Preserve the small-pattern rules used by the dispatch method.\<close>
+lemmas dispatch_test = dispatch_test_from[where d="Suc (Suc (Suc 0))", unfolded add_Suc add_0]
+lemmas dispatch_miss = dispatch_miss_from[where d="Suc (Suc (Suc 0))", unfolded add_Suc add_0]
+lemmas dispatch_hit = dispatch_hit_from[where d="Suc (Suc (Suc 0))", unfolded add_Suc add_0]
 
 lemma dispatch_idx:
  "integer_of_nat 0 < 18446744073709551616"

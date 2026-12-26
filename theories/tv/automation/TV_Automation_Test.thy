@@ -1,8 +1,23 @@
 theory TV_Automation_Test
 imports TV_Cases TV_Preserve TV_Box_Result TV_Derive_Link TV_Fixed "RustLight_TV_Direct.TV_Forward_Test"
-  TV_Resource_Entry_Test TV_Reuse_Test TV_Heap_Exit_Test
+  TV_Resource_Entry_Test TV_Reuse_Test TV_Heap_Exit_Test TV_Moved_Let
   TV_Match_Dispatch TV_Borrow_Call TV_Borrow_Wrapper
 begin
+
+section \<open>Nested dispatch and retired temporaries\<close>
+
+lemmas dispatch_nested = dispatch_hit_from[where d="Suc (Suc (Suc (Suc 0)))", unfolded add_Suc add_0]
+
+lemma after_call_temp:
+  "stack_slots t = stack_slots s @ replicate k StackDead \<Longrightarrow>
+   stack_slots (end_let False (length (stack_slots s)) 1
+     (t\<lparr>stack_slots := stack_slots t @ [StackMoved, StackValue v]\<rparr>)) =
+   stack_slots s @ replicate (k+1) StackDead @ [StackValue v]"
+  by (subst end_moved_temp, assumption) (simp only: replicate_add, simp)
+
+ML \<open>
+TV_Certificate.symbolic @{thms dispatch_nested dispatch_miss_from tv_let_moved_result after_call_temp}
+\<close>
 
 section \<open>Preservation across successive heap extensions\<close>
 
