@@ -66,14 +66,14 @@ fun validate source goal src tgt prep =
       "call mismatch"
  in () end
 
-fun derive_with coverage ctxt source goal src tgt locale patterns =
+fun derive_using (links,shapes) coverage ctxt source goal src tgt locale patterns =
  let
    val prep = Proof_Context.get_thm ctxt (Long_Name.base_name source ^ "_prepared")
    val _ = validate source goal src tgt prep
    val eqs = equations ctxt source
    val _ = TV_Certificate.require (not (null eqs)) "missing source equations"
    val data:TV_Unified.facts = {prep=prep,locale=locale,patterns=patterns,equations=eqs,
-        links=[],items=[],api=[],legal=[],laws=[],exact=[],specs=[],shapes=[]}
+        links=links,items=[],api=[],legal=[],laws=[],exact=[],specs=[],shapes=shapes}
    val t = Timing.start ()
    val proof = Goal.prove ctxt [] [] goal (fn {context,...} =>
          TV_Unified.prove TV_Forward.Pair false data context 1)
@@ -88,7 +88,9 @@ fun derive_with coverage ctxt source goal src tgt locale patterns =
         "open or altered task"
    val _ = writeln (space_implode "\t" ["BUILT",source,Time.toString (#elapsed elapsed),
             Time.toString (#elapsed covered),string_of_int (length eqs),string_of_int (length patterns)])
- in (prep,prep::patterns,cov,proof) end
+ in (prep,prep::patterns @ links,cov,proof) end
+
+fun derive_with coverage = derive_using ([],[]) coverage
 
 fun derive ctxt =
  let fun cover context locale =
