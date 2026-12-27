@@ -169,7 +169,7 @@ fun shared mode prep equations ctxt =
  in resolve_tac ctxt [@{thm shared_entry} OF [prep]] THEN'
     TV_Instance_Value.decompose ctxt THEN' Subgoal.FOCUS_PREMS resume ctxt end
 
-fun enter typed prep shapes ctxt =
+fun enter_with entry typed prep shapes ctxt =
  let
   val rule = resolve_tac ctxt
   val layout = put_simpset HOL_basic_ss ctxt addsimps
@@ -183,7 +183,7 @@ fun enter typed prep shapes ctxt =
  in
   (if typed then K all_tac else rule [@{thm instance_empty} RS @{thm iffD1}]) THEN'
   simp_tac (put_simpset HOL_basic_ss ctxt addsimps @{thms owned_values_def mixed_values_def}) THEN'
-  rule [@{thm domain_entry} OF [prep]] THEN'
+  rule [entry OF [prep]] THEN'
   full_simp_tac input THEN'
   (REPEAT_DETERM o eresolve_tac ctxt @{thms exE conjE}) THEN'
   (TRY o hyp_subst_tac ctxt) THEN'
@@ -191,6 +191,8 @@ fun enter typed prep shapes ctxt =
   simp_tac layout THEN' (REPEAT_DETERM o bind) THEN' rule @{thms tv_list_nil} THEN'
   simp_tac layout
  end
+val enter = enter_with @{thm domain_entry}
+
 fun prove mode exits typed prep equations links shapes ctxt =
  let
    val rule = resolve_tac ctxt
