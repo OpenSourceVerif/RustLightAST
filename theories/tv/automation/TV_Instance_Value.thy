@@ -102,17 +102,26 @@ lemmas aligned_open = aligned_value_def[THEN iffD2]
 ML \<open>
 structure TV_Instance_Value =
 struct
+val split_products = Attrib.setup_config_bool \<^binding>\<open>tv_split_products\<close> (K true)
+
 (* A variable needs one unfolding. Every nested tuple contributes one
    more. Counting the tuple patterns of the body is a safe upper bound
-   for this fragment. The proof must show the test for all larger fuel. *)
-fun pattern_bound ctxt prep =
+   for this fragment. Dereferencing the outer shared reference takes a
+   further step. The proof must show the test for all larger fuel. *)
+fun pattern_bound shared ctxt prep =
  let
    fun succ t = HOLogic.mk_Suc t
    val d = Term.fold_aterms (fn Const (s,_) => if s = @{const_name PTuple} then succ else I
-                                | _ => I) (Thm.concl_of prep) (succ HOLogic.zero)
+                                | _ => I) (Thm.concl_of prep) (succ (if shared then succ HOLogic.zero else HOLogic.zero))
  in Drule.infer_instantiate ctxt [(("d",0), Thm.cterm_of ctxt d)] end
 
-fun walk mode prep equations links ctxt =
+(* Introduce product components before the first source rewrite. This
+   exposes constructor patterns without new equations for the source. *)
+fun decompose ctxt = if Config.get ctxt split_products then
+      simp_tac (put_simpset HOL_basic_ss ctxt addsimps @{thms split_paired_all})
+    else K all_tac
+
+fun body mode prep equations links {shared,extra,loads} ctxt =
  let
   val rule = resolve_tac ctxt
   fun solved ss = SOLVED' (simp_tac ss THEN_ALL_NEW rule @{thms refl})
@@ -122,26 +131,28 @@ fun walk mode prep equations links ctxt =
   val paired = case mode of TV_Forward.Pair => true | TV_Forward.Target => false
   val source = if paired then layout addsimps
     (equations @ @{thms case_prod_beta prod.case fst_conv snd_conv}) else layout
-  val calc = ctxt addsimps
+  val calc = ctxt addsimps extra addsimps
     @{thms parameter_memory_def nth_append read_place_def read_or_move_def
       move_place_def bind_v_def pure_v_def emit_def index_value_def positional_def checked_index_def
       at_index_def dispatch_idx commit_bindings_def list_update_append alloc_slot_def end_let_def
       cleanup_scope_def let_temps_def cleanup_from_def retire_from_def Let_def}
   val side = solved calc
   val ownership = solved (calc addsimps links delsimps @{thms builtin_copy.simps})
-  val begin_call = rule [@{thm pure_entry} OF [prep]] THEN'
+  val begin_call =
     rule @{thms resource_normal_body} THEN' solved layout THEN' simp_tac layout THEN'
     (REPEAT_DETERM o (rule @{thms resource_var} THEN' solved ctxt)) THEN'
     rule @{thms tv_list_nil} THEN' simp_tac source
-  val bound = pattern_bound ctxt prep
+  val bound = pattern_bound shared ctxt prep
   fun plan theorem = rule [bound theorem] THEN' solved (calc delsimps @{thms ctor_for_mono}) THEN'
     rule @{thms reaches_const} THEN' side
   val hit = plan @{thm dispatch_hit_from}
   val bind = plan @{thm bind_pattern_from}
   val tag = rule @{thms tv_match_arm tv_let_pattern} THEN' rule @{thms typeof_expr.simps}
   val place = rule @{thms tv_place_var tv_place_rvalue} THEN' side
-  val clone = rule @{thms tv_clone_var_exact[unfolded SYM_CLONE_def zero_ast_index_def]} THEN'
-    side THEN' side THEN' rule @{thms same_clone} THEN'
+  val local_clone = rule @{thms tv_clone_var_exact[unfolded SYM_CLONE_def zero_ast_index_def]} THEN'
+    side THEN' side
+  val ref_clone = rule loads THEN' side THEN' side THEN' side
+  val clone = (local_clone ORELSE' ref_clone) THEN' rule @{thms same_clone} THEN'
     SOLVED' (REPEAT_ALL_NEW (rule @{thms same_tuple_clone same_ctor_clone same_fields_clone same_nil_clone same_bit_clone}))
   val copy = rule @{thms tv_var_copy} THEN' side THEN' (side ORELSE' ownership) THEN' side
   val move = rule @{thms tv_var_move} THEN' side THEN' ownership THEN' side
@@ -152,8 +163,13 @@ fun walk mode prep equations links ctxt =
   val proceed = rule @{thms conjI} THEN' side
   val step = FIRST' [compare,proceed,structural,rule @{thms tv_block} THEN' simp_tac layout,tag,place,clone,copy,move,hit,bind,alloc]
   val close = solved (calc addsimps (equations @
-    @{thms case_prod_beta product_encode_def quiet_def retire_suffix numeral_eq_Suc release_field}))
+    @{thms case_prod_beta quiet_def retire_suffix numeral_eq_Suc release_field} @
+    (if shared then [] else @{thms product_encode_def})))
  in begin_call THEN' (REPEAT_DETERM o step) THEN' (TRY o close) end
+
+fun walk mode prep equations links ctxt =
+  resolve_tac ctxt [@{thm pure_entry} OF [prep]] THEN' decompose ctxt THEN'
+  body mode prep equations links {shared=false,extra=[],loads=[]} ctxt
 
 fun prove mode prep equations ctxt = walk mode prep equations [] ctxt
 end

@@ -32,19 +32,30 @@ open TV_Forward
 fun facts ctxt name = Proof_Context.get_thms ctxt name handle ERROR _ => []
 fun equations ctxt source =
  (case facts ctxt (source ^ ".simps") of [] => facts ctxt (source ^ "_def") | ths => ths)
+val codec_range = Attrib.setup_config_bool \<^binding>\<open>tv_codec_range\<close> (K true)
 fun prove_cover constraints ctxt goal =
  let
   val c = conclusion goal
   val scope = at 0 c
-  val rules = @{thms scalar_src scalar_tgt case_src case_tgt pure_source pure_target
+  val rules = @{thms scalar_src scalar_tgt case_src case_tgt pure_source pure_target shared_source shared_target
     callback_source callback_target peano_layout.chain_src peano_layout.chain_tgt
     codec_one codec_product codec_bool family_step bit_last}
   val ds = case Term.head_of scope of Const(n,_) => facts ctxt (n ^ "_def") | _ => []
+  (* A fixed multi-argument scope may spell out the encoded list and its
+     range instead of using one_value. Prove their equality at that exact
+     scope, with no restriction on arity or the bracketing of products. *)
+  fun codec context = SUBGOAL (fn (g,i) =>
+    if Config.get context codec_range andalso head (conclusion g) = "codec" then
+      SELECT_GOAL (Clasimp.auto_tac (context addsimps
+        @{thms codec_def codec_bool[unfolded codec_def]
+          product_value_def product_encode_def one_value_def one_encode_def})) i
+    else no_tac)
   fun solve context =
     let val rule = resolve_tac context
         val simp = context addsimps (@{thms scalar_calls_def image_iff} @ ds)
         fun eq i = (REPEAT_DETERM (rule @{thms ext} i) THEN Clasimp.auto_tac simp)
-    in (REPEAT_DETERM (rule (rules @ constraints) 1) THEN TRY (eq 1)) end
+    in REPEAT_DETERM (rule (rules @ constraints) 1) THEN
+       TRY (SOLVED' (codec context) 1) THEN TRY (eq 1) end
  in Goal.prove ctxt [] [] goal (fn {context,...} => solve context) end
 fun validate source goal src tgt prep =
  let

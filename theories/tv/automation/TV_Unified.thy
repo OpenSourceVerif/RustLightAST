@@ -73,6 +73,9 @@ fun prove mode pack (facts as {prep,equations,links,shapes,...}:facts) ctxt = SU
    else if typed andalso TV_Forward.head (TV_Forward.at 4 c) = "callback_spec"
    then (if Config.get ctxt exits then TV_Callback.prove prep equations ctxt
          else resolve_tac ctxt [@{thm callback_entry} OF [prep]]) i
+   else if typed andalso TV_Forward.head spec = "shared_values" then
+     (if Config.get ctxt exits then TV_Domain_Entry.shared mode prep equations ctxt
+      else resolve_tac ctxt [@{thm shared_entry} OF [prep]]) i
    else if typed then values i
    else if TV_Forward.head c = "fn_refinement" andalso
            TV_Forward.head (TV_Forward.at 3 c) = "pure_values"

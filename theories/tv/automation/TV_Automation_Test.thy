@@ -4,6 +4,27 @@ imports TV_Cases TV_Preserve TV_Box_Result TV_Derive_Link TV_Fixed "RustLight_TV
   TV_Match_Dispatch TV_Inline TV_Shape_Witness TV_Shape_Domain TV_Borrow_Wrapper
 begin
 
+section \<open>Product domains and shared pure values\<close>
+
+ML \<open>
+local
+  val ctxt = @{context}
+  val check = TV_Task.prove_cover [] ctxt
+  val pair = @{prop "source_covered (value_scope (\<lambda>vs. \<exists>v w.
+      vs=[v,w] \<and> bool_value v \<and> bool_value w))
+    (pure_values (\<lambda>vs. \<exists>v w. vs=[v,w] \<and> bool_value v \<and> bool_value w)
+      (\<lambda>p. [VBool (fst p),VBool (snd p)]) VBool)"}
+  val borrowed = @{prop "target_covered (shared_scope (product_value bool_value bool_value))
+    (shared_values (product_value bool_value bool_value) (product_encode VBool VBool) VBool)"}
+  val incomplete = @{prop "target_covered (shared_scope bool_value)
+    (shared_values bool_value (\<lambda>_::bool. VBool False) VBool)"}
+in
+  val _ = TV_Certificate.symbolic (map check [pair,borrowed] @
+    @{thms shared_source shared_target shared_entry quiet_shared clone_shared_var})
+  val _ = if can check incomplete then error "accepted a partial encoding" else ()
+end
+\<close>
+
 section \<open>Nested dispatch and retired temporaries\<close>
 
 lemmas dispatch_nested = dispatch_hit_from[where d="Suc (Suc (Suc (Suc 0)))", unfolded add_Suc add_0]
