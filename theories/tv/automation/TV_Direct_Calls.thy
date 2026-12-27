@@ -68,8 +68,12 @@ fun pass active th ctxt =
      val call=rule @{thms resource_call} THEN' link THEN' rule @{thms borrow_item_path} THEN' link
      val solve=SOLVED' (simp_tac (ctxt addsimps @{thms read_place_def nth_append parameter_memory_def
         bind_v_def emit_def pure_v_def Let_def shared_copy}) THEN_ALL_NEW rule @{thms refl})
-     val load=simp_tac (put_simpset HOL_basic_ss ctxt addsimps @{thms parameter_memory_def}) THEN'
+     (* The specialized clone step needs one unambiguous Peano layout.
+        Other arguments can still use the generic copy or call rules. *)
+     val load=case TV_Heap_Exit.layouts ctxt of
+       [_] => simp_tac (put_simpset HOL_basic_ss ctxt addsimps @{thms parameter_memory_def}) THEN'
          TV_Heap_Exit.action [] ctxt
+     | _ => K no_tac
      val copy=rule @{thms tv_var_copy} THEN' solve THEN' solve THEN' solve
      val done=rule @{thms tv_list_nil} THEN'
        simp_tac (put_simpset HOL_basic_ss ctxt addsimps @{thms rval.case eval_call_def[symmetric]})

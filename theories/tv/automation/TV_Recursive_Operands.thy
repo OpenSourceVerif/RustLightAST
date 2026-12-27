@@ -238,7 +238,7 @@ fun advance pats ctxt =
     val live = maps (fn r => derive r prems)
        (Named_Theorems.get context \<^named_theorems>\<open>tv_entry_intact\<close>)
     val reads = derive @{thm project_more} (derive @{thm dispatch_read_append} prems)
-    val separate = maps TV_Match_Dispatch.pieces (filter (fn th => Thm.nprems_of th = 0) prems)
+    val separate = map (Simplifier.simplify (put_simpset HOL_basic_ss context addsimps @{thms Un_empty_right Un_empty_left})) (maps TV_Match_Dispatch.pieces (filter (fn th => Thm.nprems_of th = 0) prems))
     val apart = derive @{thm other_cell} separate @ derive @{thm other_cell} (derive @{thm exit_disjoint_sym} separate)
     val ss = (context delsimps @{thms builtin_copy.simps}) addsimps (apart @ reads @ links @ live @
       filter (fn th => Thm.nprems_of th = 0) prems @

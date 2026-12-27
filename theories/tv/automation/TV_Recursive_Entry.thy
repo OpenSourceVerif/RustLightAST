@@ -79,6 +79,15 @@ proof -
   by (simp only: fn_spec.select_convs simp_thms, blast intro: run)
 qed
 
+lemma separated_roots:
+ "insert (heap_root i) F \<inter> insert (heap_root j) G = {} \<Longrightarrow> heap_root i \<notin> G"
+ "insert (heap_root i) F \<inter> insert (heap_root j) G = {} \<Longrightarrow> heap_root j \<notin> F"
+ by blast+
+lemma before_end: "i < length xs \<Longrightarrow> at_nat (xs@ys) i = at_nat xs i"
+  by (simp add: nth_append)
+
+named_theorems tv_entry_admit "Representation implies membership in the public call domain"
+
 ML \<open>
 structure TV_Recursive_Entry =
 struct
@@ -163,7 +172,7 @@ fun operand links ctxt =
   fun evaluate ({context,prems,...}:Subgoal.focus) =
    let
     val live = combine (Named_Theorems.get context \<^named_theorems>\<open>tv_entry_intact\<close>) prems
-    val calc = (context delsimps @{thms builtin_copy.simps}) addsimps (links @ live @
+    val calc = (context delsimps @{thms builtin_copy.simps}) addsimps (links @ live @ filter (fn h => Thm.nprems_of h=0) prems @
         @{thms read_place_def nth_append bind_v_def emit_def pure_v_def shared_copy})
     val rule = resolve_tac context
     val solve = SOLVED' (simp_tac calc THEN_ALL_NEW rule @{thms refl})
@@ -181,7 +190,8 @@ fun clone_frame packed shapes ctxt =
     val cycles = combine (combine (combine @{thms peano_layout.no_cycle} layouts) prems) prems
     val frames = combine (combine @{thms copy_in_frame} packed) prems @
                  combine (combine @{thms clone_in_frame} laws) prems
-    val apart = combine @{thms outside_update} (cycles @ prems)
+    val disj=map (Simplifier.simplify (put_simpset HOL_basic_ss context addsimps @{thms Un_empty_right Un_empty_left})) prems
+    val apart = combine @{thms outside_update} (cycles @ prems @ combine @{thms separated_roots} disj)
     val cost = (context delsimps @{thms at_nat.simps}) addsimps apart
    in (resolve_tac context frames THEN' SOLVED' (asm_full_simp_tac cost)) 1 end
  in Subgoal.FOCUS start ctxt end
@@ -211,12 +221,22 @@ fun recur f shapes legal ctxt =
      val slots = combine @{thms shape_stack_iff} shapes @ combine @{thms peano_layout.rep_stack_iff} layouts
      val defs = Named_Theorems.get context \<^named_theorems>\<open>tv_entry_input\<close>
      val facts = filter (fn t => Thm.nprems_of t = 0) prems
-     val ss = (context delsimps @{thms at_nat.simps}) addsimps (slots @ facts @ defs @ legal)
+     val ss = (context delsimps @{thms at_nat.simps}) addsimps
+       (slots @ facts @ defs @ legal @ combine @{thms known_cell} facts @ @{thms before_end})
+
      val rule = resolve_tac context
+     val mems = filter (fn th => case try (HOLogic.dest_eq o conclusion o Thm.prop_of) th of SOME (lhs,_)=>member (op =) ["heap_cells","stack_slots"] (head lhs) | NONE=>false) facts
+     val facts = facts @ map (Simplifier.simplify (context addsimps mems)) facts
      val exact = SOLVED' (simp_tac ss THEN_ALL_NEW (REPEAT_DETERM o rule @{thms exI}) THEN_ALL_NEW rule facts)
      val allowed = rule (combine @{thms allowed_single allowed_read} legal) THEN_ALL_NEW exact
-     val pre = SOLVED' (allowed ORELSE' exact)
-    in (resolve_tac context steps THEN' SOLVED' (simp_tac context) THEN' (TRY o (pre THEN' pre))) 1 end
+     val scope = simp_tac ss THEN_ALL_NEW (REPEAT_DETERM o rule @{thms exI}) THEN_ALL_NEW
+        (rule (Named_Theorems.get context \<^named_theorems>\<open>tv_entry_admit\<close>) THEN' simp_tac ss THEN' rule facts)
+     val pre = SOLVED' (allowed ORELSE' exact ORELSE' scope)
+    val valid = resolve_tac context steps THEN' SOLVED' (simp_tac context) THEN' pre THEN' pre
+     (* Do not commit to a candidate before both pending preconditions
+        have been checked. Keep an explicit residual if none fits. *)
+     val partial = resolve_tac context steps THEN' SOLVED' (simp_tac context)
+    in (valid ORELSE' partial) 1 end
  in Subgoal.FOCUS run ctxt end
 
 fun frontier packed f ({patterns,links,shapes,legal,...}:TV_Unified.facts) ctxt =
@@ -229,7 +249,8 @@ fun frontier packed f ({patterns,links,shapes,legal,...}:TV_Unified.facts) ctxt 
    val rule = resolve_tac ctxt
    val link = SOLVED' (rule links)
    val wrap = rule @{thms ctor_path_call} THEN' link THEN' link THEN' link THEN' link
-   fun children i st = (FIRST' [wrap, rule @{thms tv_box_new}] i) st
+   val fields = rule @{thms ctor_path_args} THEN' link THEN' link THEN' link THEN' link THEN' rule @{thms tv_list_cons}
+   fun children i st = (FIRST' [wrap, fields, rule @{thms tv_box_new}] i) st
    fun post ({context,...}:Subgoal.focus) =
      ((REPEAT_DETERM1 o resolve_tac context @{thms allI}) THEN'
        resolve_tac context @{thms impI} THEN' cases (Named_Theorems.get context \<^named_theorems>\<open>tv_exit_defs\<close>) context
