@@ -66,13 +66,12 @@ fun validate source goal src tgt prep =
       "call mismatch"
  in () end
 
-fun derive ctxt source goal src tgt locale patterns =
+fun derive_with coverage ctxt source goal src tgt locale patterns =
  let
    val prep = Proof_Context.get_thm ctxt (Long_Name.base_name source ^ "_prepared")
    val _ = validate source goal src tgt prep
    val eqs = equations ctxt source
    val _ = TV_Certificate.require (not (null eqs)) "missing source equations"
-   val constraints = if locale="" then [] else facts ctxt (locale^".peano_layout_axioms")
    val data:TV_Unified.facts = {prep=prep,locale=locale,patterns=patterns,equations=eqs,
         links=[],items=[],api=[],legal=[],laws=[],exact=[],specs=[],shapes=[]}
    val t = Timing.start ()
@@ -80,7 +79,7 @@ fun derive ctxt source goal src tgt locale patterns =
          TV_Unified.prove TV_Forward.Pair false data context 1)
    val elapsed = Timing.result t
    val ctime = Timing.start ()
-   val cov = map (prove_cover constraints ctxt) [src,tgt]
+   val cov = map (coverage ctxt locale) [src,tgt]
    val covered = Timing.result ctime
    val _ = TV_Certificate.symbolic cov
    val _ = TV_Certificate.require (TV_Certificate.same goal proof andalso
@@ -90,6 +89,11 @@ fun derive ctxt source goal src tgt locale patterns =
    val _ = writeln (space_implode "\t" ["BUILT",source,Time.toString (#elapsed elapsed),
             Time.toString (#elapsed covered),string_of_int (length eqs),string_of_int (length patterns)])
  in (prep,prep::patterns,cov,proof) end
+
+fun derive ctxt =
+ let fun cover context locale =
+       prove_cover (if locale="" then [] else facts context (locale^".peano_layout_axioms")) context
+ in derive_with cover ctxt end
 end
 \<close>
 end
