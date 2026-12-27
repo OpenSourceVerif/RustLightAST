@@ -1,5 +1,5 @@
 theory TV_Recursive_Entry
-imports TV_Unified TV_Recursive_Operands
+imports TV_Exact_Copy
 begin
 
 section \<open>Entering a unary recursive call\<close>
@@ -172,14 +172,15 @@ fun operand links ctxt =
    in (clone ORELSE' copy) 1 end
  in Subgoal.FOCUS evaluate ctxt end
 
-fun clone_frame shapes ctxt =
+fun clone_frame packed shapes ctxt =
  let
   fun start ({context,prems,...}:Subgoal.focus) =
    let
     val layouts = TV_Heap_Exit.layouts context
     val laws = shapes @ combine @{thms peano_layout.rep_exclusive} layouts
     val cycles = combine (combine (combine @{thms peano_layout.no_cycle} layouts) prems) prems
-    val frames = combine (combine @{thms clone_in_frame} laws) prems
+    val frames = combine (combine @{thms copy_in_frame} packed) prems @
+                 combine (combine @{thms clone_in_frame} laws) prems
     val apart = combine @{thms outside_update} (cycles @ prems)
     val cost = (context delsimps @{thms at_nat.simps}) addsimps apart
    in (resolve_tac context frames THEN' SOLVED' (asm_full_simp_tac cost)) 1 end
@@ -218,7 +219,7 @@ fun recur f shapes legal ctxt =
     in (resolve_tac context steps THEN' SOLVED' (simp_tac context) THEN' (TRY o (pre THEN' pre))) 1 end
  in Subgoal.FOCUS run ctxt end
 
-fun frontier f ({patterns,links,shapes,legal,...}:TV_Unified.facts) ctxt =
+fun frontier packed f ({patterns,links,shapes,legal,...}:TV_Unified.facts) ctxt =
  let
    val links = maps TV_Match_Dispatch.pieces links
    val defs = patterns
@@ -236,7 +237,7 @@ fun frontier f ({patterns,links,shapes,legal,...}:TV_Unified.facts) ctxt =
    val end_branch = TV_Construct_Exit.finish links ctxt THEN_ALL_NEW (TRY o Subgoal.FOCUS post ctxt)
    val apply_ih = if Config.get ctxt reuse then recur f shapes legal ctxt else K no_tac
    val actual = if Config.get ctxt transfer then
-        operand links ctxt THEN' (TRY o clone_frame shapes ctxt) else K no_tac
+        operand links ctxt THEN' (TRY o clone_frame packed shapes ctxt) else K no_tac
    val invoke = rule @{thms item_operands instance_operands} THEN' link THEN'
         rule @{thms singleton_operand} THEN' (TRY o (actual THEN' (TRY o apply_ih)))
    (* Splitting an unrelated conditional in the postcondition can hide
@@ -251,7 +252,7 @@ fun frontier f ({patterns,links,shapes,legal,...}:TV_Unified.facts) ctxt =
    (TRY o (TV_Match_Dispatch.dispatch links ctxt THEN' (TRY o (TV_Match_Dispatch.commit links ctxt THEN' (end_branch ORELSE' advance)))))
  end
 
-fun tactic (data:TV_Unified.facts) ctxt = SUBGOAL (fn (g,i) =>
+fun tactic_with packed (data:TV_Unified.facts) ctxt = SUBGOAL (fn (g,i) =>
  let
   val {prep,equations,shapes,...}=data
   val c = conclusion g
@@ -267,8 +268,10 @@ fun tactic (data:TV_Unified.facts) ctxt = SUBGOAL (fn (g,i) =>
   val ordinary = if typed then K no_tac else resolve_tac ctxt [@{thm size_induct_entry} OF [prep]] THEN'
       FIRST' (map (fn th => TV_Resource_Entry.bind (th,known) ctxt) inputs)
   val begin_step = if typed then TV_Domain_Entry.enter_with @{thm typed_size_entry} typed prep shapes ctxt else ordinary
- in if recurse then (begin_step THEN' match ctxt THEN' cases equations ctxt THEN_ALL_NEW frontier f data ctxt) i else no_tac end
+ in if recurse then (begin_step THEN' match ctxt THEN' cases equations ctxt THEN_ALL_NEW frontier packed f data ctxt) i else no_tac end
  handle Match => no_tac | TERM _ => no_tac | Subscript => no_tac)
+
+fun tactic data ctxt = tactic_with [] data ctxt
 end
 \<close>
 
