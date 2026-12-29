@@ -103,29 +103,35 @@ def receipt(target, key, reason, deps=None, reusable=True):
                 dependencies=deps or {}, reusable=reusable)
 
 
-def prepare(run, cache):
-    if execute(run / "sessions.log", ["isabelle", "build", "-b", "-j1", *SESSIONS,
-                                      "-o", "quick_and_dirty=false", "RustLight_TV_Direct"],
-               timeout=2400):
+def prepare(run, cache, pair=None, translations_only=False):
+    checker_build = ["isabelle", "build", "-b", "-j1", *SESSIONS,
+                     "-o", "quick_and_dirty=false", "RustLight_TV_Direct"]
+    if not translations_only and execute(run / "sessions.log", checker_build, timeout=2400):
         raise RuntimeError("Isabelle build failed, see sessions.log")
-    heaps, ml = output("isabelle", "getenv", "-b", "ISABELLE_HEAPS", "ML_IDENTIFIER").splitlines()
-    heaps = Path(heaps) / ml
+    if not translations_only:
+        heaps, ml = output("isabelle", "getenv", "-b", "ISABELLE_HEAPS", "ML_IDENTIFIER").splitlines()
+        heaps = Path(heaps) / ml
+    gen, opt = (pair.gen, pair.opt) if pair else (GEN, OPT)
+    config = pair.prepare(run, cache, CARGO, execute, output, sha) if pair else None
     target = cache / "optimizer"
     if execute(run / "optimizer.log", [*CARGO, "build", "--offline", "--locked",
-                                       "--bin", "cargo-opt", "--target-dir", target], cwd=OPT):
+                                       *(["--release"] if pair else []),
+                                       "--bin", "cargo-opt", "--target-dir", target], cwd=opt):
         raise RuntimeError("Optimizer build failed, see optimizer.log")
-    optimizer = target / "debug/cargo-opt"
+    optimizer = target / ("release" if pair else "debug") / "cargo-opt"
     tools = dict(isabelle=output("isabelle", "version"), rustc=output("rustc", "+1.94.0", "-vV"),
-                 cargo=output(*CARGO, "-V"), generator=sha(heaps / "Rust"),
+                 cargo=output(*CARGO, "-V"), generator=sha(pair.heap if pair else heaps / "Rust"),
                  collector=sha(HERE / "Export.ML"), optimizer=sha(optimizer),
                  checker=sha(HERE / "Check.thy"), driver=sha(Path(__file__)),
-                 heaps={p.name: sha(p) for p in heaps.glob("RustLight*")
+                 heaps={} if translations_only else {p.name: sha(p) for p in heaps.glob("RustLight*")
                         if p.name in ("RustLight_Syntax", "RustLight_Semantics", "RustLight_TV",
                                       "RustLight_TV_Rel", "RustLight_TV_Direct")})
+    if pair:
+        tools["paired"] = config
     tools["repositories"] = {str(p.relative_to(WORK)): {
         "head": output("git", "-C", p, "rev-parse", "HEAD"),
         "status": output("git", "-C", p, "status", "--porcelain")}
-        for p in (GEN, OPT.parent, OPT.parents[1] / "RustLightAST", AST)}
+        for p in (gen, opt.parent, opt.parents[1] / "RustLightAST", AST)}
     write(run / "tools.json", tools)
     return tools, optimizer
 
@@ -142,9 +148,11 @@ def dependencies(target):
     return deps, reusable
 
 
-def stage1(source, run, cache, tools, previous):
+def stage1(source, run, cache, tools, previous, pair=None):
     start = time.monotonic()
     inputs = {k: tools[k] for k in ("isabelle", "rustc", "cargo", "collector", "generator")}
+    if pair:
+        inputs["stage1"] = pair.lock["stage1"]
     key = identity([str(source), sha(source), inputs])
     target = run / "stage1"
     index = cache / ("s1-" + key + ".json")
@@ -153,7 +161,11 @@ def stage1(source, run, cache, tools, previous):
         target.mkdir()
         env = dict(TV_OUT=str(target), TV_THEORY=str(source.with_suffix("")),
                    TV_COLLECT=str(HERE / "Export.ML"))
-        if execute(run / "export.log", ["isabelle", "process", "-l", "Rust", *SESSIONS,
+        if pair:
+            env.update(pair.s1env)
+        sessions = ["-d", pair.gen] if pair else SESSIONS
+        isabelle = pair.isabelle if pair else "isabelle"
+        if execute(run / "export.log", [isabelle, "process", "-l", "Rust", *sessions,
                                        *OPTIONS, "-e", COLLECT], env=env):
             raise RuntimeError("Stage 1 failed, see export.log")
     if not (target / "entries.tsv").exists():
@@ -196,18 +208,20 @@ def inventory(run, source, info):
     return groups
 
 
-def stage2(run, cache, previous, prefix, s1, optimizer, flags):
+def stage2(run, cache, previous, prefix, s1, optimizer, flags, pair=None, config=None):
     start = time.monotonic()
     source = run / "stage1" / prefix
     root = run / "stage2" / prefix
     root.mkdir(parents=True)
     target = root / "pkg"
-    key = identity([s1["key"], s1["dependencies"], prefix, tree(source), sha(optimizer), flags])
+    key = identity([s1["key"], s1["dependencies"], prefix, tree(source), sha(optimizer), flags, config])
     index = cache / ("s2-" + key + ".json")
     prior = previous / "stage2" / prefix / "receipt.json" if previous else index
     reason = reuse(prior, key, target) if s1["cache"] == "hit" else "upstream_rebuilt"
     if reason != "hit":
-        rc = execute(root / "opt.log", [optimizer, source, *flags, "--out-dir", target])
+        rc = execute(root / "opt.log", [optimizer, source, *flags, "--out-dir", target],
+                     env=pair.s2env if pair else None,
+                     timeout=pair.lock["optimizer_timeout_seconds"] if pair else 600)
         if rc or not (target / "Cargo.toml").is_file():
             return None
     info = receipt(target, key, reason)
@@ -217,7 +231,7 @@ def stage2(run, cache, previous, prefix, s1, optimizer, flags):
     return info
 
 
-def check_package(run, cache, prefix, stage, entries, translation):
+def check_package(run, cache, prefix, stage, entries, translation, pair=None, translations_only=False):
     folder = run / "checks" / prefix / str(stage)
     folder.mkdir(parents=True)
     package = folder / "pkg"
@@ -230,19 +244,22 @@ def check_package(run, cache, prefix, stage, entries, translation):
     shutil.copytree(src, package)
     digest = identity(tree(package))
     base.update(package_sha256=digest, cache=translation["cache"])
-    lock = GEN / "scripts/isabelle-exported.Cargo.lock"
-    if execute(folder / "lock.log", [sys.executable, GEN / "scripts/ensure-cargo-lock.py",
+    gen = pair.gen if pair else GEN
+    lock = gen / "scripts/isabelle-exported.Cargo.lock"
+    if execute(folder / "lock.log", [sys.executable, gen / "scripts/ensure-cargo-lock.py",
                                      package / "Cargo.toml", lock],
                env={"CARGO_NET_OFFLINE": "true", "CARGO": " ".join(CARGO)}):
         return base | dict(reason="lock_unavailable")
     base["lock_sha256"] = sha(package / "Cargo.lock")
     build = [*CARGO, "build", "--offline", "--locked", "--lib", "--target-dir",
              cache / "build" / digest, "--manifest-path", package / "Cargo.toml"]
-    if execute(folder / "build.log", build):
+    if execute(folder / "build.log", build, timeout=pair.lock["cargo_build_timeout_seconds"] if pair else 600):
         return base | dict(compilation="failed", reason="build_failed")
     base.update(compilation="built")
     if tree(src / "src") != tree(package / "src") or sha(src / "Cargo.toml") != sha(package / "Cargo.toml"):
         raise RuntimeError("Build changed the inputs")
+    if translations_only:
+        return base | dict(reason="compiled")
     rows = ["\t".join(e["candidate"]) for e in entries]
     (folder / "entries.tsv").write_text("".join(r + "\n" for r in rows))
     shutil.copyfile(HERE / "Check.thy", folder / "Check.thy")
@@ -268,10 +285,16 @@ def run_checks(args, run):
     if source.suffix != ".thy":
         raise ValueError("Expected a .thy file")
     previous = args.from_run.resolve(strict=True) if args.from_run else None
-    tools, optimizer = prepare(run, cache)
-    s1 = stage1(source, run, cache, tools, previous)
+    pair = None
+    if args.translations_only or args.locked_pair or source.is_relative_to(WORK / "branches/stage1/Isabelle2Rust"):
+        from locked_pair import LockedPair
+        pair = LockedPair(WORK)
+        cache = cache / "locked"
+        cache.mkdir(exist_ok=True)
+    tools, optimizer = prepare(run, cache, pair, args.translations_only)
+    s1 = stage1(source, run, cache, tools, previous, pair)
     groups = inventory(run, source, s1)
-    flags = ["--hol-values", *args.opt_flag]
+    flags = [*(pair.lock["optimizer_flags"] if pair else ["--hol-values"]), *args.opt_flag]
     tasks = []
     jobs = []
     for prefix, entries in groups.items():
@@ -279,7 +302,7 @@ def run_checks(args, run):
             jobs.append((prefix, stage, entries))
             for e in entries:
                 task_id = identity([s1["key"], s1["dependencies"], prefix, e["command"],
-                                    e["constant"], stage, [] if stage == 1 else [tools["optimizer"], flags]])
+                                    e["constant"], stage, [] if stage == 1 else [tools["optimizer"], flags, tools.get("paired")]])
                 tasks.append(e | dict(id=task_id, stage=stage, R="not_run", T="not_run", S="not_run"))
     if len({t["id"] for t in tasks}) != len(tasks):
         raise ValueError("Duplicate task IDs")
@@ -288,8 +311,9 @@ def run_checks(args, run):
 
     def work(job):
         prefix, stage, entries = job
-        translation = s1 if stage == 1 else stage2(run, cache, previous, prefix, s1, optimizer, flags)
-        return check_package(run, cache, prefix, stage, entries, translation)
+        translation = s1 if stage == 1 else stage2(
+            run, cache, previous, prefix, s1, optimizer, flags, pair, tools.get("paired"))
+        return check_package(run, cache, prefix, stage, entries, translation, pair, args.translations_only)
 
     results = []
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
@@ -297,7 +321,8 @@ def run_checks(args, run):
             prefix, stage, entries = job
             paths = result.pop("paths", [None] * len(entries))
             print(prefix, stage, result.get("cache", "-"), result["compilation"], result["static"],
-                  f"paths={paths.count(True)}/{len(entries)}", flush=True)
+                  "paths=not_run" if args.translations_only else f"paths={paths.count(True)}/{len(entries)}",
+                  flush=True)
             for path in paths:
                 task = tasks[len(results)]
                 if (task["prefix"], task["stage"]) != (prefix, stage):
@@ -314,12 +339,15 @@ def run_checks(args, run):
         raise ValueError("Stage 1 or its dependencies changed during validation")
     if len(tasks) != len(results):
         raise ValueError("Incomplete results")
+    if pair:
+        pair.validate()
     write(run / "results.json", results)
     return dict(exports=len(groups), tasks=len(tasks), built=sum(t["compilation"] == "built" for t in results),
                 static_checked=sum(t["static"] == "checked" for t in results),
                 reasons=dict(Counter(t["reason"] for t in results)),
-                paths_found=sum(t["path_found"] is True for t in results), proofs_attempted=0,
-                status="preflight_only")
+                paths_found=None if args.translations_only else sum(t["path_found"] is True for t in results),
+                proofs_attempted=0,
+                status="translations_only" if args.translations_only else "preflight_only")
 
 
 def main():
@@ -331,8 +359,14 @@ def main():
     parser.add_argument("--opt-flag", action="append", default=[],
                         choices=["--keep-unused-copy", "--disable-borrow", "--disable-copy"])
     parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("--locked-pair", action="store_true", help="use the workspace-pinned Stage 1 and Stage 2")
+    parser.add_argument("--translations-only", action="store_true", help="build both pinned translations and stop before static checks")
     parser.add_argument("--preflight", action="store_true", help="require only the static checks")
     args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("--jobs must be positive")
+    if args.translations_only and args.preflight:
+        parser.error("choose one check level")
     args.runs.mkdir(parents=True, exist_ok=True)
     run = Path(tempfile.mkdtemp(prefix="tv-verify.", dir=args.runs.resolve()))
     print(run, flush=True)
@@ -342,10 +376,12 @@ def main():
     write(run / "invocation.json", dict(argv=sys.argv, cwd=str(Path.cwd()), user_home=os.getenv("USER_HOME")))
     try:
         summary = run_checks(args, run)
-    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
+    except (OSError, KeyError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
         summary = dict(status="failed", error=str(error))
     write(run / "summary.json", summary)
     print(json.dumps(summary))
+    if summary["status"] == "translations_only":
+        return int(summary["built"] != summary["tasks"])
     if summary["status"] == "failed" or summary["paths_found"] != summary["tasks"]:
         return 1
     # Fail closed until all three original obligations have an audited checker.

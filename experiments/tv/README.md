@@ -16,9 +16,34 @@ path to be present. **The `verify` target exits with an error while the proof
 phase is pending.** The driver marks R, T and S as `not_run` and records zero
 proof attempts. No LLM or saved proof is involved.
 
+## Pinned translation experiments
+
+Use the two independent refactoring checkouts from the workspace lock.
+
+```sh
+../scripts/tv-toolchain
+make translations path=../branches/stage1/Isabelle2Rust/test/unit/terms/Variables_Test.thy
+```
+
+`translations` builds the two Rust libraries and stops before RustLight checks.
+The input selects its own adapter. Read the imported theories and inspect the
+generated types. For example, Rust_Base_Setup in the pinned Stage 1 uses
+wrapped BigInt for naturals. The previous release used a structural type.
+
+The driver checks both checkouts and adjacent ASTs against `workspace.json`
+before and after the run. It installs the Stage 1 read-only Code_Target hook
+in a private Isabelle2025 copy and builds isolated heaps under the cache.
+The optimizer uses the Stage 2 release build, the locked timeout and an
+invocation-local rustfmt wrapper. The lock, wrapper and tool digests enter
+the cache key. See `tools.json` and each package's command receipts.
+
+For preflight and verification, a theory under branches/stage1/Isabelle2Rust
+selects this pair automatically. To use the pinned generator on another
+theory, set `TV_FLAGS="--locked-pair"`. Static checks keep the original TV heap.
+
 ## Inputs and outputs
 
-The driver uses Isabelle2025, Python 3.11 or later, GNU timeout, offline Cargo
+The original adjacent-checkout mode uses Isabelle2025, Python 3.11 or later, GNU timeout, offline Cargo
 with Rust 1.94.0, the adjacent Isabelle2Rust generator, and the optimizer under
 `branches/stage2/Isabelle2Rust` with its adjacent AST. The optimizer runs with
 `--hol-values`. The input's imported setup selects the adapter. Run one theory
