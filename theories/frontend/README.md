@@ -8,8 +8,8 @@ The parser separates types, expressions and items. It shares
 [printer](printer/Printer.thy).
 
 [Rust_Import](import/Rust_Import.thy) loads the ML implementation of
-`rust_import`. [Frontend_Test](tests/Frontend_Test.thy) exercises the command
-on a [sample crate](tests/fixtures/import_crate/). Both use paths relative to
+`rust_import`. [Frontend_Test](../../tests/isabelle/syntax/Frontend_Test.thy) exercises the command
+on a [sample crate](../../tests/fixtures/import_crate/). Both use paths relative to
 the theory that loads the file.
 
 ## Round-trip proofs

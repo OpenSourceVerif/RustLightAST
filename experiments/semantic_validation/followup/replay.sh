@@ -21,8 +21,8 @@ cp "$here"/{measure.py,alloc.rs} exp/
 cp "$h"/gen/* "$repo"/theories/frontend/export/*.thy gen/
 export USER_HOME="$PWD/iso" TKROOT="$PWD" PYTHONDONTWRITEBYTECODE=1
 args=(-d "$source_tree" -d "$repo/theories" -o quick_and_dirty=false -o threads=6)
-isabelle build -b "${args[@]}" RustLight_TV >build.log 2>&1
-isabelle build_log -v RustLight_TV | grep 'TV proof checks passed:' >audit.txt
+isabelle build -b "${args[@]}" RustLight_TV_Tests >build.log 2>&1
+isabelle build_log -v RustLight_TV_Tests | grep 'TV proof checks passed:' >audit.txt
 isabelle process -l HOL -T Recursion_Control >prefix/proof.log 2>&1
 for dir in stockenv originals; do
     (cd "$dir" && isabelle process -l RustLight_Semantics "${args[@]}" -T Inspect >inspect.log 2>&1)

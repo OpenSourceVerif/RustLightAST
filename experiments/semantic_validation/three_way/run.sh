@@ -36,8 +36,8 @@ args=(-o quick_and_dirty=false -o threads=6 -d "$stage1" -d "$repo/theories")
         git -C "$d" status --short --branch
     done
 } > versions.txt
-isabelle build -b "${args[@]}" RustLight_TV >checkprops.log 2>&1
-isabelle build_log -v RustLight_TV | grep -F 'TV proof checks passed:' >proof-audit.txt
+isabelle build -b "${args[@]}" RustLight_TV_Tests >checkprops.log 2>&1
+isabelle build_log -v RustLight_TV_Tests | grep -F 'TV proof checks passed:' >proof-audit.txt
 isabelle build -e "${args[@]}" -D gen >export.log 2>&1
 cp driver.rs generated/export1/src/main.rs
 cp "$here/validation.lock" generated/export1/Cargo.lock

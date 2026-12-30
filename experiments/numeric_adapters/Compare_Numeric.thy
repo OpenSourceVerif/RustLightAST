@@ -1,5 +1,5 @@
 theory Compare_Numeric
-  imports RustLight_TV_Numeric.TV_Numeric_Test "RustLight_Semantics.RL_Diff_Export"
+  imports RustLight_TV_Numeric.TV_Numeric_Expr "RustLight_Semantics.RL_Diff_Export"
 begin
 
 text \<open>Differential observations only. The four composites exercise actual

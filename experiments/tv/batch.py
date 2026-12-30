@@ -7,7 +7,9 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-from verify import HERE, OPTIONS, SESSIONS, WORK, execute, identity, sha, tree, write
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[1] / "tools/tv"))
+from verify import OPTIONS, SESSIONS, WORK, execute, identity, sha, tree, write
 
 
 def packages(args):

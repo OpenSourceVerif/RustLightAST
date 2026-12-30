@@ -12,15 +12,15 @@
 | [expressions](expressions/) | 构造子、积、绑定、模式与守卫的求值 |
 | [resources](resources/) | 复制、分配、返回与清理 |
 | [recursion](recursion/) | 递归调用、覆盖与多次调用的效果 |
-| [tests](tests/) | [回归理论](tests/TV_Automation_Test.thy)与[Rust 输入](tests/sample/) |
+| [tests](../../../tests/isabelle/automation/) | [回归理论](../../../tests/isabelle/automation/TV_Automation_Test.thy)与[Rust 输入](../../../tests/fixtures/automation/) |
 
-在工作区加载环境后构建会话。
+按[环境要求](../../../docs/EXPORT.md)准备相邻仓库，在 RustLightAST 根目录构建自动化与关系型 WP 的回归会话。
 
 ~~~bash
-isabelle build -b -d Isabelle2Rust -d RustLightAST/theories -o threads=4 RustLight_TV_Automation RustLight_TV_RWP
+isabelle build -b -d ../Isabelle2Rust -d theories -o threads=4 RustLight_TV_Automation_Tests RustLight_TV_RWP_Tests
 ~~~
 
-[TV_Automation_Test](tests/TV_Automation_Test.thy) 使用独立 Rust 样例，覆盖泛型递归枚举、缺失分支报告和同目标的两种证明方向。方法都生成 Isabelle 证明。
+[TV_Automation_Test](../../../tests/isabelle/automation/TV_Automation_Test.thy) 使用独立 Rust 样例，覆盖泛型递归枚举、缺失分支报告和同目标的两种证明方向。方法都生成 Isabelle 证明。
 
 ## 从数据类型到资源定理
 
@@ -45,7 +45,7 @@ isabelle build -b -d Isabelle2Rust -d RustLightAST/theories -o threads=4 RustLig
 [TV_Preserve](methods/TV_Preserve.thy) 从显式供应的局部事实出发，按登记顺序应用已证的 Horn 规则。推导至多三轮，最多保存 96 条不同的事实，单次方法限时 120 秒。作为种子的事实必须是没有未实例化项变量的 HOL 命题。带前提或仍含项变元的候选不会进入事实表。方法可以化简和空集求交的条件，其他分离前提需要已有证据。它检查输入规则与事实的 oracle，并保留 Isabelle 的推导。调用方仍需审计完整入口。
 
 - `tv_carry rules : facts` 用原有或新推导的事实关闭当前目标。
-- `tv_follow call that : rules : facts` 按顺序实例化带有 obtains 结论的调用规则，回溯选择与当前目标相符的实参，再用当前的 that 处理返回事实。带全称 fuel 参数的返回前提可作为规则使用。参见 [两次堆扩展后的调用](tests/TV_Automation_Test.thy)。
+- `tv_follow call that : rules : facts` 按顺序实例化带有 obtains 结论的调用规则，回溯选择与当前目标相符的实参，再用当前的 that 处理返回事实。带全称 fuel 参数的返回前提可作为规则使用。参见 [两次堆扩展后的调用](../../../tests/isabelle/automation/TV_Automation_Test.thy)。
 - `FRAME` 记录候选断言和轮次，`FRAME_USED` 记录最终选用的调用前提，`FRAME_RESULT` 记录完成状态、用时和规则名。组合出的匿名规则名可能显示为 unknown。失败时 `FRAME_OPEN` 保留原始义务。将配置 `tv_preserve_enabled` 设为 false 后，方法只使用直接给出的事实，可用于同目标对照。
 
 调用契约、归纳分支、前序执行效果与可用规则仍需调用方提供。推导不会生成新递归不变量。
@@ -69,9 +69,9 @@ fixed_fwd、fixed_wp 先匹配 scalar_entry，再按顺序匹配 scalar_call 和
 
 * 对 `fn_refinement` 使用 `apply (resource_entry prep)`。对 `validates_entry` 使用 `apply (resource_entry prep cover)`。两者都只做入口等价变换，随后可直接使用已有执行引理。
 * `apply (resource_bind input_def intact_facts)` 继续走正常结束的充分规则。输入定义须能展开出实参列表和表示证据。方法逐个检查变量形参对应值的完整性，并按原顺序更新内存和局部变量表。提前返回仍需在上一层处理。
-* 按接口注册 `[tv_entry_input]` 和 `[tv_entry_intact]`。只有旧目标 `validates_entry` 还需要 `[tv_entry_cover]`。`apply (resource_start prep)` 组合这两步并对块内第一条语句或尾表达式应用规则。首项为 `ECall` 时另传静态事实 `item_callee ge f` 或其否定。构造器路径也可能出现在调用位置。保留所有后继目标，不能把该方法成功等同于完成翻译验证。[装箱测试](tests/TV_Resource_Entry_Test.thy) 给出含栈清理和堆效果的完整例子。
+* 按接口注册 `[tv_entry_input]` 和 `[tv_entry_intact]`。只有旧目标 `validates_entry` 还需要 `[tv_entry_cover]`。`apply (resource_start prep)` 组合这两步并对块内第一条语句或尾表达式应用规则。首项为 `ECall` 时另传静态事实 `item_callee ge f` 或其否定。构造器路径也可能出现在调用位置。保留所有后继目标，不能把该方法成功等同于完成翻译验证。[装箱测试](../../../tests/isabelle/automation/TV_Resource_Entry_Test.thy) 给出含栈清理和堆效果的完整例子。
 
-[TV_Reuse](methods/TV_Reuse.thy) 为结构化证明提供三个局部方法。用 `[tv_keep_rules]` 注册表示保持或副条件引理，用 `[tv_call_rules]` 注册调用规则。已有的局部假设也可进入候选集。`by tv_rec` 先匹配 obtain 的结果，再回溯求出调用前提。`by tv_invoke` 处理有前提的直接调用，`by tv_keep` 关闭局部资源目标。默认限制为三层、2048 次候选尝试和 10 秒。设 `tv_reuse_enabled = false` 可单独停用保持规则和空交集规则，局部事实和调用选择仍然可用。见[正负测试](tests/TV_Reuse_Test.thy)。
+[TV_Reuse](methods/TV_Reuse.thy) 为结构化证明提供三个局部方法。用 `[tv_keep_rules]` 注册表示保持或副条件引理，用 `[tv_call_rules]` 注册调用规则。已有的局部假设也可进入候选集。`by tv_rec` 先匹配 obtain 的结果，再回溯求出调用前提。`by tv_invoke` 处理有前提的直接调用，`by tv_keep` 关闭局部资源目标。默认限制为三层、2048 次候选尝试和 10 秒。设 `tv_reuse_enabled = false` 可单独停用保持规则和空交集规则，局部事实和调用选择仍然可用。见[正负测试](../../../tests/isabelle/automation/TV_Reuse_Test.thy)。
 
 两组方法均不依赖 WP。具体程序的链接事实、接口和归纳证明仍须另行建立。
 

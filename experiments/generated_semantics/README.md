@@ -12,7 +12,7 @@ optimizer=/absolute/path/to/target/release/cargo-opt
 here="$ast/experiments/generated_semantics"
 validation="$ast/experiments/semantic_validation"
 python3 "$here/corpus.py" "$translator" "$optimizer"
-isabelle build -b -o quick_and_dirty=false -d "$translator" -d "$ast/theories" RustLight_TV
+isabelle build -b -o quick_and_dirty=false -d "$translator" -d "$ast/theories" RustLight_TV_Tests
 cp "$here/Inspect.thy" "$here/Compare_Library.thy" .
 isabelle process -l RustLight_Semantics -o quick_and_dirty=false -d "$translator" -d "$ast/theories" -T Inspect
 python3 "$here/summarize.py" .

@@ -8,7 +8,7 @@ experiments/semantic_validation/run.sh /path/to/new-output [generated-crates]
 ```
 
 Without a corpus the suite uses standalone fixtures and the existing
-`diff_test/cases.rs`. The optional corpus contains both `<module>_stage1/src`
+`differential/evaluation/cases.rs`. The optional corpus contains both `<module>_stage1/src`
 and `<module>_stage2/src` for each of the six Base Setup modules listed in
 `prepare.py`. The runner copies them and adds nullary entry points to the copies.
 Use only trusted inputs since the harness compiles and runs the Rust programs.

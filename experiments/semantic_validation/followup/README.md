@@ -17,7 +17,7 @@ RustLightAST/experiments/semantic_validation/followup/replay.sh \
 ```
 
 The archive contains only frozen test inputs and reference tables. The replay
-builds RustLight_TV, checks the independent recursion fragment, reruns Inspect
+builds RustLight_TV_Tests, checks the independent recursion fragment, reruns Inspect
 on both sets of companion crates, checks the exact function items with rustc,
 exports validate_closed, builds its runtime, executes all batches and checks
 the join. The original diagnostic table and the stack-only measurement are

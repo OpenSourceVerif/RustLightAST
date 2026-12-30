@@ -36,7 +36,7 @@ def boolean(d):
     return wrap({k: ("bool", v) for k, v in d.items()})
 
 
-add("old", (here.parent / "diff_test/cases.rs").read_text())
+add("old", (here.parent / "differential/evaluation/cases.rs").read_text())
 add("grid", signed_boundaries())
 for n in ["scope_cases", "core", "data", "flow", "ownership", "specialization"]:
     add(n, (fixtures / (n + ".rs")).read_text())
