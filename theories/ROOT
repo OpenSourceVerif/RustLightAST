@@ -107,3 +107,12 @@ session RustLight_TV_Library in "tv/library" = RustLight_TV_Numeric +
 session RustLight_TV_Library_Tests (RustLight_Tests) in "../tests/isabelle/library" = RustLight_TV_Library +
   options [timeout = 600, quick_and_dirty = false]
   theories TV_Library_Test
+
+session RustLight_TV_Engine in "tv/engine" = RustLight_TV_Library +
+  options [timeout = 600, quick_and_dirty = false]
+  sessions RustLight_TV_Automation
+  theories TV_Engine
+
+session RustLight_TV_Engine_Tests (RustLight_Tests) in "../tests/isabelle/engine" = RustLight_TV_Engine +
+  options [timeout = 600, quick_and_dirty = false]
+  theories TV_Engine_Test

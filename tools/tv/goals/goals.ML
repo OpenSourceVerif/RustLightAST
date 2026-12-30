@@ -20,13 +20,13 @@ fun digest t = SHA1.rep (SHA1.digest t)
 fun rows p = map (space_explode "\t") (File.read_lines p)
 fun one p = the_single (rows p)
 fun output p fields = File.append p (space_implode "\t" fields ^ "\n")
-fun path ns = HOLogic.mk_list @{typ string} (map HOLogic.mk_string (space_explode "::" ns))
+val path = TV_Family.path
 val shapeT = @{typ shape}
 val argsT = @{typ p4_args}
 val shapes = HOLogic.mk_list shapeT
 fun ctor ge name tag fields = @{term p4_ctor} $ ge $ path name $ HOLogic.mk_string tag $ shapes fields
 fun exact v = @{term p4_exact} $ v
-fun wrap ge name w = ctor ge name (List.last (space_explode "::" name)) [w]
+fun wrap ge name w = ctor ge name (List.last (TV_Family.segments name)) [w]
 fun int_of T x =
   if T = @{typ nat} then @{term "int :: nat => int"} $ x
   else if T = @{typ int} then x

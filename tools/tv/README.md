@@ -3,7 +3,8 @@
 For paired corpus runs, see the [P4 obligation generator](goals/).
 It consumes the release ledger and P3 handoff independently of these Make targets.
 The [library audit and replay](library/) reads its existing archives, checks
-declaration constraints and tests the entry rules on both translations.
+declaration constraints and tests the entry rules on both translations. The [deterministic engine](engine/)
+checks real call paths, composes symbolic proofs and exports unresolved premises.
 
 Run the [Makefile](../../Makefile) from the RustLightAST checkout after
 loading the workspace environment. Only load trusted Isabelle theories.

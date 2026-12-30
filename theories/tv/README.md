@@ -13,6 +13,7 @@
 | [rules](rules/) | 函数调用、内存写入、所有权转移与清理 |
 | [peano](peano/) | 从自然数表示到后继函数的完整示例 |
 | [library](library/) | 两类原始接口的公共定理、适用前提与[回放工具](../../tools/tv/library/) |
+| [engine](engine/) | 真实入口检查、前向组合、资源断言、调用契约与[证书重放](../../tools/tv/engine/) |
 | [tests](../../tests/isabelle/tv/) | 回归用例、[Rust 输入](../../tests/fixtures/tv/)和[证明依赖审计](../../tests/isabelle/tv/TV_Audit.thy) |
 
 [会话配置](../ROOT)还列出[关系判断](rel/)、[直接证明](direct/)、[证明自动化](automation/)、[覆盖检查](coverage/)、[数值推理](numeric/)和[关系型最弱前置条件](rwp/)。

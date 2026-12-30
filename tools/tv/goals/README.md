@@ -40,6 +40,10 @@ python3 -B "$g/generate.py" "$release" links targets named hol source goals --jo
 python3 -B "$g/audit.py" "$release" targets named hol goals audit --holds "$holds"
 ```
 
+Qualified Rust names are split into path components before lookup. The
+last component identifies a method or wrapper constructor. Rebuild older
+archives with this generator before running the [proof engine](../engine/).
+
 Use `--only RECORD ...` on the generation command to debug a subset in a
 fresh output directory. The audit requires the full set. To independently
 reproduce a run, repeat every command in a new directory and compare all

@@ -1,7 +1,7 @@
 # Isabelle regressions
 
 [Session definitions](../../theories/ROOT) keep the production theories
-independent of test fixtures. To run all seven test sessions, follow the
+independent of test fixtures. To run all eight test sessions, follow the
 [build instructions](../../theories/README.md#run-the-regression-sessions).
 To run just one, replace `-g RustLight_Tests` with its session name.
 
@@ -13,6 +13,7 @@ To run just one, replace `-g RustLight_Tests` with its session name.
 | `RustLight_TV_Automation_Tests` | Direct proofs, proof automation and coverage | [TV_Forward_Test](automation/TV_Forward_Test.thy), [TV_Automation_Test](automation/TV_Automation_Test.thy), [TV_Coverage_Test](automation/TV_Coverage_Test.thy) |
 | `RustLight_TV_Numeric_Tests` | Numeric adapter boundaries and invalid inputs | [TV_Numeric_Test](numeric/TV_Numeric_Test.thy) |
 | `RustLight_TV_RWP_Tests` | Relational verification condition generation | [TV_Rel_VCG_Test](rwp/TV_Rel_VCG_Test.thy) |
+| `RustLight_TV_Engine_Tests` | Qualified paths, oracle boundaries, source and target coverage, missing callees | [TV_Engine_Test](engine/TV_Engine_Test.thy) |
 | `RustLight_TV_Library_Tests` | [Registered rules](library/audit.ML), sort constraints, witnesses and negative cases | [TV_Library_Test](library/TV_Library_Test.thy) |
 
 The [Rust fixtures](../fixtures/) are shared inputs. The elaboration tests also

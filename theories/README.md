@@ -35,10 +35,11 @@ isabelle build -b -d ../Isabelle2Rust -d theories RustLight_Subtraction_Check
 | `RustLight_TV_Automation`, `RustLight_TV_Coverage` | [Proof automation](tv/automation/) and [coverage rules](tv/coverage/) |
 | `RustLight_TV_Numeric`, `RustLight_TV_RWP` | [Numeric operations](tv/numeric/) and [relational weakest preconditions](tv/rwp/) |
 | `RustLight_TV_Library` | [Reusable rules for refinement, coverage and resource effects](tv/library/) |
+| `RustLight_TV_Engine` | [Forward composition, checked links and residual goals](tv/engine/) |
 
 ## Run the regression sessions
 
-Core sessions contain the reusable theories. The [seven regression sessions](../tests/isabelle/)
+Core sessions contain the reusable theories. The [eight regression sessions](../tests/isabelle/)
 use the same [ROOT](ROOT) and belong to the `RustLight_Tests` group. With the
 paired backend and RustLightOA test fixtures available, run the following
 from the repository root.

@@ -101,6 +101,13 @@ qed
 
 ML \<open>
 local
+  val _ = if TV_Family.path "M::N::run" aconv @{term "[''M'',''N'',''run'']"}
+      andalso TV_Goals.wrap @{term "g :: genv"} "M::N" @{term "D :: shape"} aconv
+        @{term "p4_ctor g [''M'',''N''] ''N'' [D]"}
+      andalso #3 (TV_Family.method @{term "g :: genv"} "M::Tr::run" @{term TyBool}) aconv
+        @{term "p4_method_call g (p4_path g [''M'',''Tr'']) TyBool (p4_symbol g ''run'')"}
+      andalso not (exists (can TV_Family.path) ["","M:N","M::","::M","M::::N"])
+    then () else error "Qualified path was flattened or a broken name was accepted"
   val tau = @{term "tau :: ty"}
   val rep = @{term "rel :: nat => shape"}
   val model = @{term "model :: ty => (nat => shape) => bool"} $ tau $ rep

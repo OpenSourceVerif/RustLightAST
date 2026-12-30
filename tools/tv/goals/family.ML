@@ -8,13 +8,19 @@ val argsT = @{typ p4_args}
 val boolT = HOLogic.boolT
 val callT = @{typ "nat => rval list => rval action"}
 fun specT A B = Term.typ_subst_atomic [(@{typ "'a"},A),(@{typ "'b"},B)] @{typ "('a,'b) fn_spec"}
-fun path ns = HOLogic.mk_list @{typ string} (map HOLogic.mk_string (space_explode "::" ns))
+(* space_explode takes one character. A Rust path is a list of symbols,
+   and the method or constructor name is a separate final component. *)
+fun segments ns =
+  let val names = String.tokens (fn c => c = #":") ns
+  in if not (null names) andalso space_implode "::" names = ns then names
+     else error ("Invalid qualified Rust path " ^ quote ns) end
+fun path ns = HOLogic.mk_list @{typ string} (map HOLogic.mk_string (segments ns))
 fun tylist us = HOLogic.mk_list tyT us
 fun ands [] = @{term True}
   | ands terms = foldr1 HOLogic.mk_conj terms
 fun method ge target t =
   let
-    val (tr,n) = split_last (space_explode "::" target)
+    val (tr,n) = split_last (segments target)
     val p = @{term p4_path} $ ge $ path (space_implode "::" tr)
     val sym = @{term p4_symbol} $ ge $ HOLogic.mk_string n
   in (@{term p4_admit_method} $ ge $ p $ t $ sym,
