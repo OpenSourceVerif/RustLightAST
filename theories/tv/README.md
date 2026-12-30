@@ -4,7 +4,7 @@
 
 ## 从求值到正常执行
 
-[RL_Store](../semantics/RL_Store.thy) 用 `Action` 包装内存变换函数。`run (Action f) s = f s`，讲义把 `run a s` 简写成 `a(s)`。例如 `run (eval_call k ge p vs) s` 给出指定 fuel 下的结果和终态，结果可以是超时。
+[RL_Store](../semantics/memory/RL_Store.thy) 用 `Action` 包装内存变换函数。`run (Action f) s = f s`，讲义把 `run a s` 简写成 `a(s)`。例如 `run (eval_call k ge p vs) s` 给出指定 fuel 下的结果和终态，结果可以是超时。
 
 [TV_Refine](TV_Refine.thy) 的 `exec A s v t` 对应正常执行判断 `⟨A, s⟩ ⇓ (v, t)`。它要求存在阈值 N，使得每个 k ≥ N 都满足 `run (A k) s = (ResVal v, t)`。`exec_bind` 组合两个正常执行判断。`reaches A s Q` 进一步要求存在满足 `Q v t` 的正常结果。
 
@@ -53,8 +53,8 @@
 | 3.8b | 捕获闭包与共享调用 | 完整 | [TV_Composition](TV_Composition.thy) 的 `comp_many`，两阶段实际样例见 `generated_comp` | 限 RustLight 的 Fn 调用路径。符号组合实例使用布尔参数，并要求回调保持堆和调用者栈。 |
 | 3.9a | 读写、投影、局部保持、移动、分配与克隆 | 完整 | [TV_Write](TV_Write.thy) 的 `project_other`、`write_effect`、`frame_disjoint_write`，以及 [TV_Refine](TV_Refine.thy) 的 `moved_box_contents`、`box_new_footprint` | `writes_only` 保持所有原先可读且不重叠的位置。移动内容须证明它不依赖失效的外层根及其子位置。 |
 | 3.9b | 资源转移与生命周期效果 | 完整 | [TV_Transfer](TV_Transfer.thy)、[TV_Effects](TV_Effects.thy)、[TV_Interface](TV_Interface.thy) | 适用于这里的资源断言和内建清理语义。用户自定义析构不在模型内。 |
-| 4.1–4.2 | 正常调用返回时的栈槽失效 | 完整 | [RL_Stack_Props](../semantics/RL_Stack_Props.thy) 的 `new_slots_dead`、[TV_Mem_Props](TV_Mem_Props.thy) 的 `eval_call_keeps_dead`、[TV_Place_Rel](TV_Place_Rel.thy) 的 `represented_after_call` 和 `no_local_reference` | 调用者的旧栈槽保留执行后的内容。新栈槽标为 `StackDead`。块和临时量的更早失效时机见下一行。 |
-| 4.3–5 | 作用域、资源与执行语义 | 部分 | 正式会话沿用 [RL_Store](../semantics/RL_Store.thy) 与 [RL_Semantics](../semantics/RL_Semantics.thy) | 已覆盖块作用域、临时量、Rc 强引用和普通清理。已建模 panic 展开期间的清理。用户自定义析构和分配失败仍在范围外。 |
+| 4.1–4.2 | 正常调用返回时的栈槽失效 | 完整 | [RL_Stack_Props](../semantics/proofs/RL_Stack_Props.thy) 的 `new_slots_dead`、[TV_Mem_Props](TV_Mem_Props.thy) 的 `eval_call_keeps_dead`、[TV_Place_Rel](TV_Place_Rel.thy) 的 `represented_after_call` 和 `no_local_reference` | 调用者的旧栈槽保留执行后的内容。新栈槽标为 `StackDead`。块和临时量的更早失效时机见下一行。 |
+| 4.3–5 | 作用域、资源与执行语义 | 部分 | 正式会话沿用 [RL_Store](../semantics/memory/RL_Store.thy) 与 [RL_Semantics](../semantics/RL_Semantics.thy) | 已覆盖块作用域、临时量、Rc 强引用和普通清理。已建模 panic 展开期间的清理。用户自定义析构和分配失败仍在范围外。 |
 | 6 | 组合式规则及正反验收 | 部分 | [直接结论](TV_Contract_Test.thy)、[错误程序](TV_Mutant_Test.thy)、[递归与溢出](TV_Recursive_Test.thy) | 已覆盖本文使用的语句和调用。规则集对完整 Rust 或未来的新构造没有完备性证明。 |
 | 7 | LLM 与 Isabelle 分工 | 部分 | [TV_Audit](TV_Audit.thy) 检查证明依赖，`tv_shape`、`action_structure` 与 `validate_by_spec` 承担确定性检查 | 已经能接收人工或模型提出的辅助引理。自动确定公共边界、批量产生任务和调用模型的协议尚待设计。 |
 
@@ -62,15 +62,15 @@
 
 ## 存储的访问条件
 
-[RL_Store](../semantics/RL_Store.thy) 区分地址层的 `allocated`、`live` 与位置层的 `readable`、`writable`。可写性只规定底层存储能否更新，不代替 rustc 的借用检查。无效根更新返回 `None`，无效位置写入产生 `ResStuck` 并保留原内存。
+[RL_Store](../semantics/memory/RL_Store.thy) 区分地址层的 `allocated`、`live` 与位置层的 `readable`、`writable`。可写性只规定底层存储能否更新，不代替 rustc 的借用检查。无效根更新返回 `None`，无效位置写入产生 `ResStuck` 并保留原内存。
 
-[RL_Stack_Props](../semantics/RL_Stack_Props.thy) 中的 `readable_iff`、`writable_iff` 分别刻画读写动作何时成功。[TV_Write](TV_Write.thy) 中的 `write_effect` 要求位置可写、新值完整，允许重新初始化已移出的字段。读改写还要读到旧值。[TV_Write_Test](TV_Write_Test.thy) 用 `read_write_iff` 和 `place_calls_iff` 刻画可变参数的调用范围。`rc_not_mutable` 排除对 Rc 内容的普通写入。
+[RL_Stack_Props](../semantics/proofs/RL_Stack_Props.thy) 中的 `readable_iff`、`writable_iff` 分别刻画读写动作何时成功。[TV_Write](TV_Write.thy) 中的 `write_effect` 要求位置可写、新值完整，允许重新初始化已移出的字段。读改写还要读到旧值。[TV_Write_Test](TV_Write_Test.thy) 用 `read_write_iff` 和 `place_calls_iff` 刻画可变参数的调用范围。`rc_not_mutable` 排除对 Rc 内容的普通写入。
 
 `memory` 只包含 `stack_slots` 与 `heap_cells`。`StackValue v`、`BoxValue v` 分别保存栈值和独占堆值。`RcValue n v` 将强引用数与共享值保存在同一单元。`clone_frame` 允许追加分配和增加正的强引用数，保持已有单元的种类与内容。`heap_agrees_on` 要求指定单元完全相同，包括计数。`agrees_on` 要求指定位置的读结果与共享属性相同。
 
 ## 正常返回时的存储与证明
 
-[RL_Store](../semantics/RL_Store.thy) 中，`StackMoved` 和 `BoxMoved` 允许重新初始化。`StackDead` 和 `HeapDead` 的根及任意字段都不能读取、写入或移出。分配只在表尾追加，失效的编号永不复用。`mem_extends` 和 `valid_stack` 只描述长度和下标范围，可读性由 `observes` 和 `valid_footprint` 描述。
+[RL_Store](../semantics/memory/RL_Store.thy) 中，`StackMoved` 和 `BoxMoved` 允许重新初始化。`StackDead` 和 `HeapDead` 的根及任意字段都不能读取、写入或移出。分配只在表尾追加，失效的编号永不复用。`mem_extends` 和 `valid_stack` 只描述长度和下标范围，可读性由 `observes` 和 `valid_footprint` 描述。
 
 [RL_Basic](../semantics/RL_Basic.thy) 的 `finish_call` 在每层调用前记下栈长 `n`。正常返回时，`cleanup_from n` 逆序清理新槽中仍由本次调用持有的资源，再将新槽标记为 `StackDead`。前 `n` 个槽保留调用中的写回。移入返回值的所有者继续持有堆对象。panic、超时和卡住的终态原样传递。
 

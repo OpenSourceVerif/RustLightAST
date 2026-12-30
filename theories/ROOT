@@ -1,12 +1,14 @@
 session RustLight_Syntax = Rust +
   options [timeout = 600, quick_and_dirty = false]
   sessions "HOL-Library"
-  directories "base" "syntax" "frontend"
+  directories
+    "base" "syntax"
+    "frontend/lexer" "frontend/parser" "frontend/printer" "frontend/import" "frontend/tests"
   theories RL_Syntax_Test Frontend_Test
 
 session RustLight_Semantics in "semantics" = RustLight_Syntax +
   options [timeout = 600, quick_and_dirty = false]
-  directories "../elab"
+  directories "../elab" "memory" "proofs" "tests"
   theories RL_Elab_Print RL_Elab_Test RL_Stack_Props RL_Cleanup_Props RL_Memory_Test RL_Diff_Export RL_Validation RL_Generated_Test
 
 session RustLight_TV in "tv" = RustLight_Semantics +
@@ -60,6 +62,9 @@ session RustLight_Frontend_Split in "frontend/export_split" = RustLight_Export_C
 
 session RustLight_Subtraction_Check in "frontend/parser_correctness" = RustLight_Syntax +
   options [quick_and_dirty = false]
+  directories
+    "tokens" "types" "generics" "patterns" "expressions" "operators"
+    "calls" "control" "statements" "items" "modules" "subtraction"
   theories Subtraction_Correctness Subtraction_Roundtrip
 
 session RustLight_TV_Numeric in "tv/numeric" = RustLight_TV_Direct +

@@ -10,7 +10,7 @@
 
 ## 1. 改理论，给出可检查的例子
 
-从 RustLightAST 的 `rustlight-theories` 创建特性分支。在 [基础类型](theories/base/) 或 [语法定义](theories/syntax/RL_Syntax.thy) 修改 AST，按需更新 [Parser](theories/frontend/Parser.thy)、[Printer](theories/frontend/Printer.thy)、[证明](theories/frontend/parser_correctness/) 和受影响的语义。保持已有功能和模块往返主定理的覆盖范围。
+从 RustLightAST 的 `rustlight-theories` 创建特性分支。在 [基础类型](theories/base/) 或 [语法定义](theories/syntax/RL_Syntax.thy) 修改 AST，按需更新 [Parser](theories/frontend/parser/Parser.thy)、[Printer](theories/frontend/printer/Printer.thy)、[证明](theories/frontend/parser_correctness/) 和受影响的语义。保持已有功能和模块往返主定理的覆盖范围。
 
 在 [tests/frontend.rs](tests/frontend.rs) 增加最小用例。检查输入能解析到预期节点、打印后能再解析，必要时补非法输入。Stage 2 会原样保留无法解析的片段，所以编译成功还要结合节点断言，才能确认 Parser 读懂了新语法。
 
@@ -59,7 +59,7 @@ bootstrap() {
   python3 "$backend/scripts/bootstrap-stage2.py" "$@" \
     --frontend "$ast" --fixtures "$fixtures" --from-theories
 }
-generated=(stage1/src stage1/{Cargo.toml,Cargo.lock,SHA256SUMS,ORIGIN.tsv}
+generated=(bootstrap/seed/src bootstrap/seed/{Cargo.toml,Cargo.lock,SHA256SUMS,ORIGIN.tsv}
            src Cargo.toml Cargo.lock SHA256SUMS)
 guard_outputs() {
   local changes
@@ -83,11 +83,11 @@ test -s "$run/candidate/verified.json"
 r0="$run/candidate/export"
 r1="$run/candidate/O1/RustLightAST"
 cmp "$r0/src/ast.rs" "$r1/src/ast.rs"
-git diff --no-index --stat stage1/src "$r0/src" || test $? -eq 1
+git diff --no-index --stat bootstrap/seed/src "$r0/src" || test $? -eq 1
 git diff --no-index --stat src "$r1/src" || test $? -eq 1
 ~~~
 
-[会话配置](theories/ROOT) 中的 `RustLight_Subtraction_Check` 经 [Subtraction_Correctness](theories/frontend/parser_correctness/Subtraction_Correctness.thy) 导入 [Roundtrip_Module](theories/frontend/parser_correctness/Roundtrip_Module.thy)。它检查 `parser_printer_module_roundtrip`，即成功解析的模块打印后能再解析回相同 AST。Rust 导出和优化由后续测试检查。
+[会话配置](theories/ROOT) 中的 `RustLight_Subtraction_Check` 经 [Subtraction_Correctness](theories/frontend/parser_correctness/subtraction/Subtraction_Correctness.thy) 导入 [Roundtrip_Module](theories/frontend/parser_correctness/modules/Roundtrip_Module.thy)。它检查 `parser_printer_module_roundtrip`，即成功解析的模块打印后能再解析回相同 AST。Rust 导出和优化由后续测试检查。
 
 [自举脚本](https://github.com/OpenSourceVerif/Isabelle2Rust/blob/main/scripts/bootstrap-stage2.py) 会从当前理论生成两份候选源码。检查差异符合预期，尤其确认新节点出现在两份 `ast.rs` 中，查看 `$run/candidate/R0-tests.log` 和 `R1-tests.log` 中的新增测试。用 `rustc` 或 `cargo check` 编译新特性的完整打印样例。若改动涉及语义，另跑对应的 Isabelle 会话，例如 `RustLight_Semantics`、`RustLight_TV`。
 
@@ -95,18 +95,18 @@ git diff --no-index --stat src "$r1/src" || test $? -eq 1
 
 | 候选目录 | 仓库目标 | 用途 |
 |---|---|---|
-| `$run/candidate/export` | `stage1/` | Stage 1 直接导出，保留来源映射 |
+| `$run/candidate/export` | `bootstrap/seed/` | Stage 1 直接导出，保留来源映射 |
 | `$run/candidate/O1/RustLightAST` | 仓库根目录 | Stage 2 优化后的正式前端 |
 
 只复制下列生成文件。保留仓库的测试、工具和理论。若提示已有改动，先核对归属并保留原工作。若生成器移除了文件，逐项核对差异后处理过期的生成文件。
 
 ~~~bash
 guard_outputs
-cp -R "$r0/src" "$r0"/{Cargo.toml,Cargo.lock,SHA256SUMS,ORIGIN.tsv} stage1/
+cp -R "$r0/src" "$r0"/{Cargo.toml,Cargo.lock,SHA256SUMS,ORIGIN.tsv} bootstrap/seed/
 cp -R "$r1/src" "$r1"/{Cargo.toml,Cargo.lock,SHA256SUMS} ./
-(cd stage1 && shasum -a 256 -c SHA256SUMS)
+(cd bootstrap/seed && shasum -a 256 -c SHA256SUMS)
 shasum -a 256 -c SHA256SUMS
-cmp stage1/src/ast.rs src/ast.rs
+cmp bootstrap/seed/src/ast.rs src/ast.rs
 bootstrap "$run/check" 2>&1 | tee "$run/check.log"
 python3 - "$run/check/verified.json" <<'PY'
 import json, sys
