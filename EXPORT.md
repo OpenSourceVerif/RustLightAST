@@ -2,8 +2,11 @@
 
 For changes to the Isabelle theories, use the [AST and parser/printer PR workflow](AST_WORKFLOW.md) to verify your working tree before publishing.
 
-Use RustLightAST/rustlight-theories beside Isabelle2Rust/refactor/stage2
-and RustLightOA/main. The old hand-written RustModule API lives on
+Use RustLightAST/rustlight-theories beside Isabelle2Rust/main and RustLightOA/main.
+The bootstrap was checked with Isabelle2Rust `2f2c1b24` and RustLightOA `cfe14e40`.
+The backend requires Isabelle2025 with the read-only `Code_Target.get_printings`
+interface described in the [backend setup](https://github.com/OpenSourceVerif/Isabelle2Rust/tree/main#1-environment).
+The old hand-written RustModule API lives on
 RustLightAST/main for the baseline optimizer and standalone RustLightOA.
 
 | Path | Purpose |
@@ -15,7 +18,7 @@ RustLightAST/main for the baseline optimizer and standalone RustLightOA.
 
 The root [ast.rs](src/ast.rs) and [seed AST](stage1/src/ast.rs) are identical.
 Change the theories and regenerate both packages together. The bootstrap preserves
-the AST file, module exports, the three raw runtime modules and public function
+the AST file, module exports, the four raw runtime modules and public function
 signatures. The optimized parser, printer and utilities are generated Rust.
 
 Stage 2 runs rustfmt from the pinned Rust 1.94.0 toolchain on each contiguous

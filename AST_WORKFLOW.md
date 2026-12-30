@@ -16,7 +16,7 @@
 
 ## 2. 指定当前工作目录和配套仓库
 
-使用 Isabelle2025、Rust 1.94.0、rustfmt、Python 3 和已缓存的 Cargo 依赖。默认三个仓库相邻。进入**正在修改的 RustLightAST**，配套使用 [Isabelle2Rust 的 refactor/stage2](https://github.com/OpenSourceVerif/Isabelle2Rust/tree/refactor/stage2) 和 [RustLightOA 的 main](https://github.com/OpenSourceVerif/RustLightOA/tree/main)。
+使用 Isabelle2025、Rust 1.94.0、rustfmt、Python 3 和已缓存的 Cargo 依赖。Isabelle2025 需具备后端要求的只读接口 `Code_Target.get_printings`，见[构建说明](EXPORT.md)。默认三个仓库相邻。进入**正在修改的 RustLightAST**，配套使用 [Isabelle2Rust 的 main](https://github.com/OpenSourceVerif/Isabelle2Rust/tree/main) 和 [RustLightOA 的 main](https://github.com/OpenSourceVerif/RustLightOA/tree/main)。
 
 以下准备命令仅适用于 ZJULab 主工作区。其他机器在当前 RustLightAST 根目录执行第 2 节的下一段命令即可。仓库不相邻时先将 `I2R_BACKEND` 和 `OA_FIXTURES` 设为对应的绝对路径。
 
@@ -24,8 +24,11 @@
 cd /data/ljy/Isabelle2Rust-workspace || exit 1
 source ./env.sh || exit 1
 export no_proxy=localhost,127.0.0.1,::1
-export I2R_BACKEND="$PWD/branches/stage2/Isabelle2Rust"
+export I2R_BACKEND="$PWD/branches/main/Isabelle2Rust"
 export OA_FIXTURES="$PWD/RustLightOA/tests/fixtures"
+export ISABELLE="$PWD/cache/tv/locked/Isabelle2025/bin/isabelle"
+test -x "$ISABELLE" || exit 1
+export PATH="$(dirname "$ISABELLE"):$PATH"
 cd RustLightAST || exit 1
 ~~~
 
@@ -86,7 +89,7 @@ git diff --no-index --stat src "$r1/src" || test $? -eq 1
 
 [会话配置](theories/ROOT) 中的 `RustLight_Subtraction_Check` 经 [Subtraction_Correctness](theories/frontend/parser_correctness/Subtraction_Correctness.thy) 导入 [Roundtrip_Module](theories/frontend/parser_correctness/Roundtrip_Module.thy)。它检查 `parser_printer_module_roundtrip`，即成功解析的模块打印后能再解析回相同 AST。Rust 导出和优化由后续测试检查。
 
-[自举脚本](https://github.com/OpenSourceVerif/Isabelle2Rust/blob/refactor/stage2/scripts/bootstrap-stage2.py) 会从当前理论生成两份候选源码。检查差异符合预期，尤其确认新节点出现在两份 `ast.rs` 中，查看 `$run/candidate/R0-tests.log` 和 `R1-tests.log` 中的新增测试。用 `rustc` 或 `cargo check` 编译新特性的完整打印样例。若改动涉及语义，另跑对应的 Isabelle 会话，例如 `RustLight_Semantics`、`RustLight_TV`。
+[自举脚本](https://github.com/OpenSourceVerif/Isabelle2Rust/blob/main/scripts/bootstrap-stage2.py) 会从当前理论生成两份候选源码。检查差异符合预期，尤其确认新节点出现在两份 `ast.rs` 中，查看 `$run/candidate/R0-tests.log` 和 `R1-tests.log` 中的新增测试。用 `rustc` 或 `cargo check` 编译新特性的完整打印样例。若改动涉及语义，另跑对应的 Isabelle 会话，例如 `RustLight_Semantics`、`RustLight_TV`。
 
 ## 4. 更新生成文件并复验
 
