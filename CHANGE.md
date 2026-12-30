@@ -1,5 +1,14 @@
 # RustLight change history
 
+## 2026-12-30 — Organize the theories and bootstrap seed
+
+- Group frontend proofs by syntax and move memory, proof and test modules
+  into separate directories. Keep theory names and session imports stable.
+- Separate TV representations, specifications, rules and tests. Group
+  automation by the task each method performs. See [theories](theories/).
+- Move the direct export to [bootstrap/seed](bootstrap/seed/). Preserve
+  the historical `stage1` path as a relative symlink for existing builds.
+
 ## 2026-12-17 — Format generated Stage 2 sources
 
 - Regenerate the R1 parser, printer, utilities and runtime with the paired
