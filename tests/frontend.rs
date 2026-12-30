@@ -142,3 +142,85 @@ fn unsupported_witnesses_are_not_silently_erased() {
         );
     }
 }
+
+#[test]
+fn numeric_wrapper_attributes_and_anonymous_import() {
+    // Avoid the small libtest thread stack in unoptimized generated parsers.
+    std::thread::Builder::new()
+        .stack_size(64 * 1024 * 1024)
+        .spawn(check_wrapper_syntax)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn check_wrapper_syntax() {
+    use isabelle_exported::ast::{Attr, Derive, FnDecl, Item, UseTree};
+    use std::{fs, process::Command};
+    fn check_nodes(Module::Module(_, mut items): Module) {
+        let Some(Item::IUse(_, UseTree::UPath(_, fmt))) = items.pop() else { panic!("std") };
+        let UseTree::UPath(_, name) = *fmt else { panic!("fmt") };
+        assert!(matches!(*name, UseTree::URename(_, _)));
+
+        let Some(Item::IStruct(mut attrs, ..)) = items.pop() else { panic!("wrapper") };
+        assert!(matches!(attrs.pop(), Some(Attr::ReprTransparent)));
+        let Some(Attr::Derive(mut ds)) = attrs.pop() else { panic!("derive") };
+        assert!(matches!(ds.pop(), Some(Derive::DPartialEq)));
+        assert!(matches!(ds.pop(), Some(Derive::DEq)));
+        assert!(matches!(ds.pop(), Some(Derive::DPartialOrd)));
+        assert!(matches!(ds.pop(), Some(Derive::DOrd)));
+        assert!(ds.pop().is_none() && attrs.pop().is_none());
+
+        let Some(Item::IAttributed(mut attrs, inner)) = items.pop() else { panic!("cfg") };
+        assert!(matches!(attrs.pop(), Some(Attr::CfgTest)));
+        let Item::IMod(_, _, body) = *inner else { panic!("module") };
+        let Opt::Some(mut children) = *body else { panic!("inline module") };
+        let Some(Item::IFn(FnDecl::FnDecl(mut attrs, ..))) = children.pop() else { panic!("test") };
+        assert!(matches!(attrs.pop(), Some(Attr::TestAttr)));
+        assert!(children.pop().is_none() && items.pop().is_none());
+    }
+    let src = br#"
+use std::fmt::Write as _;
+#[repr(transparent)]
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub struct Int(pub(crate) i128);
+#[cfg(test)]
+mod tests { #[test] fn probe() {} }
+"#;
+    let Opt::Some((tab, tree)) = parse_module(initial_symtab(), List::from_source(src))
+        else { panic!("attributes and alias") };
+    check_nodes(tree.clone());
+    let mut printed = print_module(tab.clone(), tree);
+    let Opt::Some((_, again)) = parse_module(tab, printed.clone())
+        else { panic!("reparse attributes and alias") };
+    check_nodes(again);
+    let mut bytes = Vec::new();
+    while let Some(b) = printed.pop() {
+        bytes.push(b);
+    }
+    let text = String::from_utf8(bytes).unwrap();
+    assert!(text.contains("Write as _;"), "{text}");
+    let dir = std::env::temp_dir().join(format!("rustlight-wrapper-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("wrapper.rs"), text).unwrap();
+    let compile = Command::new("rustc")
+        .current_dir(&dir)
+        .args(["--edition=2024", "--test", "wrapper.rs"])
+        .output()
+        .unwrap();
+    assert!(compile.status.success(), "{}", String::from_utf8_lossy(&compile.stderr));
+    let tests = Command::new(dir.join("wrapper")).args(["--list"]).output().unwrap();
+    assert!(tests.status.success());
+    assert!(String::from_utf8_lossy(&tests.stdout).contains("tests::probe: test"));
+    fs::remove_dir_all(dir).unwrap();
+
+    for bad in [
+        "fn _() {}",
+        "use _;",
+        "use name as self;",
+        "#[repr(transparent, C)] struct S(i32);",
+        "#[cfg(test, bogus)] mod tests {}",
+    ] {
+        assert!(matches!(parse_module(initial_symtab(), List::from_source(bad.as_bytes())), Opt::None), "{bad}");
+    }
+}

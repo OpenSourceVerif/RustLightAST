@@ -134,7 +134,7 @@ definition constant_item_tokens where
     ty_sym '':'' # compound_type_tokens t @ ty_sym ''='' # value @ [ty_sym '';'']"
 
 lemma read_constant_item:
-  assumes valid: "list_all attribute_valid attrs" and allows: "list_all is_allow attrs"
+  assumes valid: "list_all attribute_valid attrs" and allows: "list_all is_item_attr attrs"
     and fuel: "length attrs \<le> Suc k"
     and name: "symbol tab s = Some i" and decl: "decl_name s"
     and type: "compound_type_valid tab t" and type_fuel: "2 * weight (compound_type_tokens t) \<le> Suc k"
@@ -271,7 +271,7 @@ definition plain_alias_tokens where
       named_item_tokens attrs v ''type'' s @ bare_generic_header_tokens gs @ where_clause_tokens ws @ ty_sym ''='' # ty @ [ty_sym '';'']"
 
 lemma read_plain_alias:
-  assumes attrs: "list_all attribute_valid attrs" "list_all is_allow attrs"
+  assumes attrs: "list_all attribute_valid attrs" "list_all is_item_attr attrs"
     and enough: "length attrs \<le> Suc k"
     and name: "symbol tab s = Some i" "decl_name s"
     and generics: "list_all (bare_generic_valid tab) gs"
@@ -1692,12 +1692,12 @@ fun item_form_valid where
      \<and> printed_block_valid tab form_body \<and> list_all (parameter_valid tab) ps \<and> list_all (bare_generic_valid tab) gs
      \<and> list_all (where_predicate_valid tab) ws)"
 | "item_form_valid tab (ConstantForm attrs v s i t e) =
-    (list_all attribute_valid attrs \<and> list_all is_allow attrs \<and> item_name_valid tab s i
+    (list_all attribute_valid attrs \<and> list_all is_item_attr attrs \<and> item_name_valid tab s i
      \<and> compound_type_valid tab t \<and> printed_argument_valid tab e)"
 | "item_form_valid tab (AliasForm attrs v s i gs ws t) =
-    (list_all attribute_valid attrs \<and> list_all is_allow attrs \<and> item_name_valid tab s i
+    (list_all attribute_valid attrs \<and> list_all is_item_attr attrs \<and> item_name_valid tab s i
       \<and> list_all (bare_generic_valid tab) gs \<and> list_all (where_predicate_valid tab) ws \<and> compound_type_valid tab t)"
-| "item_form_valid tab (UseForm attrs v t) = (list_all attribute_valid attrs \<and> list_all is_allow attrs \<and> use_valid tab t)"
+| "item_form_valid tab (UseForm attrs v t) = (list_all attribute_valid attrs \<and> list_all is_item_attr attrs \<and> use_valid tab t)"
 | "item_form_valid tab (StructForm attrs v s i gs ws f) =
     (list_all attribute_valid attrs \<and> item_name_valid tab s i \<and> list_all (bare_generic_valid tab) gs \<and> list_all (where_predicate_valid tab) ws \<and> fields_form_valid tab f)"
 | "item_form_valid tab (EnumForm attrs v s i gs ws fs) =
@@ -1768,7 +1768,7 @@ proof (cases form)
     by (simp only: FunctionForm item_form_tokens.simps item_form_ast.simps)
 next
   case (ConstantForm attrs v s i t e)
-  then have attrs: "list_all attribute_valid attrs" "list_all is_allow attrs"
+  then have attrs: "list_all attribute_valid attrs" "list_all is_item_attr attrs"
     and fuel: "length attrs \<le> Suc k" and lookup: "symbol tab s = Some i" and name: "decl_name s"
     and t: "compound_type_valid tab t" and e: "printed_argument_valid tab e"
     using valid enough by (simp_all add: item_name_valid_def)
@@ -1788,7 +1788,7 @@ next
     by (simp only: ConstantForm item_form_tokens.simps item_form_ast.simps)
 next
   case (AliasForm attrs v s i gs ws t)
-  then have attrs: "list_all attribute_valid attrs" "list_all is_allow attrs"
+  then have attrs: "list_all attribute_valid attrs" "list_all is_item_attr attrs"
     and fuel: "length attrs \<le> Suc k" and name: "symbol tab s = Some i" "decl_name s"
     and ty: "compound_type_valid tab t" and gs: "list_all (bare_generic_valid tab) gs"
     and ws: "list_all (where_predicate_valid tab) ws"
@@ -1804,7 +1804,7 @@ next
     by (rule read_plain_alias[OF attrs fuel name gs ws clauses read_compound_type_before_semicolon[OF ty bound] generic_fuel])
 next
   case (UseForm attrs v t)
-  have attrs: "list_all attribute_valid attrs" "list_all is_allow attrs"
+  have attrs: "list_all attribute_valid attrs" "list_all is_item_attr attrs"
     and good: "use_valid tab t" using valid unfolding UseForm by simp_all
   have enough_attrs: "length attrs \<le> Suc k" using enough(1) unfolding UseForm by simp
   have enough_tree: "weight (use_form_tokens t) \<le> Suc k"
@@ -2132,7 +2132,7 @@ lemma read_source_alias_parts:
     "after_token (ty_sym ''='') clause = Some rhs"
     "read_type fuel tab rhs = Some (ty,after)"
     "after_token (ty_sym '';'') after = Some rest"
-    "list_all is_allow expected"
+    "list_all is_item_attr expected"
 proof -
   obtain fuel where n: "n = Suc fuel" using assms by (cases n) auto
   have result: "read_item (Suc fuel) tab tokens = Some (attributed_item expected (IAlias v i gs ws ty),rest)" using assms unfolding n .
@@ -2150,7 +2150,7 @@ proof -
   obtain tag body where tag: "suffix = Atom NameTok tag # body"
     using after_vis by (cases suffix; auto split: lexeme.splits lex_kind.splits)
   note raw = after_vis[simplified tag list.case lexeme.case lex_kind.case Let_def]
-  have supported: "tag = ''type'' \<and> list_all is_allow attrs"
+  have supported: "tag = ''type'' \<and> list_all is_item_attr attrs"
   proof -
     consider (Alias) "tag = ''type''"
       | (Function) "tag = ''fn''"
@@ -2174,7 +2174,7 @@ proof -
     qed (use raw in \<open>auto simp: Option.bind_eq_Some_conv map_option_eq_Some attributed_item_def
              split: if_splits prod.splits option.splits\<close>)
   qed
-  have typename: "tag = ''type''" and allow: "list_all is_allow attrs" using supported by blast+
+  have typename: "tag = ''type''" and allow: "list_all is_item_attr attrs" using supported by blast+
   note alias_result = raw[simplified typename allow]
   obtain named generics clause rhs after where original: "attrs = expected" "tag = ''type''" "vis = v"
     "take_name tab body = Some (i,named)"
@@ -2183,7 +2183,7 @@ proof -
     "after_token (ty_sym ''='') clause = Some rhs"
     "read_type fuel tab rhs = Some (ty,after)"
     "after_token (ty_sym '';'') after = Some rest"
-    "list_all is_allow expected"
+    "list_all is_item_attr expected"
     using alias_result typename allow
     by (auto simp: Option.bind_eq_Some_conv map_option_eq_Some attributed_item_def
         split: if_splits prod.splits)
@@ -2206,7 +2206,7 @@ proof -
     and clause: "read_where fuel tab generics = Some (ws,clause)"
     and equals: "after_token (ty_sym ''='') clause = Some rhs"
     and parsed: "read_type fuel tab rhs = Some (ty,after)"
-    and semi: "after_token (ty_sym '';'') after = Some rest" and allow: "list_all is_allow attrs"
+    and semi: "after_token (ty_sym '';'') after = Some rest" and allow: "list_all is_item_attr attrs"
     by (rule read_source_alias_parts[OF read])
   obtain before where head: "tokens = before @ head" using read_attrs_is_prefix[OF outer] by blast
   have valid_head: "list_all (source_token_valid tab) head" using source unfolding head by (simp add: list_all_append)
@@ -2496,7 +2496,7 @@ private lemma read_source_constant_parts:
     "after_token (ty_sym ''='') after = Some rhs"
     "read_expr (expression_fuel rhs) tab True 0 rhs = Some (e,tail)"
     "after_token (ty_sym '';'') tail = Some rest"
-    "list_all is_allow expected"
+    "list_all is_item_attr expected"
 proof -
   obtain fuel where n: "n = Suc fuel" using assms by (cases n) auto
   have result: "read_item (Suc fuel) tab tokens = Some (attributed_item expected (IConst v i t e),rest)" using assms unfolding n .
@@ -2514,7 +2514,7 @@ proof -
   obtain tag body where tag: "suffix = Atom NameTok tag # body"
     using after_vis by (cases suffix; auto split: lexeme.splits lex_kind.splits)
   note raw = after_vis[simplified tag list.case lexeme.case lex_kind.case Let_def]
-  have supported: "tag = ''const'' \<and> list_all is_allow attrs"
+  have supported: "tag = ''const'' \<and> list_all is_item_attr attrs"
   proof -
     consider (Alias) "tag = ''type''"
       | (Function) "tag = ''fn''"
@@ -2538,7 +2538,7 @@ proof -
     qed (use raw in \<open>auto simp: Option.bind_eq_Some_conv map_option_eq_Some attributed_item_def
              split: if_splits prod.splits option.splits\<close>)
   qed
-  have typename: "tag = ''const''" and allow: "list_all is_allow attrs" using supported by blast+
+  have typename: "tag = ''const''" and allow: "list_all is_item_attr attrs" using supported by blast+
   note const_result = raw[simplified typename allow]
   obtain named ty after rhs tail where original: "attrs = expected" "tag = ''const''" "vis = v"
     "take_name tab body = Some (i,named)"
@@ -2547,7 +2547,7 @@ proof -
     "after_token (ty_sym ''='') after = Some rhs"
     "read_expr (expression_fuel rhs) tab True 0 rhs = Some (e,tail)"
     "after_token (ty_sym '';'') tail = Some rest"
-    "list_all is_allow expected"
+    "list_all is_item_attr expected"
     using const_result typename allow
     by (auto simp: Option.bind_eq_Some_conv map_option_eq_Some attributed_item_def
         split: if_splits prod.splits)
@@ -2575,7 +2575,7 @@ proof -
     and equals: "after_token (ty_sym ''='') after = Some rhs"
     and init: "read_expr (expression_fuel rhs) tab True 0 rhs = Some (e,tail)"
     and semi: "after_token (ty_sym '';'') tail = Some rest"
-    and allowed: "list_all is_allow attrs"
+    and allowed: "list_all is_item_attr attrs"
     by (rule read_source_constant_parts[OF read]; blast)
   obtain s where head: "item_name_valid tab s i" "list_all attribute_valid attrs"
     "printed_token_names_known tab (named_item_tokens attrs v ''const'' s)"

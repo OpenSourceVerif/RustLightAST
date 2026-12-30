@@ -14,9 +14,12 @@ datatype use_form = UseName string sym_id
 definition use_name where
   "use_name tab s i = (printed_identifier s \<and> ty_ident s \<and> symbol tab s = Some i)"
 
+definition alias_symbol where
+  "alias_symbol tab s i = (printed_identifier s \<and> use_alias_name s \<and> symbol tab s = Some i)"
+
 fun use_valid where
   "use_valid tab (UseName s i) = use_name tab s i"
-| "use_valid tab (UseAlias s i a j) = (use_name tab s i \<and> use_name tab a j \<and> decl_name a)"
+| "use_valid tab (UseAlias s i a j) = (use_name tab s i \<and> alias_symbol tab a j)"
 | "use_valid _ UseStar = True"
 | "use_valid tab (UseAbsolute root t) = (symbol tab [] = Some root \<and> use_valid tab t)"
 | "use_valid tab (UseAt s i t) = (use_name tab s i \<and> use_valid tab t)"
@@ -56,8 +59,9 @@ lemma print_use_form:
   using assms
 proof (induction t)
   case (UseAlias s i a j)
-  have names: "use_name tab s i" "use_name tab a j" using UseAlias.prems by simp_all
-  show ?case by (simp only: use_form_ast.simps use_text.simps use_form_text.simps name_print[OF names(1)] name_print[OF names(2)])
+  have name: "use_name tab s i" and alias_text: "name_text tab j = a"
+    using UseAlias.prems printed_name by (auto simp: alias_symbol_def)
+  show ?case by (simp only: use_form_ast.simps use_text.simps use_form_text.simps name_print[OF name] alias_text)
 next
   case (UseGroup ts)
   have group_render: "map (use_text tab \<circ> use_form_ast) ts = map use_form_text ts"
@@ -122,7 +126,7 @@ next
   case (UseAlias s i a j)
   then obtain k where n: "n = Suc k" by (cases n; auto simp: token_name_def)
   have name: "ty_ident s" and lookup: "symbol tab s = Some i" "symbol tab a = Some j"
-    and decl_alias: "decl_name a" using UseAlias.prems by (simp_all add: use_name_def)
+    and decl_alias: "use_alias_name a" using UseAlias.prems by (simp_all add: use_name_def alias_symbol_def)
   show ?case unfolding n use_form_tokens.simps use_form_ast.simps append_Cons append_Nil
     by (subst read_use_tree.simps(2); simp add: lookup name decl_alias ty_sym_def token_name_def del: read_use_tree.simps)
 next
@@ -257,7 +261,7 @@ proof (induction t arbitrary: n c rest a st)
     by (simp only: use_form_steps.simps use_form_text.simps use_form_tokens.simps fuel rev.simps append_Cons append_Nil)
 next
   case (UseAlias name i alias_name j)
-  have names: "printed_identifier name" "printed_identifier alias_name" using UseAlias.prems by (simp_all add: use_name_def)
+  have names: "printed_identifier name" "printed_identifier alias_name" using UseAlias.prems by (simp_all add: use_name_def alias_symbol_def)
   have as_keyword: "printed_identifier ''as''" by (simp add: printed_identifier_def simple_identifier_def lx_name_start_def lx_name_char_def)
   have a_start: "\<not> lx_space (CHR ''a'')" by (simp add: lx_space_def)
   obtain x xs where alias_name: "alias_name = x # xs" and x: "\<not> lx_space x"
@@ -364,7 +368,7 @@ proof (induction t)
 next
   case (UseAlias s i a j)
   have words: "printed_identifier s" "printed_identifier a"
-    using UseAlias.prems by (simp only: use_valid.simps use_name_def; blast)+
+    using UseAlias.prems by (simp only: use_valid.simps use_name_def alias_symbol_def; blast)+
   have "1 \<le> length s" "1 \<le> length a" using valid_word_start[OF words(1)] valid_word_start[OF words(2)] by auto
   then show ?case by (simp only: use_form_steps.simps use_form_text.simps length_append; simp; arith)
 next
@@ -391,7 +395,7 @@ definition use_item_steps where
   "use_item_steps attrs v t = function_prefix_steps attrs v + 3 + use_form_steps t"
 
 lemma read_use_item:
-  assumes attrs: "list_all attribute_valid attrs" "list_all is_allow attrs"
+  assumes attrs: "list_all attribute_valid attrs" "list_all is_item_attr attrs"
      and budget: "length attrs \<le> k" "weight (use_form_tokens t) \<le> k"
      and good: "use_valid tab t"
   shows "read_item (Suc k) tab (use_item_tokens attrs v t @ rest) =
@@ -463,15 +467,25 @@ lemma use_item_fuel:
   unfolding use_item_steps_def use_item_text_def
   by (simp only: length_append; simp; arith)
 
-private lemma read_source_name:
-  assumes "take_name tab ts = Some (i,rest)" and "list_all lexer_identifiers ts"
-  obtains s where "ts = Atom NameTok s # rest" "use_name tab s i" "decl_name s"
+private lemma read_source_alias:
+  assumes "take_use_alias tab ts = Some (i,rest)" and "list_all lexer_identifiers ts"
+  obtains s where "alias_symbol tab s i"
 proof -
-  obtain s where shape: "ts = Atom NameTok s # rest" and printed: "printed_identifier s"
-    and known: "symbol tab s = Some i" and decl: "decl_name s"
-    by (rule read_source_declared_name[OF assms])
-  have "use_name tab s i" using printed known decl by (simp add: use_name_def decl_name_def)
-  then show ?thesis using that[OF shape _ decl] by blast
+  obtain s where shape: "ts = Atom NameTok s # rest"
+    and valid: "use_alias_name s" and known: "symbol tab s = Some i"
+    using assms(1) by (induction tab ts rule: take_use_alias.induct;
+        auto simp: map_option_eq_Some split: if_splits)
+  have printed: "printed_identifier s"
+  proof (cases "s = ''_''")
+    case True
+    then show ?thesis by (simp add: printed_identifier_def simple_identifier_def lx_name_start_def lx_name_char_def lx_digit_def)
+  next
+    case False
+    then have decl: "decl_name s" using valid by (simp add: use_alias_name_def)
+    show ?thesis using assms(2) decl unfolding shape decl_name_def ty_ident_def
+      by (simp only: list_all_simps lexer_identifiers.simps; blast dest: printed_lifetime_prefix)
+  qed
+  show ?thesis using that printed valid known by (auto simp: alias_symbol_def)
 qed
 
 private lemma all_tl:
@@ -598,7 +612,7 @@ next
         (\<lambda>i. if ty_starts (ty_sym ''::'') tail then
              map_option (apfst (UPath i)) (read_use_tree n tab (tl tail))
           else if ty_starts (token_name ''as'') tail then
-             map_option (apfst (URename i)) (take_name tab (tl tail))
+             map_option (apfst (URename i)) (take_use_alias tab (tl tail))
           else Some (UName i,tail)) = Some (u,rest)"
         using Suc.prems(1) unfolding ts Atom NameTok
         by (subst (asm) read_use_tree.simps(2);
@@ -609,7 +623,7 @@ next
       have branch: "(if ty_starts (ty_sym ''::'') tail then
              map_option (apfst (UPath i)) (read_use_tree n tab (tl tail))
           else if ty_starts (token_name ''as'') tail then
-             map_option (apfst (URename i)) (take_name tab (tl tail))
+             map_option (apfst (URename i)) (take_use_alias tab (tl tail))
           else Some (UName i,tail)) = Some (u,rest)"
         using step by (simp only: known Option.bind.simps)
       have lexed_tail: "list_all (source_token_valid tab) (tl tail)" by (rule all_tl[OF tail])
@@ -630,14 +644,14 @@ next
         show ?thesis
         proof (cases "ty_starts (token_name ''as'') tail")
           case True
-          obtain j where read: "take_name tab (tl tail) = Some (j,rest)" and u: "u = URename i j"
+          obtain j where read: "take_use_alias tab (tl tail) = Some (j,rest)" and u: "u = URename i j"
             using branch no_path True by (auto simp: map_option_eq_Some split: prod.splits)
-          obtain alias_name where "use_name tab alias_name j" "decl_name alias_name"
-            by (rule read_source_name[OF read source_tokens_are_lexed[OF lexed_tail]])
+          obtain alias_name where "alias_symbol tab alias_name j"
+            by (rule read_source_alias[OF read source_tokens_are_lexed[OF lexed_tail]])
           moreover have keyword: "symbol tab ''as'' \<noteq> None" by (rule source_has_alias_keyword[OF tail True])
           moreover have name_known: "printed_token_names_known tab [Atom NameTok name]" by (rule names_known_name[OF use_name])
           moreover have alias_known: "printed_token_names_known tab [Atom NameTok alias_name]"
-            by (rule names_known_name[OF calculation(1)])
+            using calculation(1) by (auto simp: alias_symbol_def use_alias_name_def decl_name_def ty_ident_def printed_token_names_known_def)
           ultimately show ?thesis using use_name
             by (intro exI[of _ "UseAlias name i alias_name j"]; simp add: u printed_token_names_known_def token_name_def)
         next
@@ -662,7 +676,7 @@ lemma read_source_use_item_parts:
     "read_vis head = Some (v,Atom NameTok ''use'' # body)"
     "read_use_tree fuel tab body = Some (tree,after)"
     "after_token (ty_sym '';'') after = Some rest"
-    "list_all is_allow expected"
+    "list_all is_item_attr expected"
 proof -
   obtain fuel where n: "n = Suc fuel" using assms by (cases n) auto
   have result: "read_item (Suc fuel) tab tokens = Some (attributed_item expected (IUse v tree),rest)" using assms unfolding n .
@@ -683,7 +697,7 @@ proof -
   obtain after where original: "attrs = expected" "tag = ''use''" "vis = v"
     "read_use_tree fuel tab body = Some (tree, after)"
     "after_token (ty_sym '';'') after = Some rest"
-    "list_all is_allow expected"
+    "list_all is_item_attr expected"
     using raw by (auto simp: Option.bind_eq_Some_conv map_option_eq_Some attributed_item_def
         split: if_splits prod.splits option.splits list.splits lexeme.splits delim.splits;
         metis lexeme_list_front delim.exhaust)
@@ -698,11 +712,11 @@ lemma read_source_use_item_source:
     "source_token_valid tab (Atom NameTok ''use'')" "list_all (source_token_valid tab) rest"
     "printed_token_names_known tab (visibility_tokens v)"
     "list_all attribute_valid expected"
-    "printed_token_names_known tab (outer_attribute_tokens expected)" "list_all is_allow expected"
+    "printed_token_names_known tab (outer_attribute_tokens expected)" "list_all is_item_attr expected"
 proof -
   obtain fuel head body after where n: "n = Suc fuel" and attrs: "read_attrs n tokens = Some (expected,head)"
     and vis: "read_vis head = Some (v,Atom NameTok ''use'' # body)" and read: "read_use_tree fuel tab body = Some (tree,after)"
-    and semi: "after_token (ty_sym '';'') after = Some rest" and allow: "list_all is_allow expected"
+    and semi: "after_token (ty_sym '';'') after = Some rest" and allow: "list_all is_item_attr expected"
     by (rule read_source_use_item_parts[OF read])
   obtain prefix where prefix: "tokens = prefix @ head" using read_attrs_is_prefix[OF attrs] by blast
   obtain vis_prefix where vis_prefix: "head = vis_prefix @ Atom NameTok ''use'' # body"

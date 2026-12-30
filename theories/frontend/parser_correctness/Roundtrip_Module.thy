@@ -23,7 +23,7 @@ definition scope_content where
 
 definition module_head_valid where
   "module_head_valid tab attrs s i =
-     (list_all attribute_valid attrs \<and> list_all is_allow attrs \<and> printed_identifier s
+     (list_all attribute_valid attrs \<and> list_all is_item_attr attrs \<and> printed_identifier s
        \<and> decl_name s \<and> symbol tab s = Some i)"
 
 fun tree_valid where
@@ -193,7 +193,7 @@ next
     by (rule read_printed_impl[OF forms(1) attrs forms(2-5) where_fuel target methods generic_fuel])
 next
   case (ExternalModule attrs v s i)
-  then have attrs: "list_all attribute_valid attrs" "list_all is_allow attrs"
+  then have attrs: "list_all attribute_valid attrs" "list_all is_item_attr attrs"
     and lookup: "symbol tab s = Some i" and name: "decl_name s"
     by (simp_all add: module_head_valid_def)
   have count: "length attrs \<le> k"
@@ -204,7 +204,7 @@ next
   case (InlineModule attrs v s i specs children)
   let ?inner = "module_attribute_tokens specs @ concat (map tree_tokens children)"
   let ?tokens = "nested_module_tokens attrs v s (Some ?inner)"
-  have attrs: "list_all attribute_valid attrs" "list_all is_allow attrs"
+  have attrs: "list_all attribute_valid attrs" "list_all is_item_attr attrs"
     and lookup: "symbol tab s = Some i" and name: "decl_name s"
     and specs: "list_all lint_settings_valid specs"
     and children: "list_all (tree_valid tab) children"
@@ -805,7 +805,7 @@ next
       "printed_token_names_known tab (use_form_tokens form)"
       "source_token_valid tab (Atom NameTok ''use'')" "list_all (source_token_valid tab) rest"
       "printed_token_names_known tab (visibility_tokens v)" "list_all attribute_valid attrs"
-      "printed_token_names_known tab (outer_attribute_tokens attrs)" "list_all is_allow attrs"
+      "printed_token_names_known tab (outer_attribute_tokens attrs)" "list_all is_item_attr attrs"
       by (rule read_source_use_item_source[OF read[unfolded x IUse] source])
     have names: "printed_token_names_known tab (use_item_tokens attrs v form)"
       by (rule source_use_item_names[OF form(4,3,6,8)])
@@ -967,7 +967,7 @@ proof -
     and attrs: "read_attrs n tokens = Some (attrs,head)"
     and vis: "read_vis head = Some (v,Atom NameTok ''mod'' # body)"
     and take: "take_name tab body = Some (i,remaining)"
-    and allow: "list_all is_allow attrs"
+    and allow: "list_all is_item_attr attrs"
     and kids: "(case children of None \<Rightarrow> after_token (ty_sym '';'') remaining = Some rest
        | Some items \<Rightarrow> (\<exists>ts. remaining = Group Curly ts # rest \<and>
                read_module_items fuel (read_item fuel tab) ts = Some items))"

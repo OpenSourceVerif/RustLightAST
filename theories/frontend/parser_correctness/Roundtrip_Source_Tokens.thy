@@ -524,6 +524,11 @@ private lemma suffix_in_tl:
   "tl ts = pre @ rest \<Longrightarrow> \<exists>part. ts = part @ rest"
   by (cases ts; auto)
 
+lemma taken_alias_is_prefix:
+  assumes "take_use_alias tab tokens = Some (i,rest)"
+  shows "\<exists>prefix. tokens = prefix @ rest"
+  using assms by (induction tab tokens rule: take_use_alias.induct; auto simp: map_option_eq_Some split: if_splits)
+
 lemma read_use_tree_is_prefix:
   assumes "read_use_tree n tab tokens = Some (tree,rest)"
   shows "\<exists>prefix. tokens = prefix @ rest"
@@ -540,7 +545,7 @@ next
   have more: "\<exists>prefix. tail = prefix @ rest"
     using Suc.prems unfolding tokens
     by (cases t; auto simp: map_option_eq_Some Option.bind_eq_Some_conv split: if_splits lex_kind.splits delim.splits prod.splits;
-        metis append_Nil recursive suffix_in_tl taken_name_is_prefix)
+        metis append_Nil recursive suffix_in_tl taken_alias_is_prefix)
   show ?case by (rule suffix_in_cons[OF tokens more])
 qed
 

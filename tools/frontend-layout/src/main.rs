@@ -39,6 +39,47 @@ impl<'ast> syn::visit::Visit<'ast> for SetMembers {
         syn::visit::visit_expr_path(self, path);
     }
 }
+// Stage 1 may qualify a type or a call at its point of use. Rebase the
+// module segment after collecting all owners, including later declarations.
+// Visiting Rust paths leaves comments, literals and local names untouched.
+struct QualifiedPaths<'a> {
+    owners: &'a BTreeMap<String, &'static str>,
+    edits: BTreeMap<usize, (usize, &'static str)>,
+}
+
+impl<'ast> syn::visit::Visit<'ast> for QualifiedPaths<'_> {
+    fn visit_path(&mut self, path: &'ast syn::Path) {
+        let segments = &path.segments;
+        if segments.len() >= 3 && segments[0].ident == "crate" {
+            let module = &segments[1].ident;
+            let name = &segments[2].ident;
+            if group(&module.to_string()) != "runtime" {
+                let key = format!("{module}::{name}");
+                let &dest = self
+                    .owners
+                    .get(&key)
+                    .unwrap_or_else(|| panic!("missing owner of {key}"));
+                let pos = module.span().byte_range();
+                self.edits.insert(pos.start, (pos.end, dest));
+            }
+        }
+        syn::visit::visit_path(self, path);
+    }
+}
+
+fn rebase_paths(mut code: String, owners: &BTreeMap<String, &'static str>) -> String {
+    let parsed = syn::parse_file(&code).expect("invalid grouped source");
+    let mut paths = QualifiedPaths {
+        owners,
+        edits: BTreeMap::new(),
+    };
+    syn::visit::Visit::visit_file(&mut paths, &parsed);
+    for (start, (end, dest)) in paths.edits.into_iter().rev() {
+        code.replace_range(start..end, dest);
+    }
+    code
+}
+
 fn main() {
     let mut args = env::args_os().skip(1).map(PathBuf::from);
     let src = args.next().expect("split package").join("src");
@@ -50,7 +91,7 @@ fn main() {
     let mut units = BTreeMap::<&str, Unit>::new();
     let mut owners = BTreeMap::new();
     let mut origin = String::from("source\tstart\tend\tmodule\n");
-    let mut readonly = Vec::new();
+    let mut readonly = BTreeSet::new();
     let root = syn::parse_file(&fs::read_to_string(src.join("lib.rs")).unwrap()).unwrap();
     for module in root.items {
         let Item::Mod(m) = module else {
@@ -68,7 +109,7 @@ fn main() {
             if raw {
                 fs::copy(&path, out.join("runtime").join(path.file_name().unwrap())).unwrap();
                 unit.items.push(format!("pub mod {name};"));
-                readonly.push(name.clone());
+                assert!(readonly.insert(name.clone()), "duplicate raw module {name}");
             } else {
                 assert!(parsed.attrs.is_empty() && !source.contains("@isabelle2rust:"));
                 unit.items
@@ -136,7 +177,15 @@ fn main() {
             units.entry(dest).or_default().items.push(code);
         }
     }
-    assert_eq!(readonly.len(), 3, "review raw module changes");
+    // Keep each runtime implementation byte-for-byte and require review
+    // even when the membership changes without changing the module count.
+    assert_eq!(
+        readonly,
+        ["Bytes", "RustLight_Index", "Rust_Char", "Rust_Numbers"]
+            .map(String::from)
+            .into(),
+        "review raw module changes"
+    );
     for (module, unit) in units {
         let mut uses = BTreeSet::new();
         if module == "util" {
@@ -177,7 +226,7 @@ fn main() {
             uses.into_iter().collect::<Vec<_>>().join("\n"),
             unit.items.join("\n\n")
         );
-        syn::parse_file(&code).expect("invalid grouped source");
+        let code = rebase_paths(code, &owners);
         fs::write(out.join(format!("{module}.rs")), code.trim_start()).unwrap();
     }
     fs::write(out.join("lib.rs"),"pub mod ast;\npub mod util;\npub mod parser;\npub mod printer;\npub mod runtime;\npub use runtime::*;\n").unwrap();
@@ -187,4 +236,39 @@ fn main() {
         dst.join("Cargo.toml"),
     )
     .unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rebase_types_calls_and_patterns_only() {
+        let owners = BTreeMap::from([
+            ("RL_Syntax::Pat".to_owned(), "ast"),
+            ("RL_Syntax::inspect".to_owned(), "util"),
+        ]);
+        let src = r#"// crate::RL_Syntax::Pat
+fn f(x: Option<crate::RL_Syntax::Pat>) {
+    if let Some(crate::RL_Syntax::Pat::PWild) = x {
+        crate::RL_Syntax::inspect("crate::RL_Syntax::Pat", crate::Bytes::List::new());
+    }
+}"#;
+        let expected = r#"// crate::RL_Syntax::Pat
+fn f(x: Option<crate::ast::Pat>) {
+    if let Some(crate::ast::Pat::PWild) = x {
+        crate::util::inspect("crate::RL_Syntax::Pat", crate::Bytes::List::new());
+    }
+}"#;
+        assert_eq!(rebase_paths(src.to_owned(), &owners), expected);
+    }
+
+    #[test]
+    #[should_panic(expected = "missing owner of RL_Syntax::Unknown")]
+    fn reject_unclassified_paths() {
+        rebase_paths(
+            "fn f(x: crate::RL_Syntax::Unknown) {}".into(),
+            &BTreeMap::new(),
+        );
+    }
 }

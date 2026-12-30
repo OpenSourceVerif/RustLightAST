@@ -143,6 +143,9 @@ fun attribute_valid where
 
 fun attribute_body_tokens where
   "attribute_body_tokens Inline = [Atom NameTok ''inline'']"
+| "attribute_body_tokens TestAttr = [Atom NameTok ''test'']"
+| "attribute_body_tokens CfgTest = [Atom NameTok ''cfg'', Group Round [Atom NameTok ''test'']]"
+| "attribute_body_tokens ReprTransparent = [Atom NameTok ''repr'', Group Round [Atom NameTok ''transparent'']]"
 | "attribute_body_tokens (Derive ds) =
     [Atom NameTok ''derive'', Group Round (join_tokens (ty_sym '','') (map (\<lambda>d. [Atom NameTok (derive_text d)]) ds))]"
 | "attribute_body_tokens (Allow (LintSettings paths reason)) =
@@ -423,11 +426,17 @@ qed
 
 private fun attribute_body_text where
   "attribute_body_text Inline = ''inline''"
+| "attribute_body_text TestAttr = ''test''"
+| "attribute_body_text CfgTest = ''cfg'' @ parens ''test''"
+| "attribute_body_text ReprTransparent = ''repr'' @ parens ''transparent''"
 | "attribute_body_text (Derive ds) = ''derive'' @ parens (comma_join (map derive_text ds))"
 | "attribute_body_text (Allow spec) = lint_text spec"
 
 private fun attribute_body_steps where
   "attribute_body_steps Inline = 1"
+| "attribute_body_steps TestAttr = 1"
+| "attribute_body_steps CfgTest = 4"
+| "attribute_body_steps ReprTransparent = 4"
 | "attribute_body_steps (Derive ds) = 3 + comma_list_steps (\<lambda>_. 1) ds"
 | "attribute_body_steps (Allow (LintSettings paths reason)) = 3 + comma_list_steps lint_piece_steps (pieces_of_lint paths reason)"
 
@@ -454,6 +463,13 @@ proof -
   show ?thesis by (rule scan_comma_list[OF pieces])
 qed
 
+private lemma scan_single_attr_argument:
+  assumes "printed_identifier s"
+  shows "lx_scan (1 + n) (s @ CHR '')'' # rest) a st =
+    lx_scan n (CHR '')'' # rest) (rev [Atom NameTok s] @ a) st"
+  using scan_printed_identifier[OF assms, of "CHR '')''" n rest a st]
+  by (simp del: lx_scan.simps)
+
 private lemma scan_attribute_body:
   assumes "attribute_valid attr"
   shows "lx_scan (attribute_body_steps attr + n) (attribute_body_text attr @ CHR '']'' # rest) a st =
@@ -464,6 +480,25 @@ proof (cases attr)
   then show ?thesis
     by (subst lx_scan.simps; simp add: lx_next_def lx_space_def lx_name_start_def lx_name_char_def
       lx_digit_def lx_word_def lx_span_def Let_def spelling_view_def del: lx_scan.simps)
+next
+  case TestAttr
+  then show ?thesis
+    by (subst lx_scan.simps; simp add: lx_next_def lx_space_def lx_name_start_def lx_name_char_def
+      lx_digit_def lx_word_def lx_span_def Let_def spelling_view_def del: lx_scan.simps)
+next
+  case CfgTest
+  have key: "printed_identifier ''cfg''" and arg: "printed_identifier ''test''"
+    by (simp_all add: printed_identifier_def simple_identifier_def lx_name_start_def lx_name_char_def lx_digit_def)
+  show ?thesis unfolding CfgTest
+    using scan_attribute_arguments[OF key scan_single_attr_argument[OF arg], of n "CHR '']'' # rest" a st]
+    by (simp del: lx_scan.simps)
+next
+  case ReprTransparent
+  have key: "printed_identifier ''repr''" and arg: "printed_identifier ''transparent''"
+    by (simp_all add: printed_identifier_def simple_identifier_def lx_name_start_def lx_name_char_def lx_digit_def)
+  show ?thesis unfolding ReprTransparent
+    using scan_attribute_arguments[OF key scan_single_attr_argument[OF arg], of n "CHR '']'' # rest" a st]
+    by (simp del: lx_scan.simps)
 next
   case (Derive ds)
   have name: "printed_identifier ''derive''"
@@ -573,6 +608,15 @@ proof -
   proof (cases attr)
     case Inline
     then show ?thesis by simp
+  next
+    case TestAttr
+    then show ?thesis by simp
+  next
+    case CfgTest
+    then show ?thesis by (simp add: parens_def enclosure_def)
+  next
+    case ReprTransparent
+    then show ?thesis by (simp add: parens_def enclosure_def)
   next
     case (Derive ds)
     have entry: "1 \<le> length (derive_text d)" for d
@@ -1049,6 +1093,24 @@ proof (cases a)
   have shape: "ts = [Atom NameTok ''inline'']" using read unfolding Inline read_attr_def
     by (auto simp: map_option_eq_Some split: list.splits lexeme.splits lex_kind.splits delim.splits if_splits)
   show ?thesis using source unfolding Inline shape
+    by (simp add: source_token_valid_def printed_token_names_known_def)
+next
+  case TestAttr
+  have shape: "ts = [Atom NameTok ''test'']" using read unfolding TestAttr read_attr_def
+    by (auto simp: map_option_eq_Some split: list.splits lexeme.splits lex_kind.splits delim.splits if_splits)
+  show ?thesis using source unfolding TestAttr shape
+    by (simp add: source_token_valid_def printed_token_names_known_def)
+next
+  case CfgTest
+  have shape: "ts = [Atom NameTok ''cfg'', Group Round [Atom NameTok ''test'']]" using read unfolding CfgTest read_attr_def
+    by (auto simp: map_option_eq_Some split: list.splits lexeme.splits lex_kind.splits delim.splits if_splits)
+  show ?thesis using source unfolding CfgTest shape
+    by (simp add: source_token_valid_def printed_token_names_known_def)
+next
+  case ReprTransparent
+  have shape: "ts = [Atom NameTok ''repr'', Group Round [Atom NameTok ''transparent'']]" using read unfolding ReprTransparent read_attr_def
+    by (auto simp: map_option_eq_Some split: list.splits lexeme.splits lex_kind.splits delim.splits if_splits)
+  show ?thesis using source unfolding ReprTransparent shape
     by (simp add: source_token_valid_def printed_token_names_known_def)
 next
   case (Derive ds)

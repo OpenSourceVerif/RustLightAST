@@ -165,6 +165,7 @@ definition pattern_text :: "symtab \<Rightarrow> pat \<Rightarrow> string" where
 fun derive_text :: "derive \<Rightarrow> string" where
   "derive_text DClone = ''Clone''" | "derive_text DCopy = ''Copy''"
 | "derive_text DPartialEq = ''PartialEq''" | "derive_text DEq = ''Eq''" | "derive_text DDebug = ''Debug''"
+| "derive_text DPartialOrd = ''PartialOrd''" | "derive_text DOrd = ''Ord''"
 
 fun lint_path_text :: "lint_path \<Rightarrow> string" where
   "lint_path_text (LintPath ps) = text_join ''::'' ps"
@@ -176,6 +177,9 @@ fun lint_text :: "lint_settings \<Rightarrow> string" where
 
 fun attr_text :: "attr \<Rightarrow> string" where
   "attr_text Inline = ''#[inline]'' @ newline"
+| "attr_text ReprTransparent = ''#[repr(transparent)]'' @ newline"
+| "attr_text CfgTest = ''#[cfg(test)]'' @ newline"
+| "attr_text TestAttr = ''#[test]'' @ newline"
 | "attr_text (Derive ds) = ''#[derive'' @ parens (comma_join (map derive_text ds)) @ '']'' @ newline"
 | "attr_text (Allow spec) = ''#['' @ lint_text spec @ '']'' @ newline"
 

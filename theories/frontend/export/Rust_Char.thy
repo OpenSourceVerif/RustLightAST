@@ -25,7 +25,7 @@ pub fn low_byte(value: BigInt) -> u8 {
 | type_constructor char \<rightharpoonup> (Rust) "u8"
 | constant Code_Abstract_Char.Chr \<rightharpoonup> (Rust) "crate::Rust'_Char::low'_byte"
 | constant char_of_integer \<rightharpoonup> (Rust) "crate::Rust'_Char::low'_byte"
-| constant integer_of_char \<rightharpoonup> (Rust) "BigInt::from"
+| constant integer_of_char \<rightharpoonup> (Rust) "num'_bigint::BigInt::from"
 | constant "HOL.equal :: char \<Rightarrow> _ \<Rightarrow> bool" \<rightharpoonup> (Rust) infix 4 "=="
 | constant "(\<le>) :: char \<Rightarrow> _ \<Rightarrow> bool" \<rightharpoonup> (Rust) infix 4 "<="
 | constant "(<) :: char \<Rightarrow> _ \<Rightarrow> bool" \<rightharpoonup> (Rust) infix 4 "<"

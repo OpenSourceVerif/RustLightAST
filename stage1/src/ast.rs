@@ -1,11 +1,10 @@
 use crate::Bytes::List;
 use crate::RustLight::Option;
-use num_bigint::*;
 use std::rc::Rc;
 
 #[derive(Clone)]
 pub enum MacroStringLiteral {
-    MacroStringLiteral (List<u8>, List<u8>)
+    MacroStringLiteral (List<u8>, List<u8>),
 }
 
 #[derive(Clone)]
@@ -21,35 +20,55 @@ pub enum Pat {
     PAssocUnit (PathRef, List<Ty>, u64),
     PStruct (PathRef, Box<List<(u64, Pat)>>, bool),
     POr (Box<List<Pat>>),
-    PRange (Option<Lit>, RangeK, Option<Lit>)
+    PRange (Option<Lit>, RangeK, Option<Lit>),
 }
 
 #[derive(Clone)]
 pub enum Bound {
     BTrait (List<u64>, List<Ty>),
-    BLifetime (Lt)
+    BLifetime (Lt),
 }
 
 #[derive(Clone)]
 pub enum Gparam {
     GPType (u64, List<Bound>),
-    GPLifetime (Lt)
+    GPLifetime (Lt),
 }
 
 #[derive(Clone)]
 pub enum Wpred {
     WType (Ty, List<Bound>),
-    WLifetime (Lt, List<Lt>)
+    WLifetime (Lt, List<Lt>),
 }
 
 #[derive(Clone)]
 pub enum FnSig {
-    FnSig (u64, List<Gparam>, List<(Pat, Ty)>, Option<Ty>, List<Wpred>)
+    FnSig (u64, List<Gparam>, List<(Pat, Ty)>, Option<Ty>, List<Wpred>),
 }
 
 #[derive(Clone)]
-pub enum Arm {
-    Arm (Pat, Box<Option<Expr>>, Box<Expr>)
+pub enum FnDecl {
+    FnDecl (List<Attr>, Vis, FnSig, Box<Blk>),
+}
+
+#[derive(Clone)]
+pub enum Blk {
+    Body (Box<List<Stmt>>, Box<Option<Expr>>),
+}
+
+#[derive(Clone)]
+pub enum Stmt {
+    SLet (Pat, Option<Ty>, Box<Option<Expr>>),
+    SExpr (Box<Expr>, bool),
+    SReturn (Box<Option<Expr>>),
+    SBreak,
+    SContinue,
+    SLocalFn (Box<FnDecl>),
+}
+
+#[derive(Clone)]
+pub enum Expr {
+    Expr (Box<Ekind>, Option<Ty>),
 }
 
 #[derive(Clone)]
@@ -84,32 +103,12 @@ pub enum Ekind {
     ELoop (Box<Blk>),
     EWhile (Box<Expr>, Box<Blk>),
     EAssign (Box<Expr>, Box<Expr>),
-    EAssignOp (Bop, Box<Expr>, Box<Expr>)
+    EAssignOp (Bop, Box<Expr>, Box<Expr>),
 }
 
 #[derive(Clone)]
-pub enum Expr {
-    Expr (Box<Ekind>, Option<Ty>)
-}
-
-#[derive(Clone)]
-pub enum Stmt {
-    SLet (Pat, Option<Ty>, Box<Option<Expr>>),
-    SExpr (Box<Expr>, bool),
-    SReturn (Box<Option<Expr>>),
-    SBreak,
-    SContinue,
-    SLocalFn (Box<FnDecl>)
-}
-
-#[derive(Clone)]
-pub enum Blk {
-    Body (Box<List<Stmt>>, Box<Option<Expr>>)
-}
-
-#[derive(Clone)]
-pub enum FnDecl {
-    FnDecl (List<Attr>, Vis, FnSig, Box<Blk>)
+pub enum Arm {
+    Arm (Pat, Box<Option<Expr>>, Box<Expr>),
 }
 
 #[derive(Clone)]
@@ -118,14 +117,14 @@ pub enum UseTree {
     URename (u64, u64),
     UGlob,
     UPath (u64, Box<UseTree>),
-    UGroup (Box<List<UseTree>>)
+    UGroup (Box<List<UseTree>>),
 }
 
 #[derive(Clone)]
 pub enum Fields {
     FUnit,
     FTuple (List<(Vis, Ty)>),
-    FNamed (List<(Vis, (u64, Ty))>)
+    FNamed (List<(Vis, (u64, Ty))>),
 }
 
 #[derive(Clone)]
@@ -140,17 +139,17 @@ pub enum Item {
     IUse (Vis, UseTree),
     IMod (Vis, u64, Box<Option<List<Item>>>),
     IAttributed (List<Attr>, Box<Item>),
-    IModuleLints (List<LintSettings>, Box<List<Item>>)
+    IModuleLints (List<LintSettings>, Box<List<Item>>),
 }
 
 #[derive(Clone)]
 pub enum Module {
-    Module (List<u64>, List<Item>)
+    Module (List<u64>, List<Item>),
 }
 
 #[derive(Clone)]
 pub enum Crate {
-    Crate (Symtab, List<Module>)
+    Crate (Symtab, List<Module>),
 }
 
 #[derive(Clone)]
@@ -172,38 +171,38 @@ pub enum Bop {
     OpGt,
     OpGe,
     OpAnd,
-    OpOr
+    OpOr,
 }
 
 #[derive(Clone)]
 pub enum Lit {
     LUnit,
     LBool (bool),
-    LInt (BigInt, Option<IntTy>),
-    LChar (BigInt),
+    LInt (num_bigint::BigInt, Option<IntTy>),
+    LChar (num_bigint::BigInt),
     LByte (u8),
     LStr (List<u8>),
-    LByteStr (List<u8>)
+    LByteStr (List<u8>),
 }
 
 #[derive(Clone)]
 pub enum Uop {
     OpNeg,
     OpNot,
-    OpDeref
+    OpDeref,
 }
 
 #[derive(Clone)]
 pub enum RangeK {
     HalfOpen,
-    Closed
+    Closed,
 }
 
 #[derive(Clone)]
 pub enum ContainerKind {
     CBox,
     CRc,
-    CPhantom
+    CPhantom,
 }
 
 #[derive(Clone)]
@@ -219,7 +218,7 @@ pub enum IntTy {
     I32,
     I64,
     I128,
-    Isize
+    Isize,
 }
 
 #[derive(Clone)]
@@ -238,11 +237,11 @@ pub enum Ty {
     TyPhantom (Box<Ty>),
     TyAdt (PathRef, Box<List<Ty>>),
     TySlice (Box<Ty>),
-    TyArray (Box<Ty>, BigInt),
+    TyArray (Box<Ty>, num_bigint::BigInt),
     TyVar (u64),
     TySelf,
     TyInfer,
-    TyContainer (List<u64>, ContainerKind, Box<Ty>)
+    TyContainer (List<u64>, ContainerKind, Box<Ty>),
 }
 
 #[derive(Clone)]
@@ -250,37 +249,37 @@ pub enum Ident {
     Raw (u64),
     Local (u64, u64),
     Global (u64, List<u64>),
-    Gen (u64)
+    Gen (u64),
 }
 
 #[derive(Clone)]
 pub enum LintPath {
-    LintPath (List<List<u8>>)
+    LintPath (List<List<u8>>),
 }
 
 #[derive(Clone)]
 pub enum Lt {
     LtStatic,
     LtAnon,
-    LtNamed (u64)
+    LtNamed (u64),
 }
 
 #[derive(Clone)]
 pub enum Mut {
     Shared,
-    Mut
+    Mut,
 }
 
 #[derive(Clone)]
 pub enum Vis {
     Priv,
     Pub,
-    PubCrate
+    PubCrate,
 }
 
 #[derive(Clone)]
 pub enum LintSettings {
-    LintSettings (List<LintPath>, Option<List<u8>>)
+    LintSettings (List<LintPath>, Option<List<u8>>),
 }
 
 #[derive(Clone)]
@@ -289,28 +288,33 @@ pub enum Derive {
     DCopy,
     DPartialEq,
     DEq,
-    DDebug
+    DDebug,
+    DPartialOrd,
+    DOrd,
 }
 
 #[derive(Clone)]
 pub enum Attr {
     Derive (List<Derive>),
     Inline,
-    Allow (LintSettings)
+    Allow (LintSettings),
+    ReprTransparent,
+    CfgTest,
+    TestAttr,
 }
 
 #[derive(Clone)]
 pub enum Member {
     NamedField (u64),
-    TupleIdx (u64)
+    TupleIdx (u64),
 }
 
 #[derive(Clone)]
 pub enum Symtab {
-    SymTab (List<List<u8>>)
+    SymTab (List<List<u8>>),
 }
 
 #[derive(Clone)]
 pub enum PathRef {
-    PathRef (List<u64>, Option<List<u64>>)
+    PathRef (List<u64>, Option<List<u64>>),
 }

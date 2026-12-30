@@ -10,7 +10,7 @@ definition nested_module_tokens where
      case_option [ty_sym '';''] (\<lambda>ts. [Group Curly ts]) body"
 
 lemma read_nested_module:
-  assumes attrs: "list_all attribute_valid attrs" "list_all is_allow attrs"
+  assumes attrs: "list_all attribute_valid attrs" "list_all is_item_attr attrs"
     and budget: "length attrs \<le> k"
     and lookup: "symbol tab name = Some i" and decl: "decl_name name"
     and children: "case body of None \<Rightarrow> items = None
@@ -156,7 +156,7 @@ lemma read_source_mod_item_parts:
     "read_attrs n tokens = Some (expected,head)"
     "read_vis head = Some (v,Atom NameTok ''mod'' # body)"
     "take_name tab body = Some (i,name_tail)"
-    "list_all is_allow expected"
+    "list_all is_item_attr expected"
     "(case child of None \<Rightarrow> after_token (ty_sym '';'') name_tail = Some rest
       | Some items \<Rightarrow> (\<exists>ts. name_tail = Group Curly ts # rest \<and>
            read_module_items fuel (read_item fuel tab) ts = Some items))"
@@ -177,7 +177,7 @@ proof -
   obtain tag body where tag: "suffix = Atom NameTok tag # body"
     using after_vis by (cases suffix; auto split: lexeme.splits lex_kind.splits)
   note raw = after_vis[simplified tag list.case lexeme.case lex_kind.case Let_def]
-  have supported: "tag = ''mod'' \<and> list_all is_allow attrs"
+  have supported: "tag = ''mod'' \<and> list_all is_item_attr attrs"
   proof -
     consider (Module) "tag = ''mod''"
       | (Function) "tag = ''fn''"
@@ -195,7 +195,7 @@ proof -
       using raw by cases (auto simp: Option.bind_eq_Some_conv map_option_eq_Some attributed_item_def
         split: if_splits prod.splits option.splits)
   qed
-  have mod_name: "tag = ''mod''" and allow: "list_all is_allow attrs" using supported by blast+
+  have mod_name: "tag = ''mod''" and allow: "list_all is_item_attr attrs" using supported by blast+
   note result = raw[simplified mod_name allow]
   obtain name_id name_tail where name: "take_name tab body = Some (name_id,name_tail)"
     using result by (auto simp: Option.bind_eq_Some_conv split: prod.splits)
