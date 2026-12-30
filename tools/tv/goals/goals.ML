@@ -1,4 +1,4 @@
-(* Author ground obligations only. No tactic or proof oracle is used here. *)
+(* Generate ground judgments and quantified families. No tactic or proof oracle is used here. *)
 structure TV_Goals =
 struct
 (* Register the projection from the active code_abstype certificate. It
@@ -57,13 +57,21 @@ fun numeric ge ty T x =
 (* A pair of positive shape expressions. The target projection contains
    no source constructor, source quantifier, or source argument. Recursive
    references occur only through positive alternatives and owned fields. *)
-fun compile thy projs ge table =
+fun compile thy projs ge table nodes expanded params input =
  let
   val next = Unsynchronized.ref 0
+  val target = TV_Family.rust_ty ge nodes params
   fun var t = (next := !next + 1; Free ("p4_" ^ string_of_int (!next),t))
   fun close r b =
     if not (Term.exists_subterm (fn v => v aconv r) b) then b
-    else let val T = fastype_of r in Const (@{const_name lfp},(T --> T) --> T) $ lambda r b end
+    else let
+      val T = fastype_of r
+      val recursive_call = Term.exists_subterm
+        (fn t => case strip_comb t of (Const (c,_),args) =>
+            c = @{const_name p4_dyn} andalso exists (Term.exists_subterm (fn v => v aconv r)) args
+          | _ => false) b
+      val fixed = if recursive_call then @{const_name gfp} else @{const_name lfp}
+    in Const (fixed,(T --> T) --> T) $ lambda r b end
   fun exists_field x body =
     Const (@{const_name p4_exists},(fastype_of x --> shapeT) --> shapeT) $ lambda x body
   fun alt [] = raise Unsupported "empty_datatype"
@@ -88,7 +96,7 @@ fun compile thy projs ge table =
             val _ = check (sort_strings (map fst cs) = sort_strings (map #4 variants))
                       ("Constructor inventory mismatch for " ^ owner)
             val cT = Sign.the_const_type thy c
-            val env = Sign.typ_match thy (body_type cT,T) Vartab.empty
+            val env = TV_Family.match_constructor thy c (body_type cT) T
             val U = Envir.subst_type env cT
             val Ts = binder_types U
             val _ = if length Ts <= length fields then () else raise Unsupported ("missing_field:" ^ ty)
@@ -107,7 +115,43 @@ fun compile thy projs ge table =
               else fold_rev exists_field ys
                 (@{term p4_guard} $ HOLogic.mk_eq (x,list_comb (Const (c,U),ys)) $ rep ys)
           in (d,relation) end
+        fun marker name tag owner fields =
+          let
+            val _ = check (fst (dest_Type T) = owner) ("Marker mismatch " ^ ty)
+            val v = ctor ge name tag (map (K (exact @{term VUnit})) fields)
+            (* Unit structs and phantom-only structs carry no payload.
+               The representation therefore retains every source candidate.
+               A singleton datatype also identifies its unique constructor. *)
+            fun erased () =
+              if input then v else raise Unsupported ("opaque_result:" ^ ty)
+            val b = case Ctr_Sugar.ctr_sugar_of (Proof_Context.init_global thy) owner of
+                SOME {ctrs=[Const (k,typ)],...} =>
+                  if null (binder_types typ) then
+                    @{term p4_guard} $ HOLogic.mk_eq (x,Const (k,T)) $ v else erased ()
+              | _ => erased ()
+          in (v,b) end
         val (domain,body) = case variants of
+           [("parameter",_,_,_,_)] =>
+             (case AList.lookup (op =) params ty of
+                SOME (U,t,r) => if U=T then (@{term p4_runtime} $ ge $ t,r $ x)
+                  else raise Unsupported ("binder_mismatch:" ^ ty)
+              | NONE => error ("Unbound parameter " ^ ty))
+         | [("marker",name,tag,owner,fields)] =>
+             if expanded then marker name tag owner fields else raise Unsupported "marker"
+         | [("callable",_,_,_,types)] =>
+             if expanded then
+               let
+                 val _ = if length (tl types) <= length (binder_types T) then ()
+                         else raise Unsupported ("callback_arity:" ^ ty)
+                 fun protected pair =
+                   let val (d,r) = loop pair
+                       val _ = if exists (fn (_,(_,i)) => Term.exists_subterm (fn v => v aconv i) r)
+                           seen then raise Unsupported ("negative_recursion:" ^ ty) else ()
+                   in (d,r) end
+                 val callback = TV_Family.callback ge protected loop T types x
+               in (@{term p4_runtime} $ ge $ target ty,callback) end
+             else raise Unsupported "callback"
+         |
            [("scalar",_,_,_,_)] =>
             if ty = "bool" andalso T = @{typ bool} then (@{term p4_bool},exact (@{term VBool} $ x))
             else if ty = "()" andalso T = @{typ unit} then (exact @{term VUnit},exact @{term VUnit})
@@ -124,7 +168,7 @@ fun compile thy projs ge table =
          | [] => raise Unsupported ("no_descriptor:" ^ ty)
          | _ => let val (ds,rs) = split_list (map variant variants) in (alt ds,alt rs) end
         val d = close legal domain
-        val r = close interp (lambda x body)
+        val r = close interp (lambda x (Term.subst_atomic [(legal,d)] body))
       in (d,r) end
  in go [] end
 
@@ -203,33 +247,79 @@ fun run () =
       fun layout (t::kind::name::tag::c::fs) = Symtab.cons_list (t,(kind,name,tag,c,fs))
         | layout _ = error "Invalid descriptor"
       val table = fold layout (rows (at "layout")) Symtab.empty
+      fun node (key::name::args) = (key,(name,args)) | node _ = error "Invalid type"
+      val nodes = Symtab.make (map node (rows (at "nodes")))
+      val methods = rows (at "methods")
+      fun bound (i::v::cs) = (i,(v,cs))
+        | bound _ = error "Invalid class requirements"
+      val bounds = map bound (rows (at "bounds"))
       val lib = Lazy.lazy (fn () => define_env key pkg thy)
-      fun entry (ordinal::c::sha::target::flag::types) =
+      fun entry (ordinal::c::sha::target::flag::formals::types) =
         let
           val T = Sign.the_const_type src c
           val _ = check (digest (YXML.string_of_body (Term_XML.Encode.typ T)) = sha) ("Changed source type " ^ c)
           val f = Const (c,T)
           val _ = Thm.cterm_of (Proof_Context.init_global src) f
           val polymorphic = not (null (Term.add_tvarsT T []) andalso null (Term.add_tfreesT T []))
-          val _ = check (flag = "generic" orelse (flag = "ground" andalso not polymorphic)) "Erased source quantifier"
-          fun emit () =
+          val _ = check (flag = "generic" orelse flag = "method" orelse (flag = "ground" andalso not polymorphic)) "Erased source quantifier"
+          fun emit extra =
             let
-              val _ = if flag="generic" then raise Unsupported "generic_family" else ()
               val (ge,ctxt) = Lazy.force lib
-              val obligations = triple ge target f types (compile src (Lazy.force projs) ge table)
-              fun certify (tag,b) =
+              val codecs = compile src (Lazy.force projs) ge table nodes
+              val ids = if formals="" then [] else space_explode "," formals
+              val required = map snd (filter (fn (i,_) => i = ordinal) bounds)
+              val _ = check (map fst required = (if flag="method" then [] else ids)) "Bounds mismatch"
+              val (fixed,params,classes,original) = TV_Family.bind src c ids T required extra
+              val ts = map (#2 o snd) params
+              val reps = map (#3 o snd) params
+              fun describe (TFree (v,s)) = v ^ "::" ^ space_implode "+" s
+                | describe _ = error "Missing sort"
+              val names = map2 (fn (n,(t,_,_)) => fn u => n ^ "=" ^ describe u ^ ">" ^ describe t)
+                params original
+              fun family () =
                 let
-                  val p = HOLogic.mk_Trueprop b
-                  val _ = check (null (Term.add_frees p []) andalso not (Term.is_schematic p)) "Open obligation"
+                  val (admit,ready,call) = if flag="method"
+                    then TV_Family.method ge target (the_single ts) else TV_Family.entry ge target ts
+                  val spec = TV_Family.spec_with (codecs true params true) (codecs true params false) (fastype_of fixed) types
+                  val (a,b,d) = TV_Family.judgments call fixed spec
+                  val (model,laws) = TV_Family.model src ge (codecs true) methods c required params
+                  val _ = check (forall (fn (v,t) => t = TV_Family.tyT andalso
+                       member (op =) ts (Free (v,t))) (Term.add_frees admit [])) "Source-dependent admission"
+                  val profile = if null params then "dynamic" else flag
+                  val sides = if null params then [] else [("A",admit),("P",ready),("M",model)]
+                in (profile,laws,classes,[("R",a),("T",b),("S",d)] @ sides) end
+              val (profile,laws,classes,obligations) = if null params then
+                (("ground",[],Logic.true_prop,triple ge target f types (codecs false [] false))
+                  handle Unsupported _ => family ()) else family ()
+              fun certify (tag,p) =
+                let
+                  val allowed = if member (op =) ["D","N","X","L"] tag then []
+                                else if member (op =) ["J","A","P"] tag then ts else ts @ reps
+                  val _ = check (forall (fn z => member (op =) allowed (Free z)) (Term.add_frees p [])
+                      andalso not (Term.is_schematic p)) ("Open " ^ tag ^ " " ^ c ^ " " ^ commas (map fst (Term.add_frees p [])))
                   val t = Thm.term_of (Thm.cterm_of ctxt p)
-                  val bytes = YXML.string_of_body (Term_XML.Encode.term_raw t)
+                  val (encode,decode) = if profile="ground" then (Term_XML.Encode.term_raw,Term_XML.Decode.term_raw)
+                                        else (TV_Archive.encode,TV_Archive.decode)
+                  val bytes = YXML.string_of_body (encode t)
                   val dest = at (ordinal ^ "." ^ tag ^ ".yxml")
                   val _ = File.write dest bytes
-                  val restored = Term_XML.Decode.term_raw (YXML.parse_body (File.read dest))
+                  val restored = decode (YXML.parse_body (File.read dest))
                   val _ = check (Thm.term_of (Thm.cterm_of ctxt restored) aconv t) "Raw term changed on replay"
-                in digest bytes end
-            in "generated" :: map certify obligations end
-          val status = emit () handle Unsupported reason => [reason,"","",""]
+                in (digest bytes, restored) end
+              fun certify_bool (tag,b) = certify (tag,HOLogic.mk_Trueprop b)
+              val terms = map certify_bool obligations
+              val sealed = if null params then [] else
+                let val actual = TV_Family.seal ts reps (map (HOLogic.dest_Trueprop o snd) terms)
+                    val expected = TV_Family.seal ts reps (map snd obligations)
+                    val _ = check (eq_list (fn ((n,x),(m,y)) => n=m andalso x aconv y) (actual,expected))
+                                  "Bundle changed on replay"
+                in certify ("L",classes) :: map certify_bool actual end
+              val hashes = map fst (terms @ sealed)
+              val header = [ordinal,profile,space_implode "," names,space_implode "," laws]
+              val checksum = digest (space_implode "\t" (header @ hashes))
+              val _ = output (at "binders") (header @ [checksum])
+            in profile :: hashes end
+          val status = TV_Family.with_sorts emit handle Unsupported reason => [reason,"","",""]
         in output (at "results") ([ordinal,c,sha,target] @ status) end
         | entry _ = error "Invalid task"
      in List.app entry (rows (at "entries")) end

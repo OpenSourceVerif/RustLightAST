@@ -9,7 +9,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/tv/goals"))
 from audit import evidence
-from plan import graph, parts
+from bundle import TAGS, scope
+from plan import class_bounds, function_shape, graph, parts
 
 
 class GoalChecks(unittest.TestCase):
@@ -59,8 +60,63 @@ class GoalChecks(unittest.TestCase):
         self.assertEqual(desc[0][1], "layout")
 
     def test_unsupported_pointers(self):
-        for ty in ("::std::rc::Rc<dyn Fn(A) -> B>", "&mut bool", "&bool"):
+        for ty in ("&mut bool", "&bool"):
             self.assertEqual(list(graph([ty], {}, self.trace))[0][1], "unsupported")
+
+    def test_higher_order_residual(self):
+        inner = "::std::rc::Rc<dyn Fn((B, A)) -> A>"
+        outer = f"::std::rc::Rc<dyn Fn(A, {inner}) -> {inner}>"
+        self.assertEqual(function_shape(outer), [inner, "A", inner])
+        desc = list(graph([outer], {}, self.trace, ["A", "B"]))
+        self.assertIn([outer, "callable", "", "", "", inner, "A", inner], desc)
+        self.assertIn(["A", "parameter", "", "", ""], desc)
+        self.assertIn(["(B, A)", "tuple", "", "", "", "B", "A"], desc)
+        self.assertIsNone(function_shape("::std::rc::Rc<dyn FnMut(A) -> B>"))
+
+    def test_where_and_inline_bounds(self):
+        r = dict(
+            kind="fn", ordinal="1", constant="f", decl="fn f<A: Clone + Equal>(a:A)", bounds=""
+        )
+        obs = {("f", "A"): ["HOL.equal"]}
+        classes = {"HOL.equal": "Equal"}
+        for where in ["", " where A: Clone + Equal + 'static"]:
+            r["bounds"] = where
+            self.assertEqual(class_bounds(r, ["A"], obs, classes), [["1", "A", "HOL.equal"]])
+        r["bounds"] = " where A: Clone"
+        with self.assertRaises(ValueError):
+            class_bounds(r, ["A"], obs, classes)
+
+    def test_model_scope(self):
+        terms = [hashlib.sha1(t.encode()).hexdigest() for t in TAGS]
+        header = [
+            "1",
+            "generic",
+            "A='a::HOL.type>'a::HOL.equal",
+            "A=HOL.equal.equal@M::Equal::equal",
+        ]
+        entry = ["1", "f", "digest", "M::f", "generic", "A"]
+
+        def signed(h):
+            return h + [hashlib.sha1("\t".join(h + terms).encode()).hexdigest()]
+
+        actual = scope(signed(header), terms, entry)
+        self.assertEqual(
+            actual["goal"][3],
+            ["forall", ["rust_A"], ["implies", "A", ["exists_type", ["'a"], ["and", "L", "J"]]]],
+        )
+        self.assertEqual(actual["goal"][4], ["forall_type", ["'a"], ["and", "L", "X"]])
+        self.assertEqual(actual["types"][0]["sort"], ["HOL.type"])
+        self.assertEqual(actual["types"][0]["model_sort"], ["HOL.equal"])
+        tampered = terms.copy()
+        tampered[TAGS.index("M")] = terms[TAGS.index("S")]
+        with self.assertRaises(ValueError):
+            scope(signed(header), tampered, entry)
+        with self.assertRaises(ValueError):
+            scope(signed(header), terms, entry[:-1] + ["B"])
+        with self.assertRaises(ValueError):
+            scope(signed(header), terms, entry[:4] + ["ground", ""])
+        with self.assertRaises(ValueError):
+            scope(signed(header), terms[:-1], entry)
 
     def test_detect_changed_goal_or_wrong_judgment(self):
         target = self.trace.with_name("example.gz")

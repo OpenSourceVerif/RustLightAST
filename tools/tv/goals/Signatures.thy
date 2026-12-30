@@ -13,6 +13,18 @@ fun p4_signature where
      in map String.implode ([path_text tab p, vis_text vis, signature_text tab sig,
          comma_join (map (name_text tab) ids), where_text tab ws] @ fields))"
 
+fun p4_method where
+  "p4_method ge p vis (FnSig n gs xs ret ws) =
+   (let tab = symbols ge; sig = FnSig n gs xs ret ws; ids = formal_ids gs;
+        norm = signature_at ge (butlast p) (zip ids (map TyVar ids)) (Some TySelf) sig;
+        fields = (case norm of Some (TyDynFn ts u) \<Rightarrow> map (type_text tab) (u # ts) | _ \<Rightarrow> [])
+    in map String.implode ([path_text tab (p @ [n]), vis_text vis, signature_text tab sig,
+       comma_join (''Self'' # map (name_text tab) ids), where_text tab ws] @ fields))"
+
+fun p4_methods where
+  "p4_methods ge p (ITrait _ vis _ [] _ _ methods) = map (p4_method ge p vis) methods"
+| "p4_methods _ _ _ = []"
+
 definition p4_variant where
   "p4_variant ge p a fs = (let
       tab = symbols ge; ids = (case map_of (adt_table ge) a of
@@ -27,7 +39,8 @@ definition p4_extract where
   "p4_extract files = do {
      c \<leftarrow> parse_crate (map (map_prod (map import_octets) import_octets) (library_files files));
      let ge = build_genv c;
-     Some (map (\<lambda>(p,f). p4_signature ge p f) (fn_table ge),
+     Some (map (\<lambda>(p,f). p4_signature ge p f) (fn_table ge) @
+           concat (map (\<lambda>(p,t). p4_methods ge p t) (trait_table ge)),
            map (\<lambda>(p,a,fs). p4_variant ge p a fs) (ctor_table ge)) }"
 
 ML \<open>

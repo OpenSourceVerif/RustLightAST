@@ -5,11 +5,12 @@ import gzip
 import hashlib
 import tempfile
 from collections import Counter, defaultdict
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-from inventory import inventory, lines, read, require, write
+from bundle import CLOSED, FAMILIES, FORMED, TAGS, components, encode, records
+from inventory import inventory, read, require, write
 from plan import setup, tool_lock
-from signatures import HERE
 
 JUDGMENTS = dict(R="fn_refinement", T="target_covered", S="source_covered")
 
@@ -21,18 +22,43 @@ def evidence(path, tag, h, row):
     def has(s):
         return b"\x060=" + s.encode() + b"\x05" in data
 
-    require(has("HOL.Trueprop") and has("P4_Contract.p4_spec"), path)
-    for label, name in JUDGMENTS.items():
-        require(has("TV_Fn_Spec." + name) == (label == tag), path)
-    if tag == "R":
-        require(
-            has(row["constant"])
-            and has("P4_Contract.p4_path")
-            and has("Bindings.library_" + row["key"].replace("-", "_")),
-            path,
-        )
+    profile = row.get("reason", "ground")
+    ground = profile == "ground"
+    method = profile == "method"
+    require(tag in components(profile), path)
+    if tag == "L":
+        require(has("Pure.type"), path)
+        return hashlib.sha256(data).hexdigest()
+
+    require(has("HOL.Trueprop"), path)
+    if tag in "RTSJX":
+        require(has("P4_Contract.p4_spec" if ground else "P4_Boundary.p4_extended"), path)
+        for label, name in JUDGMENTS.items():
+            head = "P4_Boundary.p4_refine" if label == "R" and not ground else "TV_Fn_Spec." + name
+            require(has(head) == (label == tag or tag in "JX"), path)
+    if tag in "RJX":
+        require(has(row["constant"]) and has("P4_Contract.p4_path"), path)
+        if not ground:
+            require(
+                has("P4_Boundary.p4_method_call" if method else "P4_Boundary.p4_entry_call"), path
+            )
+    if tag in "TS":
+        require(has("P4_Contract.p4_calls" if ground else "P4_Boundary.p4_scope"), path)
     else:
-        require(has("P4_Contract.p4_calls"), path)
+        require(has("Bindings.library_" + row["key"].replace("-", "_")), path)
+    if profile in FAMILIES:
+        ready = "P4_Boundary.p4_ready_method" if method else "RL_Generic.prepare_call"
+        admit = "P4_Boundary.p4_admit_method" if method else "P4_Boundary.p4_admit"
+        require(has(admit) == (tag in "ADNX"), path)
+        require(has("P4_Boundary.p4_rep") == (tag in "MJX"), path)
+        if tag in "APDNX":
+            require(has(ready) == (tag in "PDX"), path)
+        if tag == "D":
+            require(has("HOL.All") and has("HOL.implies"), path)
+        if tag in "NJX":
+            require(has("HOL.Ex"), path)
+        if tag == "M":
+            require(has("P4_Boundary.p4_method_call") == bool(row["dispatch"]), path)
     return hashlib.sha256(data).hexdigest()
 
 
@@ -45,17 +71,16 @@ def check_records(base, staging, jobs):
             require(f.read_bytes() == (d / f.name).read_bytes(), d / f.name)
         files = set()
         for stage in "12":
-            tasks = [r[:4] for r in lines(d / (stage + ".entries"))]
-            out = list(lines(d / (stage + ".results")))
-            require(tasks == [r[:4] for r in out], d)
-            for j, constant, sha, entry, reason, *hashes in out:
+            manifest = []
+            for row, tree in records(d, stage):
+                j, constant, sha, entry, reason, *hashes = row
                 k = rec, stage, j
-                require(k not in results and len(hashes) == 3 and reason, k)
-                results[k] = reason, hashes
-                if reason == "generated":
-                    files.update(f"{stage}.{j}.{tag}.yxml.gz" for tag in JUDGMENTS)
-                else:
-                    require(hashes == ["", "", ""], k)
+                require(k not in results, k)
+                results[k] = reason, hashes, tree
+                if tree:
+                    manifest.append(encode(tree))
+                    files.update(f"{stage}.{j}.{tag}.yxml.gz" for tag in components(reason))
+            require("".join(manifest) == (d / (stage + ".scope.jsonl")).read_text(), d)
         require({p.name for p in d.glob("*.yxml*")} == files, d)
     return results
 
@@ -92,7 +117,7 @@ def summarize(out, rows):
         if r["previous"] != "unique" or r["actual"] != r["module"] + "::" + r["name"]
     ]
     write(out / "mapping-review.tsv", changes)
-    write(out / "unsupported.tsv", [r for r in rows if r["reason"] != "generated"])
+    write(out / "unsupported.tsv", [r for r in rows if r["reason"] not in FORMED])
     summary = []
     for stage in "12":
         gs = [r for r in grouped if r["stage"] == stage]
@@ -107,8 +132,10 @@ def summarize(out, rows):
                     adapter=adapter,
                     requested=total,
                     compiled=compiled,
-                    formed=counts["generated"],
-                    unformed=compiled - counts["generated"],
+                    closed=sum(counts[p] for p in CLOSED),
+                    families=sum(counts[p] for p in FAMILIES),
+                    formed=sum(counts[p] for p in FORMED),
+                    unformed=compiled - sum(counts[p] for p in FORMED),
                     proved=0,
                 )
             )
@@ -122,8 +149,19 @@ def summarize(out, rows):
         [dict(stage=s, reason=k, count=n) for (s, k), n in sorted(counts.items())],
     )
     print("Sources", len({(r["constant"], r["type_sha1"]) for r in grouped}))
-    print("Certified terms", 3 * sum(r["reason"] == "generated" for r in rows))
+    print("Certified terms", sum(len(components(r["reason"])) for r in rows))
     print("Source holds", sum(r["dependency_review"].startswith("hold") for r in rows))
+
+
+def verify_terms(args):
+    base, row, hashes = args
+    actual = dict(zip(components(row["reason"]), hashes))
+    for tag in TAGS:
+        h = actual.get(tag)
+        p = Path(row["record"]) / f"{row['stage']}.{row['ordinal']}.{tag}.yxml.gz"
+        row[tag + "_file"] = str(p) if h else ""
+        row[tag + "_sha256"] = evidence(base / p, tag, h, row) if h else ""
+    return row
 
 
 def main(a):
@@ -137,21 +175,25 @@ def main(a):
         results = check_records(a.goals, tmp, jobs)
         raw = read(tmp / "links/raw.tsv")
     holds = {r["constant"]: r["reason"] for r in read(a.holds)} if a.holds else {}
-    contract = hashlib.sha256((HERE / "P4_Contract.thy").read_bytes()).hexdigest()
-    rows = []
+    contract = hashlib.sha256(tool_lock().encode()).hexdigest()
+    pending = []
     for r in raw:
         if r["adapter"] == "original":
             continue
         rec, stage, j = r["record"], r["stage"], r["ordinal"]
         key = rec, stage, j
         if r["link"] == "linked":
-            reason, hashes = results.pop(key)
+            reason, hashes, tree = results.pop(key)
         else:
-            reason, hashes = r["link"], ["", "", ""]
-        require(reason != "generated" or r["generic"] == "False", key)
+            reason, hashes, tree = r["link"], [], None
+        require(reason not in CLOSED or r["generic"] == "False", key)
+        require(reason not in FAMILIES or r["generic"] == "True", key)
         row = dict(
             **r,
             reason=reason,
+            scope_file=str(Path(rec) / (stage + ".scope.jsonl")) if tree else "",
+            scope_sha256=hashlib.sha256(encode(tree).encode()).hexdigest() if tree else "",
+            dispatch=",".join(tree.get("dispatch", [])) if tree else "",
             contract_sha256=contract,
             dependency_review=(
                 "hold: " + holds[r["constant"]] if r["constant"] in holds else "pending"
@@ -161,11 +203,9 @@ def main(a):
             S="not_run",
             proof_attempts=0,
         )
-        for tag, h in zip(JUDGMENTS, hashes):
-            p = Path(rec) / f"{stage}.{j}.{tag}.yxml.gz"
-            row[tag + "_file"] = str(p) if h else ""
-            row[tag + "_sha256"] = evidence(a.goals / p, tag, h, r) if h else ""
-        rows.append(row)
+        pending.append((a.goals, row, hashes))
+    with ProcessPoolExecutor(max_workers=a.jobs) as pool:
+        rows = list(pool.map(verify_terms, pending, chunksize=16))
     require(not results, "unmatched results")
     require(set(holds) <= {r["constant"] for r in rows}, "orphan source warning")
     write(out / "requests.tsv", rows)
@@ -177,4 +217,5 @@ if __name__ == "__main__":
     for arg in ("release", "targets", "named", "hol", "goals", "output"):
         ap.add_argument(arg, type=Path)
     ap.add_argument("--holds", type=Path)
+    ap.add_argument("--jobs", type=int, default=4)
     main(ap.parse_args())

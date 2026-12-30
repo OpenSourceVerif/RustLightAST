@@ -24,8 +24,11 @@ def write(file, rows):
 
 def sources(named, hol):
     symbols = defaultdict(set)
+    owners = defaultdict(set)
     for f in named.glob("*/symbols.tsv"):
         for group, c, path, kind in lines(f):
+            if group == "method":
+                owners[f.parent.name, c].add(path)
             if group == "constant":
                 symbols[f.parent.name, c].add((path, kind))
     src = {}
@@ -33,7 +36,11 @@ def sources(named, hol):
         for c, sha, ty in lines(f):
             paths = symbols[f.parent.name, c]
             require(len(paths) <= 1, (f, c, paths))
-            src[f.parent.name, c, sha] = (*next(iter(paths), ("", "not_emitted")), ty)
+            path, kind = next(iter(paths), ("", "not_emitted"))
+            if kind == "classparam":
+                (owner,) = owners[f.parent.name, c]
+                path = owner + "." + path.split(".")[-1]
+            src[f.parent.name, c, sha] = (path, kind, ty)
     for f in hol.glob("*/hol*.tsv"):
         for path, c, sha, ty in lines(f):
             src[f.stem, c, sha] = (path, "resolved" if path else "not_emitted", ty)
@@ -84,7 +91,7 @@ def inventory(release, named, hol, target, out):
             path, kind, ty = "", "export_failed", ""
         path = path.replace(".", "::")
         vis, decl, ids, where, tys = sig.get((key, path), ("", "", "", "", []))
-        if kind not in ("fn", "resolved"):
+        if kind not in ("fn", "resolved", "classparam"):
             status = kind
         elif receipts[key] != "parsed":
             status = "parse_failed"

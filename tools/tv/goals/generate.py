@@ -8,7 +8,7 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from inventory import lines
+from bundle import components, encode, records
 from plan import setup, tool_lock
 from signatures import AST, HERE, require
 
@@ -56,16 +56,14 @@ def run(session, base, job):
         )
     total = 0
     for k in "12":
-        tasks = [r[:4] for r in lines(d / (k + ".entries"))]
-        result = list(lines(d / (k + ".results")))
-        require([r[:4] for r in result] == tasks, record)
-        for ordinal, c, sha, name, code, *hashes in result:
-            if code != "generated":
-                require(hashes == ["", "", ""], record)
+        manifest = []
+        for row, tree in records(d, k):
+            ordinal, c, sha, name, code, *hashes = row
+            if tree is None:
                 continue
+            manifest.append(encode(tree))
             total += 1
-            require(len(hashes) == 3, record)
-            for tag, h in zip("RTS", hashes):
+            for tag, h in zip(components(code), hashes):
                 f = d / f"{k}.{ordinal}.{tag}.yxml"
                 data = f.read_bytes()
                 require(hashlib.sha1(data).hexdigest() == h, f)
@@ -73,6 +71,7 @@ def run(session, base, job):
                 require(gzip.decompress(packed) == data, f)
                 f.with_suffix(".yxml.gz").write_bytes(packed)
                 f.unlink()
+        (d / (k + ".scope.jsonl")).write_text("".join(manifest))
     print("DONE", record, total, flush=True)
 
 

@@ -12,7 +12,17 @@
                   | Classparam _ => "classparam"
                   | Datatypecons _ => "constructor"
                   | _ => "other")
-              in SOME (space_implode "\t" ["constant",c,deresolver [] s,kind] ^ "\n") end
+                val binders = (case Tab.lookup function_bounds s of
+                    NONE => ""
+                  | SOME (vs,_) => implode (map (fn (v,cs) =>
+                      space_implode "\t" ["bounds",c,upper v,space_implode "," cs] ^ "\n") vs))
+                val extra = (case Symtab.lookup params c of
+                    SOME (cl,_,_) => space_implode "\t"
+                       ["method",c,deresolver [] (Type_Class cl),cl] ^ "\n"
+                  | NONE => "")
+              in SOME (space_implode "\t" ["constant",c,deresolver [] s,kind] ^ "\n" ^ extra ^ binders) end
+          | one (s as Type_Class cl) =
+              SOME (space_implode "\t" ["trait",cl,deresolver [] s,"trait"] ^ "\n")
           | one (s as Type_Constructor c) =
               SOME (space_implode "\t" ["type",c,deresolver [] s,"type"] ^ "\n")
           | one _ = NONE
