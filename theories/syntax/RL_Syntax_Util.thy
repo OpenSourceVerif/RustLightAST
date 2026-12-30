@@ -133,13 +133,24 @@ and wf_mono_fn_decl :: "fn_decl \<Rightarrow> bool" where
 | "wf_mono_stmt (SLocalFn f) = (wf_mono_fn_decl f)"
 | "wf_mono_fn_decl (FnDecl attrs v sig b) = (list_all wf_mono_attr attrs \<and> wf_mono_fn_sig sig \<and> wf_mono_blk b)"
 
+fun is_method :: "item \<Rightarrow> bool" where
+  "is_method (IFn _) = True"
+| "is_method _ = False"
+
+fun method_decl :: "item \<Rightarrow> fn_decl option" where
+  "method_decl (IFn d) = Some d"
+| "method_decl _ = None"
+
+definition impl_functions :: "item list \<Rightarrow> fn_decl list" where
+  "impl_functions xs = List.map_filter method_decl xs"
+
 fun wf_mono_item :: "item \<Rightarrow> bool" where
   "wf_mono_item (IFn f) = (wf_mono_fn_decl f)"
 | "wf_mono_item (IStruct attrs v s gs ws fs) = (gs = [] \<and> ws = [] \<and> wf_mono_fields fs)"
 | "wf_mono_item (IEnum attrs v s gs ws variants) = (gs = [] \<and> ws = [] \<and> list_all (\<lambda>(s,fs). wf_mono_fields fs) variants)"
 | "wf_mono_item (ITrait attrs v tr gs bs ws sigs) = (False)"
 | "wf_mono_item (IImpl attrs gs tr t ws fns) = (list_all wf_mono_attr attrs \<and>
-     gs = [] \<and> tr = None \<and> wf_mono_ty t \<and> ws = [] \<and> list_all wf_mono_fn_decl fns)"
+     gs = [] \<and> tr = None \<and> wf_mono_ty t \<and> ws = [] \<and> list_all is_method fns \<and> list_all wf_mono_item fns)"
 | "wf_mono_item (IAlias v s gs ws t) = (gs = [] \<and> ws = [] \<and> wf_mono_ty t)"
 | "wf_mono_item (IConst v s t e) = (wf_mono_ty t \<and> wf_mono_expr e)"
 | "wf_mono_item (IUse v tree) = (True)"

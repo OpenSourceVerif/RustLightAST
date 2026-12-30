@@ -34,7 +34,7 @@ fun inspect_function :: "genv \<Rightarrow> (path_id \<times> fn_decl) \<Rightar
           else String.implode (if formal_ids gs = [] then ''closed'' else type_text tab t)))"
 
 fun inspect_impl :: "genv \<Rightarrow> (path_id \<times> item) \<Rightarrow> inspection list" where
-  "inspect_impl ge (m,IImpl _ gs (Some path) head ws fs) = (let tab = symbols ge;
+  "inspect_impl ge (m,IImpl _ gs (Some (TyAdt p [])) head ws fs) = (let path = written_path p; tab = symbols ge;
      receiver = (\<lambda>t. type_at ge m (zip (formal_ids gs) (actuals gs t)) None head)
    in (String.implode (''%'' @ path_text tab m @ ''/'' @ type_text tab head @ ''/'' @ path_text tab path),
         case lookup_path ge (trait_table ge) m path of None \<Rightarrow> STR ''trait'' | Some tr \<Rightarrow>
@@ -48,7 +48,7 @@ fun inspect_impl :: "genv \<Rightarrow> (path_id \<times> item) \<Rightarrow> in
        | Some t \<Rightarrow> (case receiver t of None \<Rightarrow> STR ''receiver'' | Some u \<Rightarrow>
           (case method_instance ge tr u n (actuals ds t) of None \<Rightarrow> STR ''method''
            | Some (q,theta,d) \<Rightarrow> if check_method_instance ge tr u q theta d = None then STR ''body''
-              else String.implode (if formal_ids gs @ formal_ids ds = [] then ''closed'' else type_text tab t)))))) fs)"
+              else String.implode (if formal_ids gs @ formal_ids ds = [] then ''closed'' else type_text tab t)))))) (impl_functions fs))"
 | "inspect_impl ge _ = []"
 
 definition inspect :: "(integer list list \<times> integer list) list \<Rightarrow> inspection list" where

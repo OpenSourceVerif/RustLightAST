@@ -318,3 +318,128 @@ indexed!(flip, |x| x ^ 1u128.checked_shl(3).unwrap_or(0));
         assert!(matches!(parse_module(initial_symtab(), List::from_source(bad.as_bytes())), Opt::None), "{bad}");
     }
 }
+
+#[test]
+fn associated_items_generic_impl_and_receivers() {
+    std::thread::Builder::new()
+        .stack_size(128 * 1024 * 1024)
+        .spawn(check_impl_trees)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+fn check_impl_trees() {
+    use isabelle_exported::ast::{FnDecl, FnSig, IntTy, Item, Pat, Ty, Vis};
+    use std::{fs, process::Command};
+    fn check_nodes(Module::Module(_, mut items): Module) {
+        assert!(matches!(items.pop(), Some(Item::IStruct(..))));
+        let Some(Item::IImpl(_, _, Opt::Some(Ty::TyAdt(_, mut args)), Ty::TyInt(IntTy::U128), _, mut body)) =
+            items.pop()
+        else {
+            panic!("generic trait")
+        };
+        assert!(matches!(args.pop(), Some(Ty::TyAdt(..))));
+        assert!(args.pop().is_none());
+        assert!(matches!(body.pop(), Some(Item::IFn(_))));
+        let Some(Item::IImpl(_, _, Opt::Some(Ty::TyAdt(..)), _, _, mut body)) = items.pop() else {
+            panic!("Sub")
+        };
+        assert!(matches!(
+            body.pop(),
+            Some(Item::IAlias(Vis::Priv, _, _, _, _))
+        ));
+        let Some(Item::IFn(FnDecl::FnDecl(_, _, FnSig::FnSig(_, _, mut ps, _, _), _))) = body.pop()
+        else {
+            panic!("method")
+        };
+        assert!(matches!(ps.pop(), Some((Pat::PRawIdent(_), _))));
+        assert!(ps.pop().is_some() && ps.pop().is_none());
+        let Some(Item::IImpl(_, _, Opt::None, _, _, mut body)) = items.pop() else {
+            panic!("inherent")
+        };
+        assert!(matches!(body.pop(), Some(Item::IConst(..))));
+        let Some(Item::IFn(FnDecl::FnDecl(_, _, FnSig::FnSig(_, _, mut ps, _, _), _))) = body.pop()
+        else {
+            panic!("borrowed receiver")
+        };
+        assert!(matches!(ps.pop(), Some((Pat::PRawIdent(_), Ty::TyRef(..)))));
+        assert!(items.pop().is_none());
+    }
+    let src = br#"
+struct Count(u128);
+impl From<Count> for u128 { fn from(value: Count) -> u128 { value.0 } }
+impl std::ops::Sub for Count {
+    type Output = Self;
+    fn sub(self, rhs: Self) -> Self {
+        if self.0 <= rhs.0 { Self::ZERO } else { Self(self.0 - rhs.0) }
+    }
+}
+impl Count {
+    const ZERO: Self = Self(0);
+    fn value(&self) -> u128 { self.0 }
+}
+"#;
+    let Opt::Some((tab, tree)) = parse_module(initial_symtab(), List::from_source(src)) else {
+        panic!("parse impl")
+    };
+    check_nodes(tree.clone());
+    let printed = print_module(tab.clone(), tree);
+    let Opt::Some((again, tree)) = parse_module(tab, printed.clone()) else {
+        panic!("reparse impl")
+    };
+    check_nodes(tree.clone());
+    fn bytes(mut src: List<u8>) -> Vec<u8> {
+        let mut out = vec![];
+        while let Some(x) = src.pop() {
+            out.push(x);
+        }
+        out
+    }
+    let mut text = bytes(printed);
+    assert_eq!(text, bytes(print_module(again, tree)));
+    text.extend_from_slice(b"\nfn main(){assert_eq!((Count(1)-Count(2)).value(),0);assert_eq!(u128::from(Count(9)-Count(3)),6);}\n");
+    let dir = std::env::temp_dir().join(format!("rustlight-impl-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("sample.rs"), &text).unwrap();
+    let out = Command::new("rustc")
+        .current_dir(&dir)
+        .args(["--edition=2024", "sample.rs"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&text),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(Command::new(dir.join("sample")).status().unwrap().success());
+    fs::remove_dir_all(dir).unwrap();
+    // A real method forces the normalization path. The same tokens
+    // in a macro transcriber and a macro argument must remain data.
+    let nested = br#"mod test {
+        macro_rules! emit { () => { impl A { fn f(self) {} } } }
+        consume!(impl A { fn f(self) {} });
+        impl A { fn f(self) {} }
+    }"#;
+    let Opt::Some((tab, tree)) = parse_module(initial_symtab(), List::from_source(nested))
+        else { panic!("mixed macro and impl module") };
+    let mixed = String::from_utf8(bytes(print_module(tab, tree))).unwrap();
+    let compact: String = mixed.chars().filter(|c| !c.is_whitespace()).collect();
+    assert_eq!(compact.matches("fnf(self)").count(), 2, "{mixed}");
+    assert_eq!(compact.matches("fnf(self:Self)").count(), 1, "{mixed}");
+    for bad in [
+        "fn outside(self) {}",
+        "impl Trait for T { type Output = ; }",
+        "impl X { struct Nested; }",
+        "impl Trait for T { use x; }",
+        "impl U { fn read(&self x: X) {} }",
+    ] {
+        assert!(
+            matches!(
+                parse_module(initial_symtab(), List::from_source(bad.as_bytes())),
+                Opt::None
+            ),
+            "{bad}"
+        );
+    }
+}

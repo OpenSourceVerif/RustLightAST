@@ -30,6 +30,11 @@ definition ty_ident :: "string \<Rightarrow> bool" where
 definition decl_name :: "string \<Rightarrow> bool" where
   "decl_name n = (ty_ident n \<and> n \<notin> set [''self'', ''Self'', ''crate'', ''super''])"
 
+text \<open>Only a pattern binding may use the method receiver keyword.
+  Keep declaration names, field names and type parameters unchanged.\<close>
+definition binding_name :: "string \<Rightarrow> bool" where
+  "binding_name s = (decl_name s \<or> s = ''self'')"
+
 fun ty_lifetime :: "lexeme \<Rightarrow> string option" where
   "ty_lifetime (Atom k s) =
     (if (k = NameTok \<or> k = LiteralTok) \<and> tl s \<noteq> [] \<and> hd s = CHR 0x27 \<and> last s \<noteq> CHR 0x27
@@ -357,9 +362,9 @@ primrec read_pattern :: "nat \<Rightarrow> symtab \<Rightarrow> lexeme list \<Ri
        [Atom NameTok s] \<Rightarrow>
          (if s = ''_'' then Some PWild else case read_lit (Atom NameTok s) of
             Some l \<Rightarrow> Some (PLit l)
-          | None \<Rightarrow> map_option PRawIdent (if decl_name s then symbol tab s else None))
+          | None \<Rightarrow> map_option PRawIdent (if binding_name s then symbol tab s else None))
      | [Atom NameTok m, Atom NameTok s] \<Rightarrow>
-         (if m = ''mut'' \<and> decl_name s then map_option (PVar Mut \<circ> Raw) (symbol tab s) else None)
+         (if m = ''mut'' \<and> binding_name s then map_option (PVar Mut \<circ> Raw) (symbol tab s) else None)
      | [Group Round args] \<Rightarrow> (case args of [] \<Rightarrow> Some (PLit LUnit) | _ \<Rightarrow>
          if ty_parts (ty_sym '','') args = [args] then parse args
          else map_option PTuple (ty_map_options parse (ty_csv args)))

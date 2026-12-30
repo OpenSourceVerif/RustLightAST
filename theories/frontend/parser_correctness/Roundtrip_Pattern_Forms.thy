@@ -101,8 +101,8 @@ proof -
     have "\<not> ty_same_atom t (ty_sym ''|'')" using flat(2) unfolding Cons flat_chunk_def by simp
     then show ?thesis unfolding Cons by (cases t; auto simp: ty_sym_def)
   qed
-  have no_keyword: "decl_name s \<Longrightarrow> s \<noteq> ''if''" for s
-    by (auto simp: decl_name_def ty_ident_def)
+  have no_keyword: "binding_name s \<Longrightarrow> s \<noteq> ''if''" for s
+    by (auto simp: binding_name_def decl_name_def ty_ident_def)
   have head_no_if: "token_name ''if'' \<notin> set (parameter_head_tokens h)"
     if "parameter_head_valid tab h" for h
   proof (cases h)

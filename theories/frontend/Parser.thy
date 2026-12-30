@@ -163,6 +163,36 @@ definition generated_body :: "symtab \<Rightarrow> result_heads \<Rightarrow> pa
       else ts)
     | _ \<Rightarrow> ts)"
 
+text \<open>Normalize shorthand method receivers to Rust's explicit
+  receiver syntax. Only the first argument of an fn header is eligible.\<close>
+definition explicit_receiver :: "lexeme list \<Rightarrow> lexeme list" where
+  "explicit_receiver ts = (let x = token_name ''self''; value = [x,ty_sym '':'',token_name ''Self''];
+    ref = [x,ty_sym '':'',ty_sym ''&'',token_name ''Self''];
+    tail = (\<lambda>ys. ys = [] \<or> ty_starts (ty_sym '','') ys) in
+     if ty_starts x ts \<and> tail (tl ts) then value @ tl ts
+     else if ty_starts (ty_sym ''&'') ts \<and> ty_starts x (tl ts) \<and> tail (drop 2 ts)
+          then ref @ drop 2 ts else ts)"
+
+definition explicit_parameters :: "lexeme list \<Rightarrow> lexeme list" where
+  "explicit_parameters ts = (case ts of Atom NameTok name # Group Round args # more \<Rightarrow>
+     Atom NameTok name # Group Round (explicit_receiver args) # more | _ \<Rightarrow> ts)"
+
+fun receiver_headers :: "nat \<Rightarrow> lexeme list \<Rightarrow> lexeme list" where
+  "receiver_headers 0 ts = ts"
+| "receiver_headers (Suc k) ts = (case ts of
+      Atom NameTok n # more \<Rightarrow> Atom NameTok n # receiver_headers k
+        (if n = ''fn'' then explicit_parameters more else more)
+    | t # more \<Rightarrow> t # receiver_headers k more | [] \<Rightarrow> [])"
+
+text \<open>Only change headers in the immediate body of an impl. In
+  particular, do not descend into the token trees of macro rules.\<close>
+fun impl_headers :: "bool \<Rightarrow> lexeme list \<Rightarrow> lexeme list" where
+  "impl_headers _ [] = []"
+| "impl_headers pending (Group Curly body # ts) =
+    Group Curly (if pending then receiver_headers (length body) body else body) # impl_headers False ts"
+| "impl_headers pending (x # ts) =
+    x # impl_headers (x = token_name ''impl'' \<or> (pending \<and> x \<noteq> ty_sym '';'')) ts"
+
 fun generated_functions :: "result_heads \<Rightarrow> nat \<Rightarrow> symtab \<Rightarrow> lexeme list \<Rightarrow> lexeme list" where
   "generated_functions heads fuel tab ts = (case fuel of 0 \<Rightarrow> ts | Suc k \<Rightarrow>
     (case ts of [] \<Rightarrow> [] | t # rest \<Rightarrow>
@@ -174,10 +204,23 @@ fun generated_functions :: "result_heads \<Rightarrow> nat \<Rightarrow> symtab 
                 Group Curly (generated_body tab heads (map fst params) body) # sub (record_head f (case gs of [] \<Rightarrow> True | _ \<Rightarrow> False) ret heads) more
           | _ \<Rightarrow> sub heads rest))))"
 
-primrec generated_group :: "symtab \<Rightarrow> lexeme \<Rightarrow> lexeme" where
-  "generated_group tab (Atom kind s) = Atom kind s"
-| "generated_group tab (Group d ts) = (let xs = map (generated_group tab) ts in
-     Group d (if d = Curly then generated_sequence (length xs) (generated_functions [] (length xs) tab xs) else xs))"
+text \<open>Token trees passed to a macro are data. Even a semantics-preserving
+  desugaring of an ordinary Rust receiver can change the macro's matches.
+  Skip the delimiter and all its children, including in nested modules.\<close>
+fun generated_groups :: "nat \<Rightarrow> symtab \<Rightarrow> lexeme list \<Rightarrow> lexeme list" where
+  "generated_groups 0 tab ts = ts"
+| "generated_groups (Suc k) tab ts = (case ts of [] \<Rightarrow> [] | t # more \<Rightarrow>
+    (let sub = generated_groups k tab in
+      case t of Atom NameTok s \<Rightarrow>
+       (if ty_starts (ty_sym ''!'') more then
+          (let n = (if s = ''macro_rules'' then 3 else 2) in
+           t # take n more @ sub (drop n more))
+        else t # sub more)
+      | Group d body \<Rightarrow>
+        (let xs = sub body in
+         Group d (if d = Curly then generated_sequence (length xs)
+             (generated_functions [] (length xs) tab (impl_headers False xs)) else xs) # sub more)
+      | _ \<Rightarrow> t # sub more))"
 
 primrec token_source :: "lexeme \<Rightarrow> string" where
   "token_source (Atom kind s) = s @ '' ''"
@@ -185,10 +228,10 @@ primrec token_source :: "lexeme \<Rightarrow> string" where
       concat (map token_source ts) @ lx_close d @ '' ''"
 
 definition generated_tokens :: "symtab \<Rightarrow> lexeme list \<Rightarrow> lexeme list option" where
-  "generated_tokens tab ts = (if list_ex (\<lambda>s. s = ''while'' \<or> s = ''let'' \<or> s = ''match'' \<or> s = ''panic'')
+  "generated_tokens tab ts = (if list_ex (\<lambda>s. s = ''while'' \<or> s = ''let'' \<or> s = ''match'' \<or> s = ''panic'' \<or> s = ''self'')
       (concat (map token_names ts)) then do {
      names \<leftarrow> intern_tokens tab ts;
-     let xs = generated_functions [] (length ts) names (map (generated_group names) ts);
+     let xs = generated_functions [] (length ts) names (impl_headers False (generated_groups (ty_fuel ts) names ts));
      if xs = ts then None else lex_text (concat (map token_source xs)) } else None)"
 
 definition parse_text :: "symtab \<Rightarrow> string \<Rightarrow> (symtab \<times> module) option" where

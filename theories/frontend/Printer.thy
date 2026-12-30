@@ -364,8 +364,8 @@ primrec item_text :: "symtab \<Rightarrow> item \<Rightarrow> string" where
     braces (text_join '' '' (map (\<lambda>s. signature_text tab s @ '';'') sigs))"
 | "item_text tab (IImpl attrs gs tr t ws fns) = concat (map attr_text attrs) @
     ''impl'' @ angles (map (gparam_text tab) gs) @ '' '' @
-    case_option [] (\<lambda>p. path_text tab p @ '' for '') tr @ type_text tab t @ where_text tab ws @
-    '' '' @ braces (text_join newline (map (function_text tab) fns))"
+    case_option [] (\<lambda>p. type_text tab p @ '' for '') tr @ type_text tab t @ where_text tab ws @
+    '' '' @ braces (text_join newline (map (item_text tab) fns))"
 | "item_text tab (IAlias v n gs ws t) = vis_text v @ ''type '' @ name_text tab n @
     angles (map (gparam_text tab) gs) @ where_text tab ws @ '' = '' @ type_text tab t @ '';''
 "

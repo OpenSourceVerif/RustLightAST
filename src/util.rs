@@ -1562,6 +1562,27 @@ pub fn free_vars(e: Expr) -> List<Ident> {
     remdups(crate::util::fv_expr_borrowed(&e.clone()))
 }
 
+pub fn is_method(x0: Item) -> bool {
+    crate::util::is_method_borrowed(&x0)
+}
+
+pub(crate) fn is_method_borrowed(x0: &Item) -> bool {
+    match (x0) {
+        Item::IFn(_) => true,
+        Item::IStruct(_, _, _, _, _, _) => false,
+        Item::IEnum(_, _, _, _, _, _) => false,
+        Item::ITrait(_, _, _, _, _, _, _) => false,
+        Item::IImpl(_, _, _, _, _, _) => false,
+        Item::IAlias(_, _, _, _, _) => false,
+        Item::IConst(_, _, _, _) => false,
+        Item::IUse(_, _) => false,
+        Item::IMacro(_) => false,
+        Item::IMod(_, _, _) => false,
+        Item::IAttributed(_, _) => false,
+        Item::IModuleLints(_, _) => false,
+    }
+}
+
 pub fn wf_mono_ty(x0: Ty) -> bool {
     crate::util::wf_mono_ty_borrowed(&x0)
 }
@@ -2199,7 +2220,8 @@ pub(crate) fn wf_mono_item_borrowed(x0: &Item) -> bool {
                     ))
         }
         Item::ITrait(_, _, _, _, _, _, _) => false,
-        Item::IImpl(attrs, gs, tr, t, ws, fns) => {
+        Item::IImpl(attrs, gs, tr, t, ws, p0) => {
+            let fns = &(**p0);
             crate::List::list_all(
                 ::std::rc::Rc::new(move |a: crate::ast::Attr| -> bool {
                     crate::util::wf_mono_attr_borrowed(&a.clone())
@@ -2209,13 +2231,19 @@ pub(crate) fn wf_mono_item_borrowed(x0: &Item) -> bool {
                 && (crate::runtime::Option::is_none_borrowed(&(*tr).clone())
                     && (crate::util::wf_mono_ty_borrowed(&(*t).clone())
                         && (crate::List::null((*ws).clone())
-                            && crate::List::list_all(
-                                ::std::rc::Rc::new(move |a: crate::ast::FnDecl| -> bool {
-                                    crate::util::wf_mono_fn_decl_borrowed(&a.clone())
+                            && (crate::List::list_all(
+                                ::std::rc::Rc::new(move |a: crate::ast::Item| -> bool {
+                                    crate::util::is_method_borrowed(&a.clone())
                                 })
-                                    as ::std::rc::Rc<dyn Fn(crate::ast::FnDecl) -> bool>,
+                                    as ::std::rc::Rc<dyn Fn(crate::ast::Item) -> bool>,
                                 (*fns).clone(),
-                            )))))
+                            ) && crate::List::list_all(
+                                ::std::rc::Rc::new(move |a: crate::ast::Item| -> bool {
+                                    crate::util::wf_mono_item_borrowed(&a.clone())
+                                })
+                                    as ::std::rc::Rc<dyn Fn(crate::ast::Item) -> bool>,
+                                (*fns).clone(),
+                            ))))))
         }
         Item::IAlias(_, _, gs, ws, t) => {
             crate::List::null((*gs).clone())

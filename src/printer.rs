@@ -3016,62 +3016,74 @@ pub(crate) fn item_text_borrowed(tab: &Symtab, x1: Item) -> List<u8> {
                 ),
             ),
         ),
-        (taba, Item::IImpl(attrs, gs, tr, t, ws, fns)) => append(
-            maps(
-                Rc::new(move |a: Attr| -> List<u8> {
-                    crate::printer::attr_text_borrowed(&a.clone())
-                }) as Rc<dyn Fn(Attr) -> List<u8>>,
-                attrs.clone(),
-            ),
+        (taba, Item::IImpl(attrs, gs, tr, t, ws, p0)) => {
+            let fns = *p0;
             append(
-                identity::<List<u8>>(crate::Bytes::List::literal(b"impl")),
+                maps(
+                    Rc::new(move |a: Attr| -> List<u8> {
+                        crate::printer::attr_text_borrowed(&a.clone())
+                    }) as Rc<dyn Fn(Attr) -> List<u8>>,
+                    attrs.clone(),
+                ),
                 append(
-                    angles(mapa(
-                        {
-                            let taba_cap = (*taba).clone();
-                            Rc::new(move |a: Gparam| -> List<u8> {
-                                crate::printer::gparam_text_borrowed(&taba_cap.clone(), &a.clone())
-                            }) as Rc<dyn Fn(Gparam) -> List<u8>>
-                        },
-                        gs.clone(),
-                    )),
+                    identity::<List<u8>>(crate::Bytes::List::literal(b"impl")),
                     append(
-                        identity::<List<u8>>(crate::Bytes::List::literal(b" ")),
-                        append(
-                            match (tr.clone()) {
-                                Option::None => identity::<List<u8>>(List::nil()),
-                                Option::Some(p) => append(
-                                    path_text((*taba).clone(), p.clone()),
-                                    identity::<List<u8>>(crate::Bytes::List::literal(b" for ")),
-                                ),
+                        angles(mapa(
+                            {
+                                let taba_cap = (*taba).clone();
+                                Rc::new(move |a: Gparam| -> List<u8> {
+                                    crate::printer::gparam_text_borrowed(
+                                        &taba_cap.clone(),
+                                        &a.clone(),
+                                    )
+                                }) as Rc<dyn Fn(Gparam) -> List<u8>>
                             },
+                            gs.clone(),
+                        )),
+                        append(
+                            identity::<List<u8>>(crate::Bytes::List::literal(b" ")),
                             append(
-                                crate::printer::type_text_borrowed(&(*taba).clone(), t.clone()),
+                                match (tr.clone()) {
+                                    Option::None => identity::<List<u8>>(List::nil()),
+                                    Option::Some(p) => append(
+                                        crate::printer::type_text_borrowed(
+                                            &(*taba).clone(),
+                                            p.clone(),
+                                        ),
+                                        identity::<List<u8>>(crate::Bytes::List::literal(b" for ")),
+                                    ),
+                                },
                                 append(
-                                    where_text((*taba).clone(), ws.clone()),
+                                    crate::printer::type_text_borrowed(&(*taba).clone(), t.clone()),
                                     append(
-                                        identity::<List<u8>>(crate::Bytes::List::literal(b" ")),
-                                        braces(text_join(
-                                            newline(),
-                                            mapa(
-                                                {
-                                                    let taba_cap = (*taba).clone();
-                                                    Rc::new(move |a: FnDecl| -> List<u8> {
-                                                        function_text(taba_cap.clone(), a.clone())
-                                                    })
-                                                        as Rc<dyn Fn(FnDecl) -> List<u8>>
-                                                },
-                                                fns.clone(),
-                                            ),
-                                        )),
+                                        where_text((*taba).clone(), ws.clone()),
+                                        append(
+                                            identity::<List<u8>>(crate::Bytes::List::literal(b" ")),
+                                            braces(text_join(
+                                                newline(),
+                                                mapa(
+                                                    {
+                                                        let taba_cap = (*taba).clone();
+                                                        Rc::new(move |a: Item| -> List<u8> {
+                                                            crate::printer::item_text_borrowed(
+                                                                &taba_cap.clone(),
+                                                                a.clone(),
+                                                            )
+                                                        })
+                                                            as Rc<dyn Fn(Item) -> List<u8>>
+                                                    },
+                                                    fns.clone(),
+                                                ),
+                                            )),
+                                        ),
                                     ),
                                 ),
                             ),
                         ),
                     ),
                 ),
-            ),
-        ),
+            )
+        }
         (taba, Item::IAlias(v, n, gs, ws, t)) => append(
             crate::printer::vis_text_borrowed(&v),
             append(

@@ -284,8 +284,8 @@ fun resolve_leaf :: "genv \<Rightarrow> path_id \<Rightarrow> item \<Rightarrow>
 | "resolve_leaf ge m (IAlias v n g w t) = do { u \<leftarrow> resolved_ty ge m t; pure_f (IAlias v n g w u) }"
 | "resolve_leaf ge m (IUse v u) = pure_f (IUse v u)"
 | "resolve_leaf ge m (IMod v n None) = pure_f (IMod v n None)"
-| "resolve_leaf ge m (IImpl a [] None t [] fs) = do { u \<leftarrow> resolved_ty ge m t;
-     gs \<leftarrow> list_f (resolve_function ge m) fs; pure_f (IImpl a [] None u [] gs) }"
+| "resolve_leaf ge m (IImpl a [] None t [] fs) = (if list_all is_method fs then do { u \<leftarrow> resolved_ty ge m t;
+     gs \<leftarrow> list_f (resolve_function ge m) (impl_functions fs); pure_f (IImpl a [] None u [] (map IFn gs)) } else lift_f None)"
 | "resolve_leaf ge m _ = lift_f None"
 
 fun resolve_nested :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> item \<Rightarrow> item fresh" where
@@ -350,8 +350,8 @@ fun select_item :: "nat \<Rightarrow> genv \<Rightarrow> path_id list \<Rightarr
      | IAttributed attrs x \<Rightarrow> map_option (IAttributed attrs) (select_item k ge ps m x)
      | IModuleLints lints xs \<Rightarrow> Some (IModuleLints lints (List.map_filter (select_item k ge ps m) xs))
      | IImpl a [] None (TyAdt p []) [] fs \<Rightarrow> (case lookup_path ge (adt_table ge) m (written_path p) of
-         None \<Rightarrow> None | Some owner \<Rightarrow> (let gs = filter (\<lambda>f. owner @ [function_name f] \<in> set ps) fs in
-            if gs = [] then None else Some (IImpl a [] None (TyAdt p []) [] gs)))
+         None \<Rightarrow> None | Some owner \<Rightarrow> (let gs = filter (\<lambda>f. owner @ [function_name f] \<in> set ps) (impl_functions fs) in
+            if gs = [] then None else Some (IImpl a [] None (TyAdt p []) [] (map IFn gs))))
      | _ \<Rightarrow> if keep_selected ps m i then Some i else None)"
 
 fun select_entries :: "path_id list \<Rightarrow> crate \<Rightarrow> crate option" where

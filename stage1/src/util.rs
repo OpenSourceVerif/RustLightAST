@@ -1445,6 +1445,24 @@ pub fn free_vars (e: Expr) -> List<Ident> {
     remdups(fv_expr(e.clone()))
 }
 
+pub fn is_method (x0: Item) -> bool {
+    match x0 {
+        Item::IFn (_) => true,
+        Item::IStruct (_, _, _, _, _, _) => false,
+        Item::IEnum (_, _, _, _, _, _) => false,
+        Item::ITrait (_, _, _, _, _, _, _) => false,
+        Item::IImpl (_, _, _, _, _, _) => false,
+        Item::IAlias (_, _, _, _, _) => false,
+        Item::IConst (_, _, _, _) => false,
+        Item::IUse (_, _) => false,
+        Item::IMacro (_) => false,
+        Item::IMod (_, _, _) => false,
+        Item::IAttributed (_, _) => false,
+        Item::IModuleLints (_, _) => false,
+        _ => panic!("non-exhaustive match"),
+    }
+}
+
 pub fn wf_mono_ty (x0: Ty) -> bool {
     match x0 {
         Ty::TyUnit => true,
@@ -1988,17 +2006,25 @@ pub fn wf_mono_item (x0: Item) -> bool {
             variants.clone()
         )),
         Item::ITrait (_, _, _, _, _, _, _) => false,
-        Item::IImpl (attrs, gs, tr, t, ws, fns) => crate::List::list_all(
-            ::std::rc::Rc::new(move |a: crate::ast::Attr| -> bool {
-                wf_mono_attr(a.clone())
-            }) as ::std::rc::Rc<dyn Fn(crate::ast::Attr) -> bool>,
-            attrs.clone()
-        ) && (crate::List::null(gs.clone()) && (crate::Option::is_none(tr.clone()) && (wf_mono_ty(t.clone()) && (crate::List::null(ws.clone()) && crate::List::list_all(
-            ::std::rc::Rc::new(move |a: crate::ast::FnDecl| -> bool {
-                wf_mono_fn_decl(a.clone())
-            }) as ::std::rc::Rc<dyn Fn(crate::ast::FnDecl) -> bool>,
-            fns.clone()
-        ))))),
+        Item::IImpl (attrs, gs, tr, t, ws, p0) => {
+            let fns = *p0;
+            crate::List::list_all(
+                ::std::rc::Rc::new(move |a: crate::ast::Attr| -> bool {
+                    wf_mono_attr(a.clone())
+                }) as ::std::rc::Rc<dyn Fn(crate::ast::Attr) -> bool>,
+                attrs.clone()
+            ) && (crate::List::null(gs.clone()) && (crate::Option::is_none(tr.clone()) && (wf_mono_ty(t.clone()) && (crate::List::null(ws.clone()) && (crate::List::list_all(
+                ::std::rc::Rc::new(move |a: crate::ast::Item| -> bool {
+                    is_method(a.clone())
+                }) as ::std::rc::Rc<dyn Fn(crate::ast::Item) -> bool>,
+                fns.clone()
+            ) && crate::List::list_all(
+                ::std::rc::Rc::new(move |a: crate::ast::Item| -> bool {
+                    wf_mono_item(a.clone())
+                }) as ::std::rc::Rc<dyn Fn(crate::ast::Item) -> bool>,
+                fns.clone()
+            ))))))
+        },
         Item::IAlias (_, _, gs, ws, t) => crate::List::null(gs.clone()) && (crate::List::null(ws.clone()) && wf_mono_ty(t.clone())),
         Item::IConst (_, _, t, e) => wf_mono_ty(t.clone()) && wf_mono_expr(e.clone()),
         Item::IUse (_, _) => true,

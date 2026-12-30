@@ -81,7 +81,7 @@ proof -
   let ?head = "Named m s i"
   let ?wrapped = "at_pattern_form m s i f"
   let ?ts = "match_pattern_tokens ?wrapped"
-  have name: "printed_identifier s" and decl: "decl_name s" and ids: "symbol tab s = Some i"
+  have name: "printed_identifier s" and decl: "binding_name s" and ids: "symbol tab s = Some i"
     using head_valid by simp_all
   have display: "pattern_text tab (match_pattern_ast f) = match_pattern_text f"
     using valid unfolding match_rendered_pattern_valid_def by blast
@@ -101,7 +101,7 @@ proof -
   have cost: "match_pattern_steps ?wrapped \<le> length (match_pattern_text ?wrapped)"
     using width valid unfolding match_rendered_pattern_valid_def
     by (cases m; simp add: at_pattern_form_def parens_def enclosure_def; arith)
-  have no_guard: "s \<noteq> ''if''" using decl by (auto simp: decl_name_def ty_ident_def)
+  have no_guard: "s \<noteq> ''if''" using decl by (auto simp: binding_name_def decl_name_def ty_ident_def)
   have safe: "\<not> ty_starts (ty_sym ''|'') ?ts" "token_name ''if'' \<notin> set ?ts" "ty_sym ''=>'' \<notin> set ?ts"
     using no_guard by (cases m; simp add: at_pattern_form_def ty_sym_def token_name_def)+
   have read: "read_pattern n tab ?ts = Some (match_pattern_ast ?wrapped)" if budget: "2 * weight ?ts + 1 \<le> n" for n

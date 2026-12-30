@@ -121,7 +121,7 @@ definition named_field_form_ast where
   "named_field_form_ast = (\<lambda>(v,s,i,t). (v,i,compound_type_ast t))"
 
 definition named_field_form_valid where
-  "named_field_form_valid tab = (\<lambda>(v,s,i,t). parameter_valid tab (SimpleBinder (Named Shared s i),t))"
+  "named_field_form_valid tab = (\<lambda>(v,s,i,t). decl_name s \<and> parameter_valid tab (SimpleBinder (Named Shared s i),t))"
 
 private lemma read_tuple_field_form:
   assumes valid: "tuple_field_form_valid tab f" and fuel: "2 * weight (tuple_field_form_tokens f) \<le> Suc k"
@@ -664,7 +664,7 @@ proof -
     by (simp add: source_token_valid_def printed_token_names_known_def named_field_form_tokens_def
         parameter_tokens_def ty_sym_def list_all_append)
   show ?thesis using forms(1,2) spell sym decl names
-    by (intro exI[of _ "(v,s,i,form)"]; simp add: parameter_valid_def named_field_form_valid_def named_field_form_ast_def)
+    by (intro exI[of _ "(v,s,i,form)"]; simp add: parameter_valid_def named_field_form_valid_def named_field_form_ast_def binding_name_def)
 qed
 
 private lemma joined_field_names:

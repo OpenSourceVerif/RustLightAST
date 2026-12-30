@@ -22,14 +22,14 @@ type_synonym trait_goal = "trait_id \<times> ty"
 type_synonym impl_instance = "path_id \<times> ty_context \<times> gparam list \<times> wpred list \<times> ty \<times> fn_decl list"
 
 fun match_impl :: "genv \<Rightarrow> trait_id \<Rightarrow> ty \<Rightarrow> (path_id \<times> item) \<Rightarrow> impl_instance option" where
-  "match_impl ge tr t (m,IImpl _ gs (Some name) head ws fs) =
-    (if lookup_path ge (trait_table ge) m name \<noteq> Some tr then None else do {
+  "match_impl ge tr t (m,IImpl _ gs (Some (TyAdt name [])) head ws fs) =
+    (if \<not> list_all is_method fs \<or> lookup_path ge (trait_table ge) m (written_path name) \<noteq> Some tr then None else do {
        (env,s) \<leftarrow> run_infer (do {
          theta \<leftarrow> instantiate_i gs [];
          pat \<leftarrow> lift_i (type_at ge m theta None head);
          unify_ty pat t; pure_i theta }) empty_istate;
        let theta = map (map_prod id (resolve_ivar s)) env;
-       if list_all (ground_type \<circ> snd) theta then Some (m,theta,gs,ws,head,fs) else None })"
+       if list_all (ground_type \<circ> snd) theta then Some (m,theta,gs,ws,head,impl_functions fs) else None })"
 | "match_impl _ _ _ _ = None"
 
 definition select_impl :: "genv \<Rightarrow> trait_id \<Rightarrow> ty \<Rightarrow> impl_instance option" where

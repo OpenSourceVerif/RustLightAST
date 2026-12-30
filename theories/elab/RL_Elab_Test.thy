@@ -203,7 +203,7 @@ fun checked_slot :: "expr \<Rightarrow> bool list \<Rightarrow> bool" where
 fun complete_item :: "item \<Rightarrow> bool" where
   "complete_item (IFn f) = list_all id (fold_fn_decl checked_slot f)"
 | "complete_item (IConst _ _ _ e) = fold_expr checked_slot e"
-| "complete_item (IImpl _ _ _ _ _ fs) = list_all (list_all id \<circ> fold_fn_decl checked_slot) fs"
+| "complete_item (IImpl _ _ _ _ _ fs) = (list_all is_method fs \<and> list_all (list_all id \<circ> fold_fn_decl checked_slot) (impl_functions fs))"
 | "complete_item (IMod _ _ xs) = all_opt (list_all complete_item) xs"
 | "complete_item _ = True"
 

@@ -185,8 +185,10 @@ definition standard_new :: "genv \<Rightarrow> path_id \<Rightarrow> path_id opt
      q \<noteq> [] \<and> path_names (symbols ge) [last q] = [''new''] \<and> standard_container ge m (butlast q) k)"
 
 fun register_impl :: "(path_id \<times> item) \<Rightarrow> genv \<Rightarrow> genv" where
-  "register_impl (m, IImpl _ [] None (TyAdt p []) [] fs) ge = (case adt_owner (Suc (length (alias_table ge))) ge m (written_path p) of
-     None \<Rightarrow> ge | Some owner \<Rightarrow> (let entries = map (\<lambda>f. (owner @ [function_name f],f)) fs in
+  "register_impl (m, IImpl a [] None (TyAdt p []) [] fs) ge = (
+     if \<not> list_all is_method fs then ge\<lparr>impl_table := (m,IImpl a [] None (TyAdt p []) [] fs) # impl_table ge\<rparr>
+     else case adt_owner (Suc (length (alias_table ge))) ge m (written_path p) of
+     None \<Rightarrow> ge | Some owner \<Rightarrow> (let entries = map (\<lambda>f. (owner @ [function_name f],f)) (impl_functions fs) in
        ge\<lparr>fn_table := entries @ fn_table ge, fn_modules := map (\<lambda>(q,f). (q,m)) entries @ fn_modules ge\<rparr>))"
 | "register_impl (m, ITrait a v tr gs bs ws fs) ge =
     ge\<lparr>trait_table := (m @ tr,ITrait a v tr gs bs ws fs) # trait_table ge\<rparr>"

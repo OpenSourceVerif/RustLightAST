@@ -126,7 +126,7 @@ fun surface_item :: "item \<Rightarrow> item" where
 | "surface_item (IMod v n xs) = IMod v n (map_option (map surface_item) xs)"
 | "surface_item (IAttributed attrs i) = IAttributed attrs (surface_item i)"
 | "surface_item (IModuleLints lints xs) = IModuleLints lints (map surface_item xs)"
-| "surface_item (IImpl a g tr t w fs) = IImpl a g tr (surface_ty t) w (map surface_fn_decl fs)"
+| "surface_item (IImpl a g tr t w fs) = IImpl a g (map_option surface_ty tr) (surface_ty t) w (map surface_item fs)"
 | "surface_item i = i"
 
 fun surface_module :: "module \<Rightarrow> module" where

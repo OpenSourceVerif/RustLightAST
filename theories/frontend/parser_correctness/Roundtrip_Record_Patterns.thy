@@ -466,7 +466,7 @@ private lemma shorthand_pattern_piece:
 proof -
   let ?binder = "BindingHead (Named Shared s i)"
   let ?f = "match_binding_pattern ?binder"
-  have valid: "binding_pattern_valid tab ?binder" using name by simp
+  have valid: "binding_pattern_valid tab ?binder" using name by (simp add: binding_name_def)
   have comma: "comma_pattern_piece ?f"
     unfolding match_binding_pattern_def match_rendered_pattern.select_convs comma_pattern_piece_def binder_separators_clear_def
     by (auto simp: ty_sym_def flat_chunk_def intro!: flat_chunk_angle_opaque)

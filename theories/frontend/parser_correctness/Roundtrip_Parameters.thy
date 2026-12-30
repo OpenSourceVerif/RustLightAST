@@ -19,7 +19,7 @@ fun parameter_head_tokens where
 fun parameter_head_valid where
   "parameter_head_valid tab Anonymous = True"
 | "parameter_head_valid tab (Named m name i) =
-   (printed_identifier name \<and> decl_name name \<and> symbol tab name = Some i)"
+   (printed_identifier name \<and> binding_name name \<and> symbol tab name = Some i)"
 
 fun parameter_head_text where
   "parameter_head_text Anonymous = ''_''"
@@ -34,7 +34,7 @@ proof (cases head)
   then show ?thesis by (simp add: ty_sym_def Let_def read_integer_range_pattern_def)
 next
   case (Named m name i)
-  then show ?thesis using assms by (cases m; auto simp: ty_sym_def Let_def read_integer_range_pattern_def read_lit_def decl_name_def ty_ident_def)
+  then show ?thesis using assms by (cases m; auto simp: ty_sym_def Let_def read_integer_range_pattern_def read_lit_def binding_name_def decl_name_def ty_ident_def)
 qed
 
 private lemma flat_parameter_head:
@@ -524,16 +524,24 @@ private lemma grouped_pattern_source:
   by (simp add: source_token_valid_def list_all_iff)
 
 private lemma make_parameter_head_known:
-  assumes decl: "decl_name name" "symbol tab name = Some i" and src: "source_token_valid tab (Atom NameTok name)"
+  assumes decl: "binding_name name" "symbol tab name = Some i" and src: "source_token_valid tab (Atom NameTok name)"
     and mode: "m = Mut \<Longrightarrow> source_token_valid tab (Atom NameTok ''mut'')"
   shows "parameter_head_valid tab (Named m name i)"
     "printed_token_names_known tab (parameter_head_tokens (Named m name i))"
 proof -
-  have take: "take_name tab [Atom NameTok name] = Some (i,[])" using decl by simp
+  have word: "decl_name name \<or> name = ''self''" using decl unfolding binding_name_def by simp
   have lexer: "list_all lexer_identifiers [Atom NameTok name]"
     using source_tokens_are_lexed[of tab "[Atom NameTok name]"] src by simp
-  obtain s where "name = s" "printed_identifier s"
-    using read_source_declared_name[OF take lexer] by auto
+  have "printed_identifier name"
+  proof (cases "decl_name name")
+    case True
+    have take: "take_name tab [Atom NameTok name] = Some (i,[])" using True decl by simp
+    show ?thesis using read_source_declared_name[OF take lexer] by auto
+  next
+    case False
+    then have "name = ''self''" using word by blast
+    then show ?thesis by (simp add: printed_identifier_def simple_identifier_def lx_name_start_def lx_name_char_def lx_digit_def)
+  qed
   then show "parameter_head_valid tab (Named m name i)" using decl by simp
   show "printed_token_names_known tab (parameter_head_tokens (Named m name i))"
     using src mode by (cases m; simp_all add: printed_token_names_known_def source_token_valid_def)
@@ -597,8 +605,8 @@ private lemma source_pattern_outer_head:
   assumes read: "read_pattern (Suc n) tab ts = Some p" and valid: "source_parameter_head p"
   shows "(\<exists>s. ts = [Atom NameTok s] \<and>
         ((s = ''_'' \<and> p = PWild) \<or>
-          (decl_name s \<and> (\<exists>i. symbol tab s = Some i \<and> p = PRawIdent i)))) \<or>
-    (\<exists>s i. ts = [Atom NameTok ''mut'', Atom NameTok s] \<and> decl_name s \<and>
+          (binding_name s \<and> (\<exists>i. symbol tab s = Some i \<and> p = PRawIdent i)))) \<or>
+    (\<exists>s i. ts = [Atom NameTok ''mut'', Atom NameTok s] \<and> binding_name s \<and>
         symbol tab s = Some i \<and> p = PVar Mut (Raw i)) \<or>
     (\<exists>args. ts = [Group Round args] \<and> read_pattern n tab args = Some p)"
 proof -
@@ -635,8 +643,8 @@ next
   case (Suc n)
   from source_pattern_outer_head[OF Suc.prems(1,3)] consider
     (Wild) s where "ts = [Atom NameTok s]" "s = ''_''" "p = PWild"
-  | (Binding) s i where "ts = [Atom NameTok s]" "decl_name s" "symbol tab s = Some i" "p = PRawIdent i"
-  | (Mutable) s i where "ts = [Atom NameTok ''mut'', Atom NameTok s]" "decl_name s"
+  | (Binding) s i where "ts = [Atom NameTok s]" "binding_name s" "symbol tab s = Some i" "p = PRawIdent i"
+  | (Mutable) s i where "ts = [Atom NameTok ''mut'', Atom NameTok s]" "binding_name s"
       "symbol tab s = Some i" "p = PVar Mut (Raw i)"
   | (Grouped) args where "ts = [Group Round args]" "read_pattern n tab args = Some p"
     by blast

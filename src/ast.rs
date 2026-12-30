@@ -160,7 +160,7 @@ pub enum Item {
     IStruct (List<Attr>, Vis, u64, List<Gparam>, List<Wpred>, Fields),
     IEnum (List<Attr>, Vis, u64, List<Gparam>, List<Wpred>, List<(u64, Fields)>),
     ITrait (List<Attr>, Vis, List<u64>, List<Gparam>, List<Bound>, List<Wpred>, List<FnSig>),
-    IImpl (List<Attr>, List<Gparam>, Option<List<u64>>, Ty, List<Wpred>, List<FnDecl>),
+    IImpl (List<Attr>, List<Gparam>, Option<Ty>, Ty, List<Wpred>, Box<List<Item>>),
     IAlias (Vis, u64, List<Gparam>, List<Wpred>, Ty),
     IConst (Vis, u64, Ty, Expr),
     IUse (Vis, UseTree),

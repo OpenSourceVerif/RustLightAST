@@ -331,10 +331,10 @@ definition valid_impl_head :: "genv \<Rightarrow> path_id \<Rightarrow> gparam l
      Some (admissible scope (Some [(tr,t)])) })"
 
 fun check_impl_definitions :: "genv \<Rightarrow> (path_id \<times> item) \<Rightarrow> bool" where
-  "check_impl_definitions ge (m,IImpl _ gs (Some name) head ws fs) =
-     (case lookup_path ge (trait_table ge) m name of None \<Rightarrow> False | Some tr \<Rightarrow>
-        valid_impl_head ge m gs ws tr head \<and>
-        list_all (\<lambda>f. check_method_definition ge m gs ws tr head f \<noteq> None) fs)"
+  "check_impl_definitions ge (m,IImpl _ gs (Some (TyAdt name [])) head ws fs) =
+     (case lookup_path ge (trait_table ge) m (written_path name) of None \<Rightarrow> False | Some tr \<Rightarrow>
+        list_all is_method fs \<and> valid_impl_head ge m gs ws tr head \<and>
+        list_all (\<lambda>f. check_method_definition ge m gs ws tr head f \<noteq> None) (impl_functions fs))"
 | "check_impl_definitions ge _ = False"
 
 definition check_definitions :: "genv \<Rightarrow> bool" where

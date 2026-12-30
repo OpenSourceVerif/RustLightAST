@@ -152,14 +152,6 @@ definition read_fn_decl :: "nat \<Rightarrow> symtab \<Rightarrow> attr list \<R
      map_option (\<lambda>b. (FnDecl attrs v sig b,rest)) (read_rust_block (expression_fuel body) tab body)
    }"
 
-definition read_method :: "nat \<Rightarrow> symtab \<Rightarrow> fn_decl reader" where
-  "read_method fuel tab ts = do {
-     (attrs, rest) \<leftarrow> read_attrs fuel ts;
-     (v, tail) \<leftarrow> read_vis rest;
-     more \<leftarrow> after_token (token_name ''fn'') tail;
-     read_fn_decl fuel tab attrs v more
-   }"
-
 definition read_trait_method :: "nat \<Rightarrow> symtab \<Rightarrow> fn_sig reader" where
   "read_trait_method fuel tab ts = do {
     rhs \<leftarrow> after_token (token_name ''fn'') ts;
@@ -181,12 +173,18 @@ definition read_module_items :: "nat \<Rightarrow> item reader \<Rightarrow> lex
      Some (if attrs = [] then items else [IModuleLints attrs items])
    }"
 
-definition read_impl_head :: "nat \<Rightarrow> symtab \<Rightarrow> (trait_id option \<times> ty) reader" where
+fun is_impl_member :: "item \<Rightarrow> bool" where
+  "is_impl_member (IFn _) = True"
+| "is_impl_member (IAlias Priv _ [] [] _) = True"
+| "is_impl_member (IConst _ _ _ _) = True"
+| "is_impl_member _ = False"
+
+definition read_impl_head :: "nat \<Rightarrow> symtab \<Rightarrow> (ty option \<times> ty) reader" where
   "read_impl_head fuel tab ts = do {
      (t, after) \<leftarrow> read_type fuel tab ts;
      if ty_starts (token_name ''for'') after then
-        (case t of TyAdt p [] \<Rightarrow>
-          map_option (apfst (Pair (Some (written_path p)))) (read_type fuel tab (tl after)) | _ \<Rightarrow> None)
+        (case t of TyAdt p args \<Rightarrow>
+          map_option (apfst (Pair (Some t))) (read_type fuel tab (tl after)) | _ \<Rightarrow> None)
      else Some ((None,t),after)
    }"
 
@@ -277,8 +275,8 @@ primrec read_item :: "nat \<Rightarrow> symtab \<Rightarrow> item reader" where
           ((tr,t),r') \<leftarrow> read_impl_head fuel tab r;
           (ws,r'') \<leftarrow> predicates r';
           (body,more) \<leftarrow> take_block r'';
-          fns \<leftarrow> read_many fuel (read_method fuel tab) body;
-          Some (IImpl attrs gs tr t ws fns,more)
+          fns \<leftarrow> read_many fuel (read_item fuel tab) body;
+          if list_all is_impl_member fns then Some (IImpl attrs gs tr t ws fns,more) else None
         } else if tag = ''trait'' then do {
           (tr,r) \<leftarrow> read_path tab tokens;
           (gs,r') \<leftarrow> generic r;

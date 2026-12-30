@@ -27,11 +27,11 @@ datatype (plugins del: quickcheck_full_exhaustive quickcheck_narrowing) marker_f
   | CloneEnum "string list"
 
 fun marker_facts :: "symtab \<Rightarrow> item \<Rightarrow> marker_fact list" where
-  "marker_facts tab (IImpl _ gs (Some tr) (TyAdt p []) [] methods) =
-    (let cls = path_names tab tr; typ = path_names tab (written_path p) in
+  "marker_facts tab (IImpl _ gs (Some (TyAdt tr [])) (TyAdt p []) [] methods) =
+    (let cls = path_names tab (written_path tr); typ = path_names tab (written_path p) in
       case gs of
         [] \<Rightarrow> HasImpl cls typ # (case methods of
-          [FnDecl _ _ (FnSig n [] [] _ []) (Body [] (Some (Expr (EPath q []) _)))] \<Rightarrow>
+          [IFn (FnDecl _ _ (FnSig n [] [] _ []) (Body [] (Some (Expr (EPath q []) _))))] \<Rightarrow>
             [UnitBody cls typ (path_names tab [n]) (path_names tab (written_path q))]
           | _ \<Rightarrow> [])
       | [GPType i [BTrait a [], BTrait b []]] \<Rightarrow>

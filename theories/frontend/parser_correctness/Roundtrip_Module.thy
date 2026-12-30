@@ -9,7 +9,7 @@ text \<open>Each inline module pairs its own lint settings with its child items.
 datatype item_tree =
     LeafItem item_form
   | MacroTree macro_item
-  | Implementation "attr list" "bare_generic_form list" "plain_type_path option" compound_type_form "where_predicate_form list" "item_form list"
+  | Implementation "attr list" "bare_generic_form list" "compound_type_form option" compound_type_form "where_predicate_form list" "item_form list"
   | ExternalModule "attr list" vis string sym_id
   | InlineModule "attr list" vis string sym_id "lint_settings list" "item_tree list"
 
@@ -30,7 +30,7 @@ definition module_head_valid where
 fun tree_valid where
   "tree_valid tab (LeafItem f) = item_form_valid tab f"
 | "tree_valid tab (MacroTree m) = macro_shape m"
-| "tree_valid tab (Implementation attrs gs p t ws fs) = (list_all attribute_valid attrs \<and> impl_target_valid tab p t \<and> list_all (impl_method_form_valid tab) fs
+| "tree_valid tab (Implementation attrs gs p t ws fs) = (list_all attribute_valid attrs \<and> impl_target_valid tab p t \<and> list_all (impl_member_form_valid tab) fs
      \<and> list_all (bare_generic_valid tab) gs \<and> list_all (where_predicate_valid tab) ws)"
 | "tree_valid tab (ExternalModule attrs v s i) = module_head_valid tab attrs s i"
 | "tree_valid tab (InlineModule attrs v s i specs children) =
@@ -178,7 +178,7 @@ next
   then show ?case by (simp only: tree_valid.simps tree_tokens.simps tree_ast.simps read_printed_macro)
 next
   case (Implementation attrs gs p t ws fs)
-  have forms: "list_all attribute_valid attrs" "impl_target_valid tab p t" "list_all (impl_method_form_valid tab) fs"
+  have forms: "list_all attribute_valid attrs" "impl_target_valid tab p t" "list_all (impl_member_form_valid tab) fs"
     "list_all (bare_generic_valid tab) gs" "list_all (where_predicate_valid tab) ws"
     using Implementation.prems(1) by simp_all
   obtain j where k: "k = Suc j" using Implementation.prems(2) by (cases k; auto)
@@ -191,10 +191,10 @@ next
     show ?thesis using count tokens_length_weight[of "printed_impl_tokens attrs gs p t ws fs"] Implementation.prems(2)
       unfolding tree_tokens.simps k by arith
   qed
-  have target: "2 * weight (compound_type_tokens t) \<le> Suc j"
-    using Implementation.prems(2) unfolding tree_tokens.simps k printed_impl_tokens_def impl_target_tokens_def
+  have target: "2 * weight (impl_target_tokens p t) \<le> Suc j"
+    using Implementation.prems(2) unfolding tree_tokens.simps k printed_impl_tokens_def
     by (simp only: append_assoc append_Cons weight_append weight_nil_cons group_token_count; arith)
-  have methods: "2 * weight (impl_methods_tokens fs) \<le> Suc j"
+  have methods: "2 * weight (impl_methods_tokens fs) \<le> j"
     using Implementation.prems(2) unfolding tree_tokens.simps k printed_impl_tokens_def
     by (simp only: append_assoc append_Cons weight_append weight_nil_cons group_token_count; arith)
   have where_fuel: "2 * weight (where_clause_tokens ws) \<le> Suc j"
@@ -382,7 +382,7 @@ next
   show ?case by (simp only: tree_steps.simps tree_text.simps tree_tokens.simps ok if_True scan_macro_item[OF ok])
 next
   case (Implementation attrs gs p t ws fs)
-  then have valid: "list_all attribute_valid attrs" "impl_target_valid tab p t" "list_all (impl_method_form_valid tab) fs"
+  then have valid: "list_all attribute_valid attrs" "impl_target_valid tab p t" "list_all (impl_member_form_valid tab) fs"
     "list_all (bare_generic_valid tab) gs" "list_all (where_predicate_valid tab) ws"
     by simp_all
   show ?case unfolding tree_text.simps tree_steps.simps tree_tokens.simps
@@ -458,7 +458,7 @@ next
   then show ?case by simp
 next
   case (Implementation attrs gs p t ws fs)
-  then have valid: "impl_target_valid tab p t" "list_all (impl_method_form_valid tab) fs"
+  then have valid: "impl_target_valid tab p t" "list_all (impl_member_form_valid tab) fs"
     "list_all (bare_generic_valid tab) gs" "list_all (where_predicate_valid tab) ws" by simp_all
   show ?case unfolding tree_ast.simps tree_text.simps by (rule print_impl_item[OF valid])
 next
@@ -515,7 +515,7 @@ next
   then show ?case by (simp only: tree_valid.simps tree_steps.simps tree_text.simps if_True macro_item_fuel)
 next
   case (Implementation attrs gs p t ws fs)
-  then have valid: "list_all attribute_valid attrs" "impl_target_valid tab p t" "list_all (impl_method_form_valid tab) fs"
+  then have valid: "list_all attribute_valid attrs" "impl_target_valid tab p t" "list_all (impl_member_form_valid tab) fs"
     "list_all (bare_generic_valid tab) gs" "list_all (where_predicate_valid tab) ws"
     by simp_all
   show ?case unfolding tree_steps.simps tree_text.simps by (rule printed_impl_fuel[OF valid])
@@ -1050,37 +1050,30 @@ next
       by (intro exI[of _ "MacroTree m"]; simp only: Macro tree_valid.simps tree_ast.simps tree_tokens.simps simp_thms)
   next
     case (Impl attrs params tr ty predicates fs)
-    have body: "\<exists>f. printed_block_valid tab f \<and> printed_block_ast f = b \<and>
-        printed_token_names_known tab (printed_block_tokens f)"
-      if read: "read_rust_block (expression_fuel ts) tab ts = Some b"
-        and src: "list_all (source_token_valid tab) ts" for b ts
-      using read_rust_block_image[OF read src] unfolding source_printed_body_form_def by blast
     have rendered: "\<exists>gs p t ws methods. list_all attribute_valid attrs \<and> list_all (bare_generic_valid tab) gs \<and> impl_target_valid tab p t \<and>
       list_all (where_predicate_valid tab) ws \<and>
-      list_all (impl_method_form_valid tab) methods \<and> printed_impl_ast attrs gs p t ws methods = item \<and>
+      list_all (impl_member_form_valid tab) methods \<and> printed_impl_ast attrs gs p t ws methods = item \<and>
       printed_token_names_known tab (printed_impl_tokens attrs gs p t ws methods) \<and>
       list_all (source_token_valid tab) rest"
-    proof (rule read_source_impl_form[where body_ok="\<lambda>_. True", OF Suc.prems(1)[unfolded Impl] Suc.prems(2)])
-      show "list_all (source_impl_method (\<lambda>_. True)) fs"
-        by (auto simp: list_all_iff source_impl_method_def split: fn_decl.splits fn_sig.splits)
-    next
-      fix b ts
-      assume "True"
-      assume "read_rust_block (expression_fuel ts) tab ts = Some b"
-        "list_all (source_token_valid tab) ts"
-      then show "\<exists>f. printed_block_valid tab f \<and> printed_block_ast f = b \<and>
-        printed_token_names_known tab (printed_block_tokens f)" by (rule body)
+    proof (rule read_source_impl_form[OF Suc.prems(1)[unfolded Impl] Suc.prems(2)])
+      fix k xs x tail
+      assume read: "read_item k tab xs = Some (x,tail)" and src: "list_all (source_token_valid tab) xs"
+        and ok: "is_impl_member x"
+      have leaf: "source_leaf_item x" using ok by (cases x; auto split: vis.splits list.splits)
+      show "\<exists>f. item_form_valid tab f \<and> item_form_ast f = x \<and>
+       printed_token_names_known tab (item_form_tokens f) \<and> list_all (source_token_valid tab) tail"
+        by (rule read_source_named_leaf[OF read src leaf])
     next
       fix gs p t ws methods
       assume "list_all attribute_valid attrs" "list_all (bare_generic_valid tab) gs" "impl_target_valid tab p t"
-        "list_all (where_predicate_valid tab) ws" "list_all (impl_method_form_valid tab) methods"
+        "list_all (where_predicate_valid tab) ws" "list_all (impl_member_form_valid tab) methods"
         "printed_impl_ast attrs gs p t ws methods = IImpl attrs params tr ty predicates fs"
         "printed_token_names_known tab (printed_impl_tokens attrs gs p t ws methods)" "list_all (source_token_valid tab) rest"
       then show ?thesis unfolding Impl by blast
     qed
     then obtain gs p t ws methods where f: "list_all attribute_valid attrs" "list_all (bare_generic_valid tab) gs" "impl_target_valid tab p t"
         "list_all (where_predicate_valid tab) ws"
-      "list_all (impl_method_form_valid tab) methods" "printed_impl_ast attrs gs p t ws methods = item"
+      "list_all (impl_member_form_valid tab) methods" "printed_impl_ast attrs gs p t ws methods = item"
       "printed_token_names_known tab (printed_impl_tokens attrs gs p t ws methods)"
       "list_all (source_token_valid tab) rest" by blast
     show ?thesis using f by (intro exI[of _ "Implementation attrs gs p t ws methods"]; simp)

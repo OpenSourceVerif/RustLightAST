@@ -792,7 +792,7 @@ fun infer_leaf :: "genv \<Rightarrow> path_id \<Rightarrow> item \<Rightarrow> i
      final \<leftarrow> finish_inference ge s;
      let typed = map_expr (fill_annotation final) x;
      if fold_expr concrete_slot typed then Some (IConst v n t typed) else None }"
-| "infer_leaf ge m (IImpl a [] None t [] fs) = map_option (IImpl a [] None t []) (ty_map_options (infer_fn ge m) fs)"
+| "infer_leaf ge m (IImpl a [] None t [] fs) = (if list_all is_method fs then map_option (IImpl a [] None t [] \<circ> map IFn) (ty_map_options (infer_fn ge m) (impl_functions fs)) else None)"
 | "infer_leaf ge m i = (if wf_mono_item i then Some i else None)"
 
 fun infer_nested :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> item \<Rightarrow> item option" where
@@ -938,7 +938,7 @@ fun check_item :: "genv \<Rightarrow> path_id \<Rightarrow> item \<Rightarrow> b
 | "check_item ge m (IConst v n t e) = (case decl_type ge m t of None \<Rightarrow> False | Some u \<Rightarrow>
      check_expr (Suc (2 * size e + 2)) ge m [] u e \<and> call_types [e] [u])"
 | "check_item ge m (IMod _ _ (Some _)) = False"
-| "check_item ge m (IImpl a gs tr t ws fs) = (gs = [] \<and> tr = None \<and> wf_mono_ty t \<and> ws = [] \<and> list_all (check_fn ge m) fs)"
+| "check_item ge m (IImpl a gs tr t ws fs) = (gs = [] \<and> tr = None \<and> wf_mono_ty t \<and> ws = [] \<and> list_all is_method fs \<and> list_all (check_fn ge m) (impl_functions fs))"
 | "check_item ge m i = wf_mono_item i"
 
 fun check_module :: "genv \<Rightarrow> module \<Rightarrow> bool" where

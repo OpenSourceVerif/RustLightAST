@@ -112,7 +112,7 @@ datatype item =
   | IStruct "attr list" vis sym_id "gparam list" "wpred list" fields
   | IEnum "attr list" vis sym_id "gparam list" "wpred list" "(sym_id \<times> fields) list"
   | ITrait "attr list" vis trait_id "gparam list" "bound list" "wpred list" "fn_sig list"
-  | IImpl "attr list" "gparam list" "trait_id option" ty "wpred list" "fn_decl list"
+  | IImpl "attr list" "gparam list" "ty option" ty "wpred list" "item list"
   | IAlias vis sym_id "gparam list" "wpred list" ty
   | IConst vis sym_id ty expr
   | IUse vis use_tree

@@ -87,7 +87,7 @@ definition elab_types :: "integer list \<Rightarrow> elab_row list option" where
      typed \<leftarrow> elaborate_crate ge resolved;
      case typed of Crate tab ms \<Rightarrow> Some (concat (map (\<lambda>md. concat (map (\<lambda>(m,i).
        case i of IFn f \<Rightarrow> elab_fn_rows (Suc (2 * size f)) tab ge m f
-       | IImpl _ _ _ _ _ fs \<Rightarrow> concat (map (\<lambda>f. elab_fn_rows (Suc (2 * size f)) tab ge m f) fs)
+       | IImpl _ _ _ _ _ fs \<Rightarrow> concat (map (\<lambda>f. elab_fn_rows (Suc (2 * size f)) tab ge m f) (impl_functions fs))
        | _ \<Rightarrow> []) (module_items md))) ms)) }"
 
 definition name_row :: "string \<Rightarrow> string \<Rightarrow> elab_row" where
@@ -204,7 +204,7 @@ fun resolve_item_rows :: "genv \<Rightarrow> string \<Rightarrow> (path_id \<tim
 | "resolve_item_rows ge site (m,IEnum _ _ _ _ _ vs) =
      concat (map (concat \<circ> map (resolve_ty_rows (symbols ge)) \<circ> field_types \<circ> snd) vs)"
 | "resolve_item_rows ge site (m,IImpl _ _ _ t _ fs) = resolve_ty_rows (symbols ge) t @
-     indexed_rows (\<lambda>i f. resolve_fn_rows (resolve_traversal_fuel (Suc (2 * size f))) ge [] (row_site site i) f) fs"
+     indexed_rows (\<lambda>i f. resolve_fn_rows (resolve_traversal_fuel (Suc (2 * size f))) ge [] (row_site site i) f) (impl_functions fs)"
 | "resolve_item_rows ge site _ = []"
 
 definition resolve_dump :: "integer list \<Rightarrow> elab_row list option" where

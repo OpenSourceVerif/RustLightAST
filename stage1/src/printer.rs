@@ -2069,52 +2069,55 @@ pub fn item_text (tab: Symtab, x1: Item) -> List<u8> {
                 )
             )
         ),
-        (taba, Item::IImpl (attrs, gs, tr, t, ws, fns)) => append(
-            maps(
-                Rc::new(move |a: Attr| -> List<u8> {
-                    attr_text(a.clone())
-                }) as Rc<dyn Fn(Attr) -> List<u8>>,
-                attrs.clone()
-            ),
+        (taba, Item::IImpl (attrs, gs, tr, t, ws, p0)) => {
+            let fns = *p0;
             append(
-                identity::<List<u8>>(crate::Bytes::List::literal(b"impl")),
+                maps(
+                    Rc::new(move |a: Attr| -> List<u8> {
+                        attr_text(a.clone())
+                    }) as Rc<dyn Fn(Attr) -> List<u8>>,
+                    attrs.clone()
+                ),
                 append(
-                    angles(
-                        mapa(
-                            {
-                                let taba_cap = taba.clone();
-                                Rc::new(move |a: Gparam| -> List<u8> {
-                                    gparam_text(taba_cap.clone(), a.clone())
-                                }) as Rc<dyn Fn(Gparam) -> List<u8>>
-                            },
-                            gs.clone()
-                        )
-                    ),
+                    identity::<List<u8>>(crate::Bytes::List::literal(b"impl")),
                     append(
-                        identity::<List<u8>>(crate::Bytes::List::literal(b" ")),
+                        angles(
+                            mapa(
+                                {
+                                    let taba_cap = taba.clone();
+                                    Rc::new(move |a: Gparam| -> List<u8> {
+                                        gparam_text(taba_cap.clone(), a.clone())
+                                    }) as Rc<dyn Fn(Gparam) -> List<u8>>
+                                },
+                                gs.clone()
+                            )
+                        ),
                         append(
-                            match tr.clone() {
-                                Option::None => identity::<List<u8>>(List::nil()),
-                                Option::Some (p) => append(path_text(taba.clone(), p.clone()), identity::<List<u8>>(crate::Bytes::List::literal(b" for "))),
-                                _ => panic!("non-exhaustive match"),
-                            },
+                            identity::<List<u8>>(crate::Bytes::List::literal(b" ")),
                             append(
-                                type_text(taba.clone(), t.clone()),
+                                match tr.clone() {
+                                    Option::None => identity::<List<u8>>(List::nil()),
+                                    Option::Some (p) => append(type_text(taba.clone(), p.clone()), identity::<List<u8>>(crate::Bytes::List::literal(b" for "))),
+                                    _ => panic!("non-exhaustive match"),
+                                },
                                 append(
-                                    where_text(taba.clone(), ws.clone()),
+                                    type_text(taba.clone(), t.clone()),
                                     append(
-                                        identity::<List<u8>>(crate::Bytes::List::literal(b" ")),
-                                        braces(
-                                            text_join(
-                                                newline(),
-                                                mapa(
-                                                    {
-                                                        let taba_cap = taba.clone();
-                                                        Rc::new(move |a: FnDecl| -> List<u8> {
-                                                            function_text(taba_cap.clone(), a.clone())
-                                                        }) as Rc<dyn Fn(FnDecl) -> List<u8>>
-                                                    },
-                                                    fns.clone()
+                                        where_text(taba.clone(), ws.clone()),
+                                        append(
+                                            identity::<List<u8>>(crate::Bytes::List::literal(b" ")),
+                                            braces(
+                                                text_join(
+                                                    newline(),
+                                                    mapa(
+                                                        {
+                                                            let taba_cap = taba.clone();
+                                                            Rc::new(move |a: Item| -> List<u8> {
+                                                                item_text(taba_cap.clone(), a.clone())
+                                                            }) as Rc<dyn Fn(Item) -> List<u8>>
+                                                        },
+                                                        fns.clone()
+                                                    )
                                                 )
                                             )
                                         )
@@ -2125,7 +2128,7 @@ pub fn item_text (tab: Symtab, x1: Item) -> List<u8> {
                     )
                 )
             )
-        ),
+        },
         (taba, Item::IAlias (v, n, gs, ws, t)) => append(
             vis_text(v.clone()),
             append(
