@@ -1,5 +1,5 @@
 theory Roundtrip_Module
-  imports Roundtrip_Module_Syntax Roundtrip_Frontend_Images Roundtrip_Impl
+  imports Roundtrip_Macro_Items Roundtrip_Module_Syntax Roundtrip_Frontend_Images Roundtrip_Impl
 begin
 
 context begin
@@ -8,6 +8,7 @@ text \<open>Each inline module pairs its own lint settings with its child items.
   External module declarations retain the missing body.\<close>
 datatype item_tree =
     LeafItem item_form
+  | MacroTree macro_item
   | Implementation "attr list" "bare_generic_form list" "plain_type_path option" compound_type_form "where_predicate_form list" "item_form list"
   | ExternalModule "attr list" vis string sym_id
   | InlineModule "attr list" vis string sym_id "lint_settings list" "item_tree list"
@@ -28,6 +29,7 @@ definition module_head_valid where
 
 fun tree_valid where
   "tree_valid tab (LeafItem f) = item_form_valid tab f"
+| "tree_valid tab (MacroTree m) = macro_shape m"
 | "tree_valid tab (Implementation attrs gs p t ws fs) = (list_all attribute_valid attrs \<and> impl_target_valid tab p t \<and> list_all (impl_method_form_valid tab) fs
      \<and> list_all (bare_generic_valid tab) gs \<and> list_all (where_predicate_valid tab) ws)"
 | "tree_valid tab (ExternalModule attrs v s i) = module_head_valid tab attrs s i"
@@ -37,6 +39,7 @@ fun tree_valid where
 
 fun tree_ast where
   "tree_ast (LeafItem f) = item_form_ast f"
+| "tree_ast (MacroTree m) = IMacro m"
 | "tree_ast (Implementation attrs gs p t ws fs) = printed_impl_ast attrs gs p t ws fs"
 | "tree_ast (ExternalModule attrs v s i) = attributed_item attrs (IMod v i None)"
 | "tree_ast (InlineModule attrs v s i specs children) =
@@ -44,6 +47,7 @@ fun tree_ast where
 
 fun tree_tokens where
   "tree_tokens (LeafItem f) = item_form_tokens f"
+| "tree_tokens (MacroTree m) = macro_tokens m"
 | "tree_tokens (Implementation attrs gs p t ws fs) = printed_impl_tokens attrs gs p t ws fs"
 | "tree_tokens (ExternalModule attrs v s i) = nested_module_tokens attrs v s None"
 | "tree_tokens (InlineModule attrs v s i specs children) =
@@ -51,6 +55,7 @@ fun tree_tokens where
 
 fun tree_text where
   "tree_text (LeafItem f) = item_form_text f"
+| "tree_text (MacroTree m) = (if macro_shape m then macro_item_text m else ''_'')"
 | "tree_text (Implementation attrs gs p t ws fs) = printed_impl_text attrs gs p t ws fs"
 | "tree_text (ExternalModule attrs v s i) = function_prefix_text attrs v @ ''mod '' @ s @ '';''"
 | "tree_text (InlineModule attrs v s i specs children) =
@@ -59,6 +64,7 @@ fun tree_text where
 
 fun tree_steps :: "item_tree \<Rightarrow> nat" where
   "tree_steps (LeafItem f) = item_form_steps f"
+| "tree_steps (MacroTree m) = macro_item_steps m"
 | "tree_steps (Implementation attrs gs p t ws fs) = printed_impl_steps attrs gs p t ws fs"
 | "tree_steps (ExternalModule attrs v s i) = function_prefix_steps attrs v + 4"
 | "tree_steps (InlineModule attrs v s i specs children) =
@@ -67,8 +73,11 @@ fun tree_steps :: "item_tree \<Rightarrow> nat" where
        sum_list (map inner_attribute_steps specs) + sum_list (map tree_steps children) +
        (length specs + length children - 1) + 4)"
 
+private lemma macro_tokens_nonempty: "macro_tokens m \<noteq> []"
+  by (cases m; simp)
+
 private lemma tree_has_tokens: "tree_tokens t \<noteq> []"
-  by (cases t; simp add: item_form_nonempty_tokens nested_module_tokens_def printed_impl_tokens_def)
+  by (cases t; simp add: macro_tokens_nonempty item_form_nonempty_tokens nested_module_tokens_def printed_impl_tokens_def)
 
 private lemma prefix_first_plain:
   "read_module_lints (function_prefix_tokens attrs v @ Atom NameTok tag # rest) =
@@ -83,7 +92,7 @@ private lemma leaf_first_plain:
 
 private lemma tree_first_plain:
   "read_module_lints (tree_tokens t @ rest) = Some ([],tree_tokens t @ rest)"
-  by (cases t; simp add: leaf_first_plain nested_module_tokens_def printed_impl_tokens_def prefix_first_plain token_name_def)
+  by (cases t; simp add: macro_tokens_head leaf_first_plain nested_module_tokens_def printed_impl_tokens_def prefix_first_plain token_name_def)
 
 private lemma tree_list_plain:
   "read_module_lints (concat (map tree_tokens ts)) = Some ([],concat (map tree_tokens ts))"
@@ -165,6 +174,9 @@ proof (induction tree arbitrary: k rest)
   then show ?case unfolding k tree_tokens.simps tree_ast.simps
     by (rule read_item_form[OF _ attrs weight])
 next
+  case (MacroTree m)
+  then show ?case by (simp only: tree_valid.simps tree_tokens.simps tree_ast.simps read_printed_macro)
+next
   case (Implementation attrs gs p t ws fs)
   have forms: "list_all attribute_valid attrs" "impl_target_valid tab p t" "list_all (impl_method_form_valid tab) fs"
     "list_all (bare_generic_valid tab) gs" "list_all (where_predicate_valid tab) ws"
@@ -245,7 +257,7 @@ qed
 
 private lemma tree_start:
   "\<exists>c cs. tree_text t = c # cs \<and> \<not> lx_space c \<and> c \<noteq> CHR 0xEF"
-  by (cases t; simp only: tree_text.simps item_form_start mod_form_starts printed_impl_starts)
+  by (cases t; simp only: tree_text.simps macro_starts item_form_start mod_form_starts printed_impl_starts)
 
 definition scope_atoms where
   "scope_atoms specs children = map Inl specs @ map Inr children"
@@ -365,6 +377,10 @@ proof (induction tree arbitrary: n rest a st)
   case (LeafItem f)
   then show ?case by (simp only: tree_steps.simps tree_valid.simps tree_text.simps tree_tokens.simps scan_item_form)
 next
+  case (MacroTree m)
+  have ok: "macro_shape m" using MacroTree.prems by simp
+  show ?case by (simp only: tree_steps.simps tree_text.simps tree_tokens.simps ok if_True scan_macro_item[OF ok])
+next
   case (Implementation attrs gs p t ws fs)
   then have valid: "list_all attribute_valid attrs" "impl_target_valid tab p t" "list_all (impl_method_form_valid tab) fs"
     "list_all (bare_generic_valid tab) gs" "list_all (where_predicate_valid tab) ws"
@@ -438,6 +454,9 @@ proof (induction tree)
   case (LeafItem f)
   then show ?case by (simp only: tree_ast.simps tree_text.simps tree_valid.simps print_item_form)
 next
+  case (MacroTree m)
+  then show ?case by simp
+next
   case (Implementation attrs gs p t ws fs)
   then have valid: "impl_target_valid tab p t" "list_all (impl_method_form_valid tab) fs"
     "list_all (bare_generic_valid tab) gs" "list_all (where_predicate_valid tab) ws" by simp_all
@@ -491,6 +510,9 @@ lemma tree_scanner_fuel:
 proof (induction tree)
   case (LeafItem f)
   then show ?case by (simp only: tree_valid.simps tree_steps.simps tree_text.simps item_form_fuel)
+next
+  case (MacroTree m)
+  then show ?case by (simp only: tree_valid.simps tree_steps.simps tree_text.simps if_True macro_item_fuel)
 next
   case (Implementation attrs gs p t ws fs)
   then have valid: "list_all attribute_valid attrs" "impl_target_valid tab p t" "list_all (impl_method_form_valid tab) fs"
@@ -845,10 +867,14 @@ qed
 private lemma read_declaration_cases:
   assumes read: "read_item n tab tokens = Some (item,rest)"
   obtains (Leaf) "source_leaf_item item"
+    | (Macro) m where "item = IMacro m"
     | (Impl) attrs params tr t predicates fs where "item = IImpl attrs params tr t predicates fs"
     | (External) attrs v i where "item = attributed_item attrs (IMod v i None)"
     | (Inline) attrs v i kids where "item = attributed_item attrs (IMod v i (Some kids))"
 proof (cases item)
+  case (IMacro m)
+  show thesis by (rule Macro[OF IMacro])
+next
   case (IImpl attrs gs tr t ws fs)
   show thesis by (rule Impl[OF IImpl])
 next
@@ -1006,6 +1032,7 @@ proof (induction n arbitrary: tokens item rest)
 next
   case (Suc n)
   consider (Leaf) "source_leaf_item item"
+    | (Macro) m where "item = IMacro m"
     | (Impl) attrs params tr t predicates fs where "item = IImpl attrs params tr t predicates fs"
     | (External) attrs v i where "item = attributed_item attrs (IMod v i None)"
     | (Inline) attrs v i kids where "item = attributed_item attrs (IMod v i (Some kids))"
@@ -1017,6 +1044,10 @@ next
       "printed_token_names_known tab (item_form_tokens form)" "list_all (source_token_valid tab) rest"
       using read_source_named_leaf[OF Suc.prems(1,2) Leaf] by blast
     show ?thesis using f by (intro exI[of _ "LeafItem form"]; simp)
+  next
+    case (Macro m)
+    show ?thesis using read_source_macro[OF Suc.prems(1)[unfolded Macro] Suc.prems(2)]
+      by (intro exI[of _ "MacroTree m"]; simp only: Macro tree_valid.simps tree_ast.simps tree_tokens.simps simp_thms)
   next
     case (Impl attrs params tr ty predicates fs)
     have body: "\<exists>f. printed_block_valid tab f \<and> printed_block_ast f = b \<and>

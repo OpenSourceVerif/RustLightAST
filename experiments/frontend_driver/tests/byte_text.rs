@@ -1,11 +1,12 @@
 use isabelle_exported::{
     Bytes,
-    Lexer::{LexKind, Lexeme, lex_text, source_bytes, source_chars},
+    Lexer::{lex_text, source_bytes, source_chars},
     Parse_Types::read_lit,
     RL_Ops::Lit,
-    Rust_Char,
+    RL_Syntax::{LexKind, Lexeme},
     RustLight::Option as HolOption,
     RustLight_Export_Setup::{frontend_byte, frontend_byte_value},
+    Rust_Char,
 };
 use num_bigint::BigInt;
 use rustlight_frontend::{parse, print};

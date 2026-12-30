@@ -224,3 +224,97 @@ mod tests { #[test] fn probe() {} }
         assert!(matches!(parse_module(initial_symtab(), List::from_source(bad.as_bytes())), Opt::None), "{bad}");
     }
 }
+
+#[test]
+fn declarative_macro_rules_and_item_invocations() {
+    std::thread::Builder::new()
+        .stack_size(64 * 1024 * 1024)
+        .spawn(check_macro_trees)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn check_macro_trees() {
+    use isabelle_exported::ast::{Delim, Item, LexKind, Lexeme, MacroItem};
+    use std::{fs, process::Command};
+    fn bytes(mut list: List<u8>) -> Vec<u8> {
+        let mut result = Vec::new();
+        while let Some(c) = list.pop() {
+            result.push(c);
+        }
+        result
+    }
+    fn inspect(Module::Module(_, mut items): Module) {
+        let Some(Item::IMacro(MacroItem::MacroRules(name, mut matcher, mut expansion))) = items.pop()
+            else { panic!("expected a macro rule") };
+        assert_eq!(bytes(name), b"wrapper");
+        let Some(Lexeme::Atom(LexKind::PunctTok, dollar)) = matcher.pop()
+            else { panic!("expected matcher variable") };
+        assert_eq!(bytes(dollar), b"$");
+        let Some(Lexeme::Atom(LexKind::NameTok, field)) = matcher.pop()
+            else { panic!("expected a metavariable name") };
+        assert_eq!(bytes(field), b"name");
+        let mut tuple = false;
+        while let Some(tt) = expansion.pop() {
+            if let Lexeme::Group(Delim::Round, mut fields) = tt {
+                tuple = matches!(fields.pop(), Some(Lexeme::Atom(LexKind::NameTok, _)));
+            }
+        }
+        assert!(tuple);
+        let Some(Item::IMacro(MacroItem::MacroInvocation(call, mut args))) = items.pop()
+            else { panic!("expected a parenthesized invocation") };
+        assert_eq!(bytes(call), b"wrapper");
+        let Some(Lexeme::Atom(LexKind::NameTok, arg)) = args.pop() else { panic!("argument") };
+        assert_eq!(bytes(arg), b"Counter");
+        assert!(matches!(items.pop(), Some(Item::IMacro(MacroItem::MacroRules(..)))));
+        assert!(matches!(items.pop(), Some(Item::IMacro(MacroItem::MacroInvocation(..)))));
+        assert!(items.pop().is_none());
+    }
+    let source = br#"
+macro_rules! wrapper {
+    ($name:ident, $payload:ty) => { pub struct $name(pub $payload); };
+}
+wrapper!(Counter, u128);
+macro_rules! indexed {
+    ($name:ident, |$x:ident| $body:expr) => {
+        pub fn $name(value: Counter) -> Counter {
+            let $x = value.0;
+            Counter($body)
+        }
+    }
+}
+indexed!(flip, |x| x ^ 1u128.checked_shl(3).unwrap_or(0));
+"#;
+    let Opt::Some((tab, tree)) = parse_module(initial_symtab(), List::from_source(source))
+        else { panic!("parse macro items") };
+    inspect(tree.clone());
+    let printed = print_module(tab.clone(), tree);
+    let Opt::Some((again, tree)) = parse_module(tab, printed.clone())
+        else { panic!("reparse macro items") };
+    inspect(tree.clone());
+    let mut text = bytes(printed);
+    assert_eq!(text, bytes(print_module(again, tree)));
+    text.extend_from_slice(b"\nfn main(){assert_eq!(flip(Counter(2)).0, 10);}\n");
+    let dir = std::env::temp_dir().join(format!("rustlight-macro-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("sample.rs"), text).unwrap();
+    let out = Command::new("rustc")
+        .current_dir(&dir)
+        .args(["--edition=2024", "sample.rs"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(Command::new(dir.join("sample")).status().unwrap().success());
+    fs::remove_dir_all(dir).unwrap();
+    for bad in [
+        "macro_rules! bad { ($x:ident) -> { $x } }",
+        "macro_rules! bad { ($x:ident) => { $x }; garbage }",
+        "call!(x)",
+        "call!(x];",
+        "pub call!(x);",
+        "fn!(x);",
+    ] {
+        assert!(matches!(parse_module(initial_symtab(), List::from_source(bad.as_bytes())), Opt::None), "{bad}");
+    }
+}

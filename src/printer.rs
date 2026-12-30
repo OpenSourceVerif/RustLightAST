@@ -26,6 +26,7 @@ use crate::ast::Blk;
 use crate::ast::Bop;
 use crate::ast::Bound;
 use crate::ast::Crate;
+use crate::ast::Delim;
 use crate::ast::Derive;
 use crate::ast::Ekind;
 use crate::ast::Expr;
@@ -36,10 +37,12 @@ use crate::ast::Gparam;
 use crate::ast::Ident;
 use crate::ast::IntTy;
 use crate::ast::Item;
+use crate::ast::Lexeme;
 use crate::ast::LintPath;
 use crate::ast::LintSettings;
 use crate::ast::Lit;
 use crate::ast::Lt;
+use crate::ast::MacroItem;
 use crate::ast::MacroStringLiteral;
 use crate::ast::Member;
 use crate::ast::Module;
@@ -55,6 +58,7 @@ use crate::ast::UseTree;
 use crate::ast::Vis;
 use crate::ast::Wpred;
 use crate::parser::int_types;
+use crate::parser::lx_close;
 use crate::parser::source_bytes;
 use crate::parser::source_chars;
 use crate::util::equal_int_ty;
@@ -2684,6 +2688,88 @@ pub(crate) fn use_text_borrowed(tab: &Symtab, x1: &UseTree) -> List<u8> {
     }
 }
 
+pub fn macro_tree_text(x0: Lexeme) -> List<u8> {
+    crate::printer::macro_tree_text_borrowed(&x0)
+}
+
+pub(crate) fn macro_tree_text_borrowed(x0: &Lexeme) -> List<u8> {
+    match (x0) {
+        Lexeme::Atom(_, s) => append(
+            (*s).clone(),
+            identity::<List<u8>>(crate::Bytes::List::literal(b" ")),
+        ),
+        Lexeme::Group(d, p0) => {
+            let ts = &(**p0);
+            append(
+                match (d) {
+                    Delim::Round => identity::<List<u8>>(crate::Bytes::List::literal(b"( ")),
+                    Delim::Square => identity::<List<u8>>(crate::Bytes::List::literal(b"[ ")),
+                    Delim::Curly => identity::<List<u8>>(crate::Bytes::List::literal(b"{ ")),
+                },
+                append(
+                    maps(
+                        Rc::new(move |a: Lexeme| -> List<u8> {
+                            crate::printer::macro_tree_text_borrowed(&a.clone())
+                        }) as Rc<dyn Fn(Lexeme) -> List<u8>>,
+                        (*ts).clone(),
+                    ),
+                    append(
+                        crate::parser::lx_close_borrowed(d),
+                        identity::<List<u8>>(crate::Bytes::List::literal(b" ")),
+                    ),
+                ),
+            )
+        }
+    }
+}
+
+pub fn macro_item_text(x0: MacroItem) -> List<u8> {
+    crate::printer::macro_item_text_borrowed(&x0)
+}
+
+pub(crate) fn macro_item_text_borrowed(x0: &MacroItem) -> List<u8> {
+    match (x0) {
+        MacroItem::MacroRules(name, lhs, rhs) => append(
+            identity::<List<u8>>(crate::Bytes::List::literal(b"macro_rules ! ")),
+            append(
+                (*name).clone(),
+                append(
+                    identity::<List<u8>>(crate::Bytes::List::literal(b" { ")),
+                    append(
+                        crate::printer::macro_tree_text_borrowed(&Lexeme::Group(
+                            Delim::Round,
+                            Box::new((*lhs).clone()),
+                        )),
+                        append(
+                            identity::<List<u8>>(crate::Bytes::List::literal(b"=> ")),
+                            append(
+                                crate::printer::macro_tree_text_borrowed(&Lexeme::Group(
+                                    Delim::Curly,
+                                    Box::new((*rhs).clone()),
+                                )),
+                                identity::<List<u8>>(crate::Bytes::List::literal(b"}")),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        MacroItem::MacroInvocation(name, args) => append(
+            (*name).clone(),
+            append(
+                identity::<List<u8>>(crate::Bytes::List::literal(b" ! ")),
+                append(
+                    crate::printer::macro_tree_text_borrowed(&Lexeme::Group(
+                        Delim::Round,
+                        Box::new((*args).clone()),
+                    )),
+                    identity::<List<u8>>(crate::Bytes::List::literal(b";")),
+                ),
+            ),
+        ),
+    }
+}
+
 pub fn fields_text(tab: Symtab, x1: Fields) -> List<u8> {
     crate::printer::fields_text_borrowed(&tab, &x1)
 }
@@ -3045,6 +3131,7 @@ pub(crate) fn item_text_borrowed(tab: &Symtab, x1: Item) -> List<u8> {
                 ),
             ),
         ),
+        (_, Item::IMacro(m)) => crate::printer::macro_item_text_borrowed(&m.clone()),
         (taba, Item::IUse(v, tree)) => append(
             crate::printer::vis_text_borrowed(&v),
             append(

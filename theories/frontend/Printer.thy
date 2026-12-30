@@ -337,6 +337,18 @@ primrec use_text :: "symtab \<Rightarrow> use_tree \<Rightarrow> string" where
 | "use_text tab (UPath n next) = name_text tab n @ ''::'' @ use_text tab next"
 | "use_text tab (UGroup xs) = braces (comma_join (map (use_text tab) xs))"
 
+primrec macro_tree_text :: "lexeme \<Rightarrow> string" where
+  "macro_tree_text (Atom k s) = s @ '' ''"
+| "macro_tree_text (Group d ts) =
+    (case d of Round \<Rightarrow> ''( '' | Curly \<Rightarrow> ''{ '' | Square \<Rightarrow> ''[ '') @
+      concat (map macro_tree_text ts) @ lx_close d @ '' ''"
+
+fun macro_item_text :: "macro_item \<Rightarrow> string" where
+  "macro_item_text (MacroRules name lhs rhs) =
+     ''macro_rules ! '' @ name @ '' { '' @ macro_tree_text (Group Round lhs) @
+        ''=> '' @ macro_tree_text (Group Curly rhs) @ ''}''"
+| "macro_item_text (MacroInvocation name args) = name @ '' ! '' @ macro_tree_text (Group Round args) @ '';''"
+
 primrec item_text :: "symtab \<Rightarrow> item \<Rightarrow> string" where
   "item_text tab (IFn f) = function_text tab f"
 | "item_text tab (IStruct attrs v n gs ws fields) = concat (map attr_text attrs) @ vis_text v @
@@ -359,6 +371,7 @@ primrec item_text :: "symtab \<Rightarrow> item \<Rightarrow> string" where
 "
 | "item_text tab (IConst v n t e) = vis_text v @ ''const '' @ name_text tab n @ '': '' @ type_text tab t @
     '' = '' @ expression_text tab 0 e @ '';''"
+| "item_text tab (IMacro m) = macro_item_text m"
 | "item_text tab (IUse v tree) = vis_text v @ ''use '' @ use_text tab tree @ '';''"
 | "item_text tab (IMod v n xs) = vis_text v @ ''mod '' @ name_text tab n @
     case_option '';'' (\<lambda>items. '' '' @ braces (text_join newline items)) (map_option (map (item_text tab)) xs)"

@@ -96,6 +96,17 @@ datatype use_tree =
   | UPath sym_id use_tree
   | UGroup "use_tree list"
 
+text \<open>Rust declarative macros match and emit token trees. Keep the three
+  delimiters distinct and retain the spelling of each token. No macro
+  expansion or type-checking of the expansion is implied by this syntax.\<close>
+datatype delim = Round | Square | Curly
+datatype lex_kind = NameTok | LiteralTok | PunctTok | CommentTok
+datatype lexeme = Atom lex_kind string | Group delim "lexeme list"
+
+datatype macro_item =
+    MacroRules string "lexeme list" "lexeme list"
+  | MacroInvocation string "lexeme list"
+
 datatype item =
     IFn fn_decl
   | IStruct "attr list" vis sym_id "gparam list" "wpred list" fields
@@ -105,6 +116,7 @@ datatype item =
   | IAlias vis sym_id "gparam list" "wpred list" ty
   | IConst vis sym_id ty expr
   | IUse vis use_tree
+  | IMacro macro_item
   | IMod vis sym_id "item list option"
   | IAttributed "attr list" item
   | IModuleLints "lint_settings list" "item list"

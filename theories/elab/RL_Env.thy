@@ -38,6 +38,7 @@ primrec flatten_item :: "item \<Rightarrow> path_id \<Rightarrow> (path_id \<tim
 | "flatten_item (IConst v n t e) m = [(m, IConst v n t e)]"
 | "flatten_item (IEnum a v n g w vs) m = [(m, IEnum a v n g w vs)]"
 | "flatten_item (IStruct a v n g w fs) m = [(m, IStruct a v n g w fs)]"
+| "flatten_item (IMacro mac) m = [(m, IMacro mac)]"
 | "flatten_item (IUse v u) m = [(m, IUse v u)]"
 | "flatten_item (IAlias v n g w t) m = [(m, IAlias v n g w t)]"
 | "flatten_item (IImpl a g tr t w fs) m = [(m, IImpl a g tr t w fs)]"
@@ -86,6 +87,7 @@ primrec inline_module_paths :: "item \<Rightarrow> path_id \<Rightarrow> path_id
 | "inline_module_paths (IImpl _ _ _ _ _ _) m = []"
 | "inline_module_paths (IAlias _ _ _ _ _) m = []"
 | "inline_module_paths (IConst _ _ _ _) m = []"
+| "inline_module_paths (IMacro _) m = []"
 | "inline_module_paths (IUse _ _) m = []"
 
 text \<open>A path qualifier fixes the starting module. Imports without a

@@ -2,10 +2,6 @@ theory Lexer
   imports RL_Syntax_Util "HOL-Library.Monad_Syntax"
 begin
 
-datatype delim = Round | Square | Curly
-datatype lex_kind = NameTok | LiteralTok | PunctTok | CommentTok
-datatype lexeme = Atom lex_kind string | Group delim "lexeme list"
-
 definition source_bytes :: "string \<Rightarrow> byte list" where
   "source_bytes = map byte_of_char"
 

@@ -144,6 +144,7 @@ fun wf_mono_item :: "item \<Rightarrow> bool" where
 | "wf_mono_item (IConst v s t e) = (wf_mono_ty t \<and> wf_mono_expr e)"
 | "wf_mono_item (IUse v tree) = (True)"
 | "wf_mono_item (IMod v s items) = (all_opt (list_all wf_mono_item) items)"
+| "wf_mono_item (IMacro _) = False"
 | "wf_mono_item (IAttributed attrs i) = (list_all wf_mono_attr attrs \<and> wf_mono_item i)"
 | "wf_mono_item (IModuleLints lints xs) = (list_all wf_mono_lint lints \<and> list_all wf_mono_item xs)"
 

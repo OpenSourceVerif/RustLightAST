@@ -3,6 +3,27 @@ use crate::RustLight::Option;
 use std::rc::Rc;
 
 #[derive(Clone)]
+pub enum LexKind {
+    NameTok,
+    LiteralTok,
+    PunctTok,
+    CommentTok,
+}
+
+#[derive(Clone)]
+pub enum Delim {
+    Round,
+    Square,
+    Curly,
+}
+
+#[derive(Clone)]
+pub enum Lexeme {
+    Atom (LexKind, List<u8>),
+    Group (Delim, Box<List<Lexeme>>),
+}
+
+#[derive(Clone)]
 pub enum MacroStringLiteral {
     MacroStringLiteral (List<u8>, List<u8>),
 }
@@ -112,6 +133,12 @@ pub enum Arm {
 }
 
 #[derive(Clone)]
+pub enum MacroItem {
+    MacroRules (List<u8>, List<Lexeme>, List<Lexeme>),
+    MacroInvocation (List<u8>, List<Lexeme>),
+}
+
+#[derive(Clone)]
 pub enum UseTree {
     UName (u64),
     URename (u64, u64),
@@ -137,6 +164,7 @@ pub enum Item {
     IAlias (Vis, u64, List<Gparam>, List<Wpred>, Ty),
     IConst (Vis, u64, Ty, Expr),
     IUse (Vis, UseTree),
+    IMacro (MacroItem),
     IMod (Vis, u64, Box<Option<List<Item>>>),
     IAttributed (List<Attr>, Box<Item>),
     IModuleLints (List<LintSettings>, Box<List<Item>>),

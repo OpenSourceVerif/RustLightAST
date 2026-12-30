@@ -46,6 +46,7 @@ use crate::ast::Bop;
 use crate::ast::Bound;
 use crate::ast::ContainerKind;
 use crate::ast::Crate;
+use crate::ast::Delim;
 use crate::ast::Derive;
 use crate::ast::Ekind;
 use crate::ast::Expr;
@@ -56,10 +57,13 @@ use crate::ast::Gparam;
 use crate::ast::Ident;
 use crate::ast::IntTy;
 use crate::ast::Item;
+use crate::ast::LexKind;
+use crate::ast::Lexeme;
 use crate::ast::LintPath;
 use crate::ast::LintSettings;
 use crate::ast::Lit;
 use crate::ast::Lt;
+use crate::ast::MacroItem;
 use crate::ast::MacroStringLiteral;
 use crate::ast::Member;
 use crate::ast::Module;
@@ -78,6 +82,7 @@ use crate::printer::block_expression;
 use crate::printer::read_operator;
 use crate::printer::unary_precedence;
 use crate::printer::write_operator;
+use crate::util::equal_delim;
 use crate::util::initial_symtab;
 use crate::util::intern;
 use crate::util::lookup_symbol;
@@ -224,9 +229,9 @@ pub fn generated_step(ts: List<Lexeme>) -> Option<(List<Lexeme>, List<Lexeme>)> 
                   Option::Some((ya, ysab)) => match (crate::Bytes::uncons(ysab.clone())) {
                     Option::None => Option::<(List<Lexeme>, List<Lexeme>)>::None,
                     Option::Some((Lexeme::Atom(LexKind::NameTok, arg), ysac)) => match (crate::Bytes::uncons(ysac.clone())) {
-                      Option::None => if (<crate::parser::Lexeme as crate::HOL::Equal>::equal(y.clone(),
+                      Option::None => if (<crate::ast::Lexeme as crate::HOL::Equal>::equal(y.clone(),
                           crate::parser::ty_sym(::std::convert::identity::<crate::Bytes::List<u8>>(crate::Bytes::List::literal(
-                                b"!")))) && (<crate::parser::Lexeme as crate::HOL::Equal>::equal(ya.clone(),
+                                b"!")))) && (<crate::ast::Lexeme as crate::HOL::Equal>::equal(ya.clone(),
                             crate::parser::ty_sym(::std::convert::identity::<crate::Bytes::List<u8>>(crate::Bytes::List::literal(
                                   b",")))) && (crate::Bytes::text_equal(fmt.clone(), ::std::convert::identity::<crate::Bytes::List<u8>>(
                                 crate::Bytes::List::literal(b"\"{}\""))) && crate::parser::decl_name(arg.clone())))) {
@@ -349,7 +354,7 @@ pub fn abort_tail(ts: List<Lexeme>) -> Option<List<Lexeme>> {
         LexKind::LiteralTok,
         identity::<List<u8>>(crate::Bytes::List::literal(b"\"{}\"")),
     );
-    if (<crate::Bytes::List<crate::parser::Lexeme> as crate::HOL::Equal>::equal(
+    if (<crate::Bytes::List<crate::ast::Lexeme> as crate::HOL::Equal>::equal(
         crate::List::take(crate::List::size_list(init.clone()), ts.clone()),
         init.clone(),
     ) && crate::parser::ty_starts(
@@ -1297,7 +1302,7 @@ pub fn generated_body(
                                                     tab.clone(),
                                                     ps.clone(),
                                                     ::std::convert::identity::<
-                                                        crate::Bytes::List<crate::parser::Lexeme>,
+                                                        crate::Bytes::List<crate::ast::Lexeme>,
                                                     >(
                                                         crate::Bytes::List::cons(
                                                             crate::parser::token_name(
@@ -1305,7 +1310,7 @@ pub fn generated_body(
                                                             ),
                                                             ::std::convert::identity::<
                                                                 crate::Bytes::List<
-                                                                    crate::parser::Lexeme,
+                                                                    crate::ast::Lexeme,
                                                                 >,
                                                             >(
                                                                 crate::Bytes::List::nil()
@@ -1646,7 +1651,7 @@ pub fn generated_body(
                                     ty_sym(identity::<List<u8>>(crate::Bytes::List::literal(b";"))),
                                     ysa.clone(),
                                 ));
-                                if (typed_input(tab.clone(), ps.clone(), rhs.clone()) || <crate::Bytes::List<crate::parser::Lexeme> as crate::HOL::Equal>::equal(
+                                if (typed_input(tab.clone(), ps.clone(), rhs.clone()) || <crate::Bytes::List<crate::ast::Lexeme> as crate::HOL::Equal>::equal(
                   p.clone(), rhs.clone())) {
                 identity::<List<Lexeme>>(List::cons(token_name(n.clone()),
                     append(generated_pattern_tokens(ty_fuel(p.clone()), tab.clone(),
@@ -1884,21 +1889,19 @@ pub(crate) fn generated_group_borrowed(tab: &Symtab, x1: Lexeme) -> Lexeme {
                 );
                 Lexeme::Group(
                     d.clone(),
-                    Box::new(
-                        if (crate::parser::equal_delim_borrowed(&d, &Delim::Curly)) {
-                            generated_sequence(
+                    Box::new(if (crate::util::equal_delim_borrowed(&d, &Delim::Curly)) {
+                        generated_sequence(
+                            size_list(xs.clone()),
+                            generated_functions(
+                                identity::<List<(u64, (u64, bool))>>(List::nil()),
                                 size_list(xs.clone()),
-                                generated_functions(
-                                    identity::<List<(u64, (u64, bool))>>(List::nil()),
-                                    size_list(xs.clone()),
-                                    (*taba).clone(),
-                                    xs.clone(),
-                                ),
-                            )
-                        } else {
-                            xs.clone()
-                        },
-                    ),
+                                (*taba).clone(),
+                                xs.clone(),
+                            ),
+                        )
+                    } else {
+                        xs.clone()
+                    }),
                 )
             }
         }
@@ -2192,6 +2195,50 @@ pub fn read_vis(ts: List<Lexeme>) -> Option<(Vis, List<Lexeme>)> {
         }
     } else {
         Option::Some((Vis::Priv, ts.clone()))
+    }
+}
+
+pub fn macro_arm(xa: List<Lexeme>) -> Option<(List<Lexeme>, List<Lexeme>)> {
+    match (crate::Bytes::uncons(xa.clone())) {
+        Option::None => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+        Option::Some((Lexeme::Atom(_, _), _)) => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+        Option::Some((Lexeme::Group(Delim::Round, p0), ys)) => {
+            let x4a = *p0;
+            match (crate::Bytes::uncons(ys.clone())) {
+                Option::None => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+                Option::Some((y, ysa)) => match (crate::Bytes::uncons(ysa.clone())) {
+                    Option::None => Option::<(List<Lexeme>, List<Lexeme>)>::None,
+                    Option::Some((Lexeme::Atom(_, _), _)) => {
+                        Option::<(List<Lexeme>, List<Lexeme>)>::None
+                    }
+                    Option::Some((Lexeme::Group(Delim::Round, _), _)) => {
+                        Option::<(List<Lexeme>, List<Lexeme>)>::None
+                    }
+                    Option::Some((Lexeme::Group(Delim::Square, _), _)) => {
+                        Option::<(List<Lexeme>, List<Lexeme>)>::None
+                    }
+                    Option::Some((Lexeme::Group(Delim::Curly, p0a), ysb)) => {
+                        let x2a = *p0a;
+                        if (<crate::ast::Lexeme as crate::HOL::Equal>::equal(y.clone(),
+                crate::parser::ty_sym(::std::convert::identity::<crate::Bytes::List<u8>>(crate::Bytes::List::literal(
+                      b"=>")))) && (crate::List::null(ysb.clone()) || <crate::Bytes::List<crate::ast::Lexeme> as crate::HOL::Equal>::equal(
+                  ysb.clone(), ::std::convert::identity::<crate::Bytes::List<crate::ast::Lexeme>>(crate::Bytes::List::cons(
+                      crate::parser::ty_sym(::std::convert::identity::<crate::Bytes::List<u8>>(crate::Bytes::List::literal(
+                            b";"))), ::std::convert::identity::<crate::Bytes::List<crate::ast::Lexeme>>(crate::Bytes::List::nil())))))) {
+              Option::Some((x4a.clone(), x2a.clone()))
+            } else {
+              Option::<(List<Lexeme>, List<Lexeme>)>::None
+            }
+                    }
+                },
+            }
+        }
+        Option::Some((Lexeme::Group(Delim::Square, _), _)) => {
+            Option::<(List<Lexeme>, List<Lexeme>)>::None
+        }
+        Option::Some((Lexeme::Group(Delim::Curly, _), _)) => {
+            Option::<(List<Lexeme>, List<Lexeme>)>::None
+        }
     }
 }
 
@@ -2587,19 +2634,19 @@ pub fn read_attr(ts: List<Lexeme>) -> Option<Attr> {
                                     )
                                 } else {
                                     if (crate::Bytes::text_equal(s.clone(), ::std::convert::identity::<crate::Bytes::List<u8>>(
-                    crate::Bytes::List::literal(b"repr"))) && <crate::Bytes::List<crate::parser::Lexeme> as crate::HOL::Equal>::equal(
-                  args.clone(), ::std::convert::identity::<crate::Bytes::List<crate::parser::Lexeme>>(crate::Bytes::List::cons(
-                      crate::parser::Lexeme::Atom(crate::parser::LexKind::NameTok,
+                    crate::Bytes::List::literal(b"repr"))) && <crate::Bytes::List<crate::ast::Lexeme> as crate::HOL::Equal>::equal(
+                  args.clone(), ::std::convert::identity::<crate::Bytes::List<crate::ast::Lexeme>>(crate::Bytes::List::cons(
+                      crate::ast::Lexeme::Atom(crate::ast::LexKind::NameTok,
                         ::std::convert::identity::<crate::Bytes::List<u8>>(crate::Bytes::List::literal(b"transparent"))),
-                      ::std::convert::identity::<crate::Bytes::List<crate::parser::Lexeme>>(crate::Bytes::List::nil()))))) {
+                      ::std::convert::identity::<crate::Bytes::List<crate::ast::Lexeme>>(crate::Bytes::List::nil()))))) {
                 Option::Some(Attr::ReprTransparent)
               } else {
                 if (crate::Bytes::text_equal(s.clone(), ::std::convert::identity::<crate::Bytes::List<u8>>(
-                      crate::Bytes::List::literal(b"cfg"))) && <crate::Bytes::List<crate::parser::Lexeme> as crate::HOL::Equal>::equal(
-                    args.clone(), ::std::convert::identity::<crate::Bytes::List<crate::parser::Lexeme>>(crate::Bytes::List::cons(
-                        crate::parser::Lexeme::Atom(crate::parser::LexKind::NameTok,
+                      crate::Bytes::List::literal(b"cfg"))) && <crate::Bytes::List<crate::ast::Lexeme> as crate::HOL::Equal>::equal(
+                    args.clone(), ::std::convert::identity::<crate::Bytes::List<crate::ast::Lexeme>>(crate::Bytes::List::cons(
+                        crate::ast::Lexeme::Atom(crate::ast::LexKind::NameTok,
                           ::std::convert::identity::<crate::Bytes::List<u8>>(crate::Bytes::List::literal(b"test"))),
-                        ::std::convert::identity::<crate::Bytes::List<crate::parser::Lexeme>>(crate::Bytes::List::nil()))))) {
+                        ::std::convert::identity::<crate::Bytes::List<crate::ast::Lexeme>>(crate::Bytes::List::nil()))))) {
                   Option::Some(Attr::CfgTest)
                 } else {
                   Option::<Attr>::None
@@ -4066,6 +4113,250 @@ pub fn read_method(
     })
 }
 
+pub fn macro_number(s: List<u8>) -> bool {
+    crate::parser::lx_starts(::std::rc::Rc::new(move |a: u8| -> bool {
+        crate::parser::lx_digit(a)
+      }) as ::std::rc::Rc<dyn Fn(u8) -> bool>, s.clone()) && crate::List::member(::std::convert::identity::<crate::Bytes::List<crate::Bytes::List<u8>>>(
+      crate::Bytes::List::cons(::std::convert::identity::<crate::Bytes::List<u8>>(crate::Bytes::List::nil()),
+        ::std::convert::identity::<crate::Bytes::List<crate::Bytes::List<u8>>>(crate::Bytes::List::cons(
+            ::std::convert::identity::<crate::Bytes::List<u8>>(crate::Bytes::List::literal(b"u8")),
+            ::std::convert::identity::<crate::Bytes::List<crate::Bytes::List<u8>>>(crate::Bytes::List::cons(
+                ::std::convert::identity::<crate::Bytes::List<u8>>(crate::Bytes::List::literal(b"u16")),
+                ::std::convert::identity::<crate::Bytes::List<crate::Bytes::List<u8>>>(crate::Bytes::List::cons(
+                    ::std::convert::identity::<crate::Bytes::List<u8>>(crate::Bytes::List::literal(b"u32")),
+                    ::std::convert::identity::<crate::Bytes::List<crate::Bytes::List<u8>>>(crate::Bytes::List::cons(
+                        ::std::convert::identity::<crate::Bytes::List<u8>>(crate::Bytes::List::literal(b"u64")),
+                        ::std::convert::identity::<crate::Bytes::List<crate::Bytes::List<u8>>>(crate::Bytes::List::cons(
+                            ::std::convert::identity::<crate::Bytes::List<u8>>(crate::Bytes::List::literal(b"u128")),
+                            ::std::convert::identity::<crate::Bytes::List<crate::Bytes::List<u8>>>(crate::Bytes::List::cons(
+                                ::std::convert::identity::<crate::Bytes::List<u8>>(crate::Bytes::List::literal(b"usize")),
+                                ::std::convert::identity::<crate::Bytes::List<crate::Bytes::List<u8>>>(crate::Bytes::List::cons(
+                                    ::std::convert::identity::<crate::Bytes::List<u8>>(crate::Bytes::List::literal(b"i8")),
+                                    ::std::convert::identity::<crate::Bytes::List<crate::Bytes::List<u8>>>(crate::Bytes::List::cons(
+                                        ::std::convert::identity::<crate::Bytes::List<u8>>(crate::Bytes::List::literal(b"i16")),
+                                        ::std::convert::identity::<crate::Bytes::List<crate::Bytes::List<u8>>>(crate::Bytes::List::cons(
+                                            ::std::convert::identity::<crate::Bytes::List<u8>>(crate::Bytes::List::literal(b"i32")),
+                                            ::std::convert::identity::<crate::Bytes::List<crate::Bytes::List<u8>>>(crate::Bytes::List::cons(
+                                            ::std::convert::identity::<crate::Bytes::List<u8>>(crate::Bytes::List::literal(b"i64")),
+                                            ::std::convert::identity::<crate::Bytes::List<crate::Bytes::List<u8>>>(crate::Bytes::List::cons(
+                                            ::std::convert::identity::<crate::Bytes::List<u8>>(crate::Bytes::List::literal(b"i128")),
+                                            ::std::convert::identity::<crate::Bytes::List<crate::Bytes::List<u8>>>(crate::Bytes::List::cons(
+                                            ::std::convert::identity::<crate::Bytes::List<u8>>(crate::Bytes::List::literal(b"isize")),
+                                            ::std::convert::identity::<crate::Bytes::List<crate::Bytes::List<u8>>>(crate::Bytes::List::nil()))))))))))))))))))))))))))),
+    crate::runtime::Product_Type::snd_borrowed(&::std::convert::identity::<(crate::Bytes::List<u8>,
+        crate::Bytes::List<u8>)>(crate::Bytes::byte_span(::std::rc::Rc::new(move |a: u8| -> bool {
+              crate::parser::lx_digit(a)
+            }) as ::std::rc::Rc<dyn Fn(u8) -> bool>, s.clone()))))
+}
+
+pub fn macro_word(s: List<u8>) -> bool {
+    crate::parser::lx_starts(
+        ::std::rc::Rc::new(move |a: u8| -> bool { crate::parser::lx_name_start(a) })
+            as ::std::rc::Rc<dyn Fn(u8) -> bool>,
+        s.clone(),
+    ) && crate::List::list_all(
+        ::std::rc::Rc::new(move |a: u8| -> bool { crate::parser::lx_name_char(a) })
+            as ::std::rc::Rc<dyn Fn(u8) -> bool>,
+        s.clone(),
+    )
+}
+
+pub fn macro_token_ok(x0: Lexeme) -> bool {
+    crate::parser::macro_token_ok_borrowed(&x0)
+}
+
+pub(crate) fn macro_token_ok_borrowed(x0: &Lexeme) -> bool {
+    match (x0) {
+    Lexeme::Atom(LexKind::NameTok, s) => macro_word((*s).clone()),
+    Lexeme::Atom(LexKind::LiteralTok, s) => macro_number((*s).clone()),
+    Lexeme::Atom(LexKind::PunctTok, s) => member(identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+            crate::Bytes::List::literal(b"$")), identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+                crate::Bytes::List::literal(b"#")), identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+                    crate::Bytes::List::literal(b",")), identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+                        crate::Bytes::List::literal(b":")), identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+                            crate::Bytes::List::literal(b";")), identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+                                crate::Bytes::List::literal(b".")), identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+                                    crate::Bytes::List::literal(b"::")), identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+                                        crate::Bytes::List::literal(b"=>")), identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+                                            crate::Bytes::List::literal(b"->")), identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+                                            crate::Bytes::List::literal(b"=")), identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+                                            crate::Bytes::List::literal(b"<")), identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+                                            crate::Bytes::List::literal(b">")), identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+                                            crate::Bytes::List::literal(b"+")), identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+                                            crate::Bytes::List::literal(b"-")), identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+                                            crate::Bytes::List::literal(b"*")), identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+                                            crate::Bytes::List::literal(b"/")), identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+                                            crate::Bytes::List::literal(b"%")), identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+                                            crate::Bytes::List::literal(b"!")), identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+                                            crate::Bytes::List::literal(b"&")), identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+                                            crate::Bytes::List::literal(b"|")), identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+                                            crate::Bytes::List::literal(b"^")), identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+                                            crate::Bytes::List::literal(b"==")), identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+                                            crate::Bytes::List::literal(b"!=")), identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+                                            crate::Bytes::List::literal(b"<=")), identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+                                            crate::Bytes::List::literal(b">=")), identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+                                            crate::Bytes::List::literal(b"<<")), identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+                                            crate::Bytes::List::literal(b">>")), identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+                                            crate::Bytes::List::literal(b"&&")), identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+                                            crate::Bytes::List::literal(b"||")), identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+                                            crate::Bytes::List::literal(b"?")), identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+                                            crate::Bytes::List::literal(b"..")), identity::<List<List<u8>>>(List::cons(identity::<List<u8>>(
+                                            crate::Bytes::List::literal(b"..=")), identity::<List<List<u8>>>(List::nil()))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))),
+      (*s).clone()), Lexeme::Atom(LexKind::CommentTok, _) => false,
+    Lexeme::Group(_, p0) => {
+      let ts = &(**p0);
+      list_all(Rc::new(move |a: Lexeme| -> bool {
+            crate::parser::macro_token_ok_borrowed(&a.clone())
+          }) as Rc<dyn Fn(Lexeme) -> bool>, (*ts).clone())
+    }
+  }
+}
+
+pub fn macro_name_ok(s: List<u8>) -> bool {
+    macro_word(s.clone()) && crate::parser::decl_name(s.clone())
+}
+
+pub fn macro_shape(x0: MacroItem) -> bool {
+    crate::parser::macro_shape_borrowed(&x0)
+}
+
+pub(crate) fn macro_shape_borrowed(x0: &MacroItem) -> bool {
+    match (x0) {
+        MacroItem::MacroRules(s, lhs, rhs) => {
+            macro_name_ok((*s).clone())
+                && (crate::List::list_all(
+                    ::std::rc::Rc::new(move |a: crate::ast::Lexeme| -> bool {
+                        crate::parser::macro_token_ok_borrowed(&a.clone())
+                    }) as ::std::rc::Rc<dyn Fn(crate::ast::Lexeme) -> bool>,
+                    (*lhs).clone(),
+                ) && crate::List::list_all(
+                    ::std::rc::Rc::new(move |a: crate::ast::Lexeme| -> bool {
+                        crate::parser::macro_token_ok_borrowed(&a.clone())
+                    }) as ::std::rc::Rc<dyn Fn(crate::ast::Lexeme) -> bool>,
+                    (*rhs).clone(),
+                ))
+        }
+        MacroItem::MacroInvocation(s, args) => {
+            macro_name_ok((*s).clone())
+                && (!crate::Bytes::text_equal(
+                    (*s).clone(),
+                    ::std::convert::identity::<crate::Bytes::List<u8>>(
+                        crate::Bytes::List::literal(b"macro_rules"),
+                    ),
+                ) && crate::List::list_all(
+                    ::std::rc::Rc::new(move |a: crate::ast::Lexeme| -> bool {
+                        crate::parser::macro_token_ok_borrowed(&a.clone())
+                    }) as ::std::rc::Rc<dyn Fn(crate::ast::Lexeme) -> bool>,
+                    (*args).clone(),
+                ))
+        }
+    }
+}
+
+pub fn read_macro(tag: List<u8>, ts: List<Lexeme>) -> Option<(MacroItem, List<Lexeme>)> {
+    match (crate::Bytes::uncons(ts.clone())) {
+        Option::None => Option::<(MacroItem, List<Lexeme>)>::None,
+        Option::Some((y, ys)) => match (crate::Bytes::uncons(ys.clone())) {
+            Option::None => Option::<(MacroItem, List<Lexeme>)>::None,
+            Option::Some((ya, ysa)) => match (crate::Bytes::uncons(ysa.clone())) {
+                Option::None => Option::<(MacroItem, List<Lexeme>)>::None,
+                Option::Some((yb, ysb)) => {
+                    if (!<crate::ast::Lexeme as crate::HOL::Equal>::equal(
+                        y.clone(),
+                        crate::parser::ty_sym(::std::convert::identity::<crate::Bytes::List<u8>>(
+                            crate::Bytes::List::literal(b"!"),
+                        )),
+                    )) {
+                        Option::<(MacroItem, List<Lexeme>)>::None
+                    } else {
+                        crate::runtime::Option::bind_borrowed(
+                            &(if (crate::Bytes::text_equal(
+                                tag.clone(),
+                                identity::<List<u8>>(crate::Bytes::List::literal(b"macro_rules")),
+                            )) {
+                                match ((ya.clone(), yb.clone())) {
+                                    (Lexeme::Atom(LexKind::NameTok, _), Lexeme::Atom(_, _)) => {
+                                        Option::<MacroItem>::None
+                                    }
+                                    (
+                                        Lexeme::Atom(LexKind::NameTok, _),
+                                        Lexeme::Group(Delim::Round, _),
+                                    ) => Option::<MacroItem>::None,
+                                    (
+                                        Lexeme::Atom(LexKind::NameTok, _),
+                                        Lexeme::Group(Delim::Square, _),
+                                    ) => Option::<MacroItem>::None,
+                                    (
+                                        Lexeme::Atom(LexKind::NameTok, s),
+                                        Lexeme::Group(Delim::Curly, p0),
+                                    ) => {
+                                        let body = *p0;
+                                        crate::runtime::Option::map_option_borrowed(
+                                            {
+                                                let s_cap = s.clone();
+                                                Rc::new(move |a: (List<Lexeme>, List<Lexeme>)| -> MacroItem {
+                            {
+                              let (aa, b) = a.clone();
+                              MacroItem::MacroRules(s_cap.clone(), aa.clone(), b.clone())
+                            }
+                          }) as Rc<dyn Fn((List<Lexeme>, List<Lexeme>)) -> MacroItem>
+                                            },
+                                            &macro_arm(body.clone()),
+                                        )
+                                    }
+                                    (Lexeme::Atom(LexKind::LiteralTok, _), _) => {
+                                        Option::<MacroItem>::None
+                                    }
+                                    (Lexeme::Atom(LexKind::PunctTok, _), _) => {
+                                        Option::<MacroItem>::None
+                                    }
+                                    (Lexeme::Atom(LexKind::CommentTok, _), _) => {
+                                        Option::<MacroItem>::None
+                                    }
+                                    (Lexeme::Group(_, _), _) => Option::<MacroItem>::None,
+                                }
+                            } else {
+                                match (ya.clone()) {
+                                    Lexeme::Atom(_, _) => Option::<MacroItem>::None,
+                                    Lexeme::Group(Delim::Round, p0) => {
+                                        let args = *p0;
+                                        if (<Lexeme as Equal>::equal(
+                                            yb.clone(),
+                                            ty_sym(identity::<List<u8>>(
+                                                crate::Bytes::List::literal(b";"),
+                                            )),
+                                        )) {
+                                            Option::Some(MacroItem::MacroInvocation(
+                                                tag.clone(),
+                                                args.clone(),
+                                            ))
+                                        } else {
+                                            Option::<MacroItem>::None
+                                        }
+                                    }
+                                    Lexeme::Group(Delim::Square, _) => Option::<MacroItem>::None,
+                                    Lexeme::Group(Delim::Curly, _) => Option::<MacroItem>::None,
+                                }
+                            }),
+                            {
+                                let ysb_cap = ysb.clone();
+                                Rc::new(move |m: MacroItem| -> Option<(MacroItem, List<Lexeme>)> {
+                                    if (crate::parser::macro_shape_borrowed(&m.clone())) {
+                                        Option::Some((m.clone(), ysb_cap.clone()))
+                                    } else {
+                                        Option::<(MacroItem, List<Lexeme>)>::None
+                                    }
+                                })
+                                    as Rc<dyn Fn(MacroItem) -> Option<(MacroItem, List<Lexeme>)>>
+                            },
+                        )
+                    }
+                }
+            },
+        },
+    }
+}
+
 pub fn read_item(
     fuel: num_bigint::BigInt,
     tab: Symtab,
@@ -4858,7 +5149,17 @@ pub fn read_item(
                                             List<Lexeme>)>>
                                             })
                                             } else {
+                                            if (crate::util::equal_vis_borrowed(&v, &crate::ast::Vis::Priv) && crate::List::null(attrs_cap.clone())) {
+                                            crate::runtime::Option::map_option_borrowed(Rc::new(move |ab: (MacroItem,
+                                            List<Lexeme>)| -> (Item, List<Lexeme>) {
+                                            apfst(Rc::new(move |ac: MacroItem| -> Item {
+                                            Item::IMacro(ac.clone())
+                                            }) as Rc<dyn Fn(MacroItem) -> Item>, ab.clone())
+                                            }) as Rc<dyn Fn((MacroItem, List<Lexeme>)) -> (Item,
+                                            List<Lexeme>)>, &read_macro(tag.clone(), ys.clone()))
+                                            } else {
                                             Option::<(Item, List<Lexeme>)>::None
+                                            }
                                             }
                                             }
                                             }
@@ -6575,25 +6876,21 @@ pub fn read_rust_block(fuel: num_bigint::BigInt, tab: Symtab, ts: List<Lexeme>) 
                                             _ => panic!("non-exhaustive match"),
                                         }
                                     } else {
-                                        if (<crate::parser::Lexeme as crate::HOL::Equal>::equal(
+                                        if (<crate::ast::Lexeme as crate::HOL::Equal>::equal(
                                             y.clone(),
                                             crate::parser::token_name(::std::convert::identity::<
                                                 crate::Bytes::List<u8>,
                                             >(
                                                 crate::Bytes::List::literal(b"break"),
                                             )),
-                                        )
-                                            || <crate::parser::Lexeme as crate::HOL::Equal>::equal(
-                                                y.clone(),
-                                                crate::parser::token_name(
-                                                    ::std::convert::identity::<
-                                                        crate::Bytes::List<u8>,
-                                                    >(
-                                                        crate::Bytes::List::literal(b"continue")
-                                                    ),
-                                                ),
-                                            ))
-                                        {
+                                        ) || <crate::ast::Lexeme as crate::HOL::Equal>::equal(
+                                            y.clone(),
+                                            crate::parser::token_name(::std::convert::identity::<
+                                                crate::Bytes::List<u8>,
+                                            >(
+                                                crate::Bytes::List::literal(b"continue"),
+                                            )),
+                                        )) {
                                             crate::runtime::Option::bind_borrowed(
                                                 &(if (null(ys.clone())) {
                                                     Option::Some(identity::<List<Lexeme>>(
@@ -7676,7 +7973,7 @@ pub fn read_prefix(
                                                         let ys_cap = ys.clone();
                                                         let inner_cap = inner.clone();
                                                         Rc::new(move |es: List<Expr>| -> Option<(Expr, List<Lexeme>)> {
-                              let tuple = !crate::List::null(inner_cap.clone()) && <crate::parser::Lexeme as crate::HOL::Equal>::equal(
+                              let tuple = !crate::List::null(inner_cap.clone()) && <crate::ast::Lexeme as crate::HOL::Equal>::equal(
                                 crate::List::last(inner_cap.clone()), crate::parser::ty_sym(::std::convert::identity::<crate::Bytes::List<u8>>(
                                     crate::Bytes::List::literal(b","))));
                               match (crate::Bytes::uncons(es.clone())) {
@@ -7996,7 +8293,7 @@ pub fn ty_same_atom(x0: Lexeme, x1: Lexeme) -> bool {
 pub(crate) fn ty_same_atom_borrowed(x0: &Lexeme, x1: &Lexeme) -> bool {
     match ((x0, x1)) {
         (Lexeme::Atom(k, s), Lexeme::Atom(l, v)) => {
-            crate::parser::equal_lex_kind_borrowed(k, l)
+            crate::util::equal_lex_kind_borrowed(k, l)
                 && crate::Bytes::text_equal((*s).clone(), (*v).clone())
         }
         (Lexeme::Group(_, _), _) => false,
@@ -8099,9 +8396,9 @@ pub fn ty_fuel(ts: List<Lexeme>) -> num_bigint::BigInt {
         num_bigint::Sign::Plus,
         &[2],
     )) * crate::Arith::suc(ty_sum(crate::List::mapa(
-        ::std::rc::Rc::new(move |a: crate::parser::Lexeme| -> num_bigint::BigInt {
+        ::std::rc::Rc::new(move |a: crate::ast::Lexeme| -> num_bigint::BigInt {
             crate::parser::ty_node_count_borrowed(&a.clone())
-        }) as ::std::rc::Rc<dyn Fn(crate::parser::Lexeme) -> num_bigint::BigInt>,
+        }) as ::std::rc::Rc<dyn Fn(crate::ast::Lexeme) -> num_bigint::BigInt>,
         ts.clone(),
     )))
 }
@@ -10025,8 +10322,8 @@ pub fn ty_lifetime(x0: Lexeme) -> Option<List<u8>> {
 pub(crate) fn ty_lifetime_borrowed(x0: &Lexeme) -> Option<List<u8>> {
     match (x0) {
         Lexeme::Atom(k, s) => {
-            if ((crate::parser::equal_lex_kind_borrowed(k, &crate::parser::LexKind::NameTok)
-                || crate::parser::equal_lex_kind_borrowed(k, &crate::parser::LexKind::LiteralTok))
+            if ((crate::util::equal_lex_kind_borrowed(k, &crate::ast::LexKind::NameTok)
+                || crate::util::equal_lex_kind_borrowed(k, &crate::ast::LexKind::LiteralTok))
                 && (!crate::Bytes::text_equal(
                     crate::List::tl((*s).clone()),
                     ::std::convert::identity::<crate::Bytes::List<u8>>(crate::Bytes::List::nil()),
@@ -11252,10 +11549,10 @@ pub fn read_pattern(fuel: num_bigint::BigInt, tab: Symtab, ts: List<Lexeme>) -> 
                                                         Option::None => {
                                                             let fields = ty_csv(args.clone());
                                                             {
-                                                                let rest = !crate::List::null(fields.clone()) && <crate::Bytes::List<crate::parser::Lexeme> as crate::HOL::Equal>::equal(
-                                crate::List::last(fields.clone()), ::std::convert::identity::<crate::Bytes::List<crate::parser::Lexeme>>(
+                                                                let rest = !crate::List::null(fields.clone()) && <crate::Bytes::List<crate::ast::Lexeme> as crate::HOL::Equal>::equal(
+                                crate::List::last(fields.clone()), ::std::convert::identity::<crate::Bytes::List<crate::ast::Lexeme>>(
                                   crate::Bytes::List::cons(ty_sym(::std::convert::identity::<crate::Bytes::List<u8>>(crate::Bytes::List::literal(
-                                          b".."))), ::std::convert::identity::<crate::Bytes::List<crate::parser::Lexeme>>(crate::Bytes::List::nil()))));
+                                          b".."))), ::std::convert::identity::<crate::Bytes::List<crate::ast::Lexeme>>(crate::Bytes::List::nil()))));
                                                                 {
                                                                     let field = {
                                                                         let parse_cap =
@@ -11605,10 +11902,10 @@ pub fn read_pattern(fuel: num_bigint::BigInt, tab: Symtab, ts: List<Lexeme>) -> 
                               Option::None => {
                                 let fields = ty_csv(args.clone());
                                 {
-                                  let rest = !crate::List::null(fields.clone()) && <crate::Bytes::List<crate::parser::Lexeme> as crate::HOL::Equal>::equal(
-                                    crate::List::last(fields.clone()), ::std::convert::identity::<crate::Bytes::List<crate::parser::Lexeme>>(
+                                  let rest = !crate::List::null(fields.clone()) && <crate::Bytes::List<crate::ast::Lexeme> as crate::HOL::Equal>::equal(
+                                    crate::List::last(fields.clone()), ::std::convert::identity::<crate::Bytes::List<crate::ast::Lexeme>>(
                                       crate::Bytes::List::cons(ty_sym(::std::convert::identity::<crate::Bytes::List<u8>>(crate::Bytes::List::literal(
-                                            b".."))), ::std::convert::identity::<crate::Bytes::List<crate::parser::Lexeme>>(crate::Bytes::List::nil()))));
+                                            b".."))), ::std::convert::identity::<crate::Bytes::List<crate::ast::Lexeme>>(crate::Bytes::List::nil()))));
                                   {
                                     let field = {
                                       let parse_cap = parse.clone();
@@ -11886,10 +12183,10 @@ pub fn read_pattern(fuel: num_bigint::BigInt, tab: Symtab, ts: List<Lexeme>) -> 
                             Option::None => {
                               let fields = ty_csv(args.clone());
                               {
-                                let rest = !crate::List::null(fields.clone()) && <crate::Bytes::List<crate::parser::Lexeme> as crate::HOL::Equal>::equal(
-                                  crate::List::last(fields.clone()), ::std::convert::identity::<crate::Bytes::List<crate::parser::Lexeme>>(
+                                let rest = !crate::List::null(fields.clone()) && <crate::Bytes::List<crate::ast::Lexeme> as crate::HOL::Equal>::equal(
+                                  crate::List::last(fields.clone()), ::std::convert::identity::<crate::Bytes::List<crate::ast::Lexeme>>(
                                     crate::Bytes::List::cons(ty_sym(::std::convert::identity::<crate::Bytes::List<u8>>(crate::Bytes::List::literal(
-                                            b".."))), ::std::convert::identity::<crate::Bytes::List<crate::parser::Lexeme>>(crate::Bytes::List::nil()))));
+                                            b".."))), ::std::convert::identity::<crate::Bytes::List<crate::ast::Lexeme>>(crate::Bytes::List::nil()))));
                                 {
                                   let field = {
                                     let parse_cap = parse.clone();
@@ -12177,10 +12474,10 @@ pub fn read_pattern(fuel: num_bigint::BigInt, tab: Symtab, ts: List<Lexeme>) -> 
                             Option::None => {
                               let fields = ty_csv(args.clone());
                               {
-                                let rest = !crate::List::null(fields.clone()) && <crate::Bytes::List<crate::parser::Lexeme> as crate::HOL::Equal>::equal(
-                                  crate::List::last(fields.clone()), ::std::convert::identity::<crate::Bytes::List<crate::parser::Lexeme>>(
+                                let rest = !crate::List::null(fields.clone()) && <crate::Bytes::List<crate::ast::Lexeme> as crate::HOL::Equal>::equal(
+                                  crate::List::last(fields.clone()), ::std::convert::identity::<crate::Bytes::List<crate::ast::Lexeme>>(
                                     crate::Bytes::List::cons(ty_sym(::std::convert::identity::<crate::Bytes::List<u8>>(crate::Bytes::List::literal(
-                                            b".."))), ::std::convert::identity::<crate::Bytes::List<crate::parser::Lexeme>>(crate::Bytes::List::nil()))));
+                                            b".."))), ::std::convert::identity::<crate::Bytes::List<crate::ast::Lexeme>>(crate::Bytes::List::nil()))));
                                 {
                                   let field = {
                                     let parse_cap = parse.clone();
@@ -12468,10 +12765,10 @@ pub fn read_pattern(fuel: num_bigint::BigInt, tab: Symtab, ts: List<Lexeme>) -> 
                             Option::None => {
                               let fields = ty_csv(args.clone());
                               {
-                                let rest = !crate::List::null(fields.clone()) && <crate::Bytes::List<crate::parser::Lexeme> as crate::HOL::Equal>::equal(
-                                  crate::List::last(fields.clone()), ::std::convert::identity::<crate::Bytes::List<crate::parser::Lexeme>>(
+                                let rest = !crate::List::null(fields.clone()) && <crate::Bytes::List<crate::ast::Lexeme> as crate::HOL::Equal>::equal(
+                                  crate::List::last(fields.clone()), ::std::convert::identity::<crate::Bytes::List<crate::ast::Lexeme>>(
                                     crate::Bytes::List::cons(ty_sym(::std::convert::identity::<crate::Bytes::List<u8>>(crate::Bytes::List::literal(
-                                            b".."))), ::std::convert::identity::<crate::Bytes::List<crate::parser::Lexeme>>(crate::Bytes::List::nil()))));
+                                            b".."))), ::std::convert::identity::<crate::Bytes::List<crate::ast::Lexeme>>(crate::Bytes::List::nil()))));
                                 {
                                   let field = {
                                     let parse_cap = parse.clone();
@@ -12759,10 +13056,10 @@ pub fn read_pattern(fuel: num_bigint::BigInt, tab: Symtab, ts: List<Lexeme>) -> 
                             Option::None => {
                               let fields = ty_csv(args.clone());
                               {
-                                let rest = !crate::List::null(fields.clone()) && <crate::Bytes::List<crate::parser::Lexeme> as crate::HOL::Equal>::equal(
-                                  crate::List::last(fields.clone()), ::std::convert::identity::<crate::Bytes::List<crate::parser::Lexeme>>(
+                                let rest = !crate::List::null(fields.clone()) && <crate::Bytes::List<crate::ast::Lexeme> as crate::HOL::Equal>::equal(
+                                  crate::List::last(fields.clone()), ::std::convert::identity::<crate::Bytes::List<crate::ast::Lexeme>>(
                                     crate::Bytes::List::cons(ty_sym(::std::convert::identity::<crate::Bytes::List<u8>>(crate::Bytes::List::literal(
-                                            b".."))), ::std::convert::identity::<crate::Bytes::List<crate::parser::Lexeme>>(crate::Bytes::List::nil()))));
+                                            b".."))), ::std::convert::identity::<crate::Bytes::List<crate::ast::Lexeme>>(crate::Bytes::List::nil()))));
                                 {
                                   let field = {
                                     let parse_cap = parse.clone();
@@ -13059,10 +13356,10 @@ pub fn read_pattern(fuel: num_bigint::BigInt, tab: Symtab, ts: List<Lexeme>) -> 
                             Option::None => {
                               let fields = ty_csv(args.clone());
                               {
-                                let rest = !crate::List::null(fields.clone()) && <crate::Bytes::List<crate::parser::Lexeme> as crate::HOL::Equal>::equal(
-                                  crate::List::last(fields.clone()), ::std::convert::identity::<crate::Bytes::List<crate::parser::Lexeme>>(
+                                let rest = !crate::List::null(fields.clone()) && <crate::Bytes::List<crate::ast::Lexeme> as crate::HOL::Equal>::equal(
+                                  crate::List::last(fields.clone()), ::std::convert::identity::<crate::Bytes::List<crate::ast::Lexeme>>(
                                     crate::Bytes::List::cons(ty_sym(::std::convert::identity::<crate::Bytes::List<u8>>(crate::Bytes::List::literal(
-                                            b".."))), ::std::convert::identity::<crate::Bytes::List<crate::parser::Lexeme>>(crate::Bytes::List::nil()))));
+                                            b".."))), ::std::convert::identity::<crate::Bytes::List<crate::ast::Lexeme>>(crate::Bytes::List::nil()))));
                                 {
                                   let field = {
                                     let parse_cap = parse.clone();
@@ -13391,10 +13688,10 @@ pub fn read_pattern(fuel: num_bigint::BigInt, tab: Symtab, ts: List<Lexeme>) -> 
                             Option::None => {
                               let fields = ty_csv(args.clone());
                               {
-                                let rest = !crate::List::null(fields.clone()) && <crate::Bytes::List<crate::parser::Lexeme> as crate::HOL::Equal>::equal(
-                                  crate::List::last(fields.clone()), ::std::convert::identity::<crate::Bytes::List<crate::parser::Lexeme>>(
+                                let rest = !crate::List::null(fields.clone()) && <crate::Bytes::List<crate::ast::Lexeme> as crate::HOL::Equal>::equal(
+                                  crate::List::last(fields.clone()), ::std::convert::identity::<crate::Bytes::List<crate::ast::Lexeme>>(
                                     crate::Bytes::List::cons(ty_sym(::std::convert::identity::<crate::Bytes::List<u8>>(crate::Bytes::List::literal(
-                                            b".."))), ::std::convert::identity::<crate::Bytes::List<crate::parser::Lexeme>>(crate::Bytes::List::nil()))));
+                                            b".."))), ::std::convert::identity::<crate::Bytes::List<crate::ast::Lexeme>>(crate::Bytes::List::nil()))));
                                 {
                                   let field = {
                                     let parse_cap = parse.clone();
@@ -13717,10 +14014,10 @@ pub fn read_pattern(fuel: num_bigint::BigInt, tab: Symtab, ts: List<Lexeme>) -> 
                               Option::None => {
                                 let fields = ty_csv(argsa.clone());
                                 {
-                                  let rest = !crate::List::null(fields.clone()) && <crate::Bytes::List<crate::parser::Lexeme> as crate::HOL::Equal>::equal(
-                                    crate::List::last(fields.clone()), ::std::convert::identity::<crate::Bytes::List<crate::parser::Lexeme>>(
+                                  let rest = !crate::List::null(fields.clone()) && <crate::Bytes::List<crate::ast::Lexeme> as crate::HOL::Equal>::equal(
+                                    crate::List::last(fields.clone()), ::std::convert::identity::<crate::Bytes::List<crate::ast::Lexeme>>(
                                       crate::Bytes::List::cons(ty_sym(::std::convert::identity::<crate::Bytes::List<u8>>(crate::Bytes::List::literal(
-                                            b".."))), ::std::convert::identity::<crate::Bytes::List<crate::parser::Lexeme>>(crate::Bytes::List::nil()))));
+                                            b".."))), ::std::convert::identity::<crate::Bytes::List<crate::ast::Lexeme>>(crate::Bytes::List::nil()))));
                                   {
                                     let field = {
                                       let parse_cap = parse.clone();
@@ -14021,10 +14318,10 @@ pub fn read_pattern(fuel: num_bigint::BigInt, tab: Symtab, ts: List<Lexeme>) -> 
                               Option::None => {
                                 let fields = ty_csv(argsa.clone());
                                 {
-                                  let rest = !crate::List::null(fields.clone()) && <crate::Bytes::List<crate::parser::Lexeme> as crate::HOL::Equal>::equal(
-                                    crate::List::last(fields.clone()), ::std::convert::identity::<crate::Bytes::List<crate::parser::Lexeme>>(
+                                  let rest = !crate::List::null(fields.clone()) && <crate::Bytes::List<crate::ast::Lexeme> as crate::HOL::Equal>::equal(
+                                    crate::List::last(fields.clone()), ::std::convert::identity::<crate::Bytes::List<crate::ast::Lexeme>>(
                                       crate::Bytes::List::cons(ty_sym(::std::convert::identity::<crate::Bytes::List<u8>>(crate::Bytes::List::literal(
-                                            b".."))), ::std::convert::identity::<crate::Bytes::List<crate::parser::Lexeme>>(crate::Bytes::List::nil()))));
+                                            b".."))), ::std::convert::identity::<crate::Bytes::List<crate::ast::Lexeme>>(crate::Bytes::List::nil()))));
                                   {
                                     let field = {
                                       let parse_cap = parse.clone();
@@ -14325,10 +14622,10 @@ pub fn read_pattern(fuel: num_bigint::BigInt, tab: Symtab, ts: List<Lexeme>) -> 
                               Option::None => {
                                 let fields = ty_csv(argsa.clone());
                                 {
-                                  let rest = !crate::List::null(fields.clone()) && <crate::Bytes::List<crate::parser::Lexeme> as crate::HOL::Equal>::equal(
-                                    crate::List::last(fields.clone()), ::std::convert::identity::<crate::Bytes::List<crate::parser::Lexeme>>(
+                                  let rest = !crate::List::null(fields.clone()) && <crate::Bytes::List<crate::ast::Lexeme> as crate::HOL::Equal>::equal(
+                                    crate::List::last(fields.clone()), ::std::convert::identity::<crate::Bytes::List<crate::ast::Lexeme>>(
                                       crate::Bytes::List::cons(ty_sym(::std::convert::identity::<crate::Bytes::List<u8>>(crate::Bytes::List::literal(
-                                            b".."))), ::std::convert::identity::<crate::Bytes::List<crate::parser::Lexeme>>(crate::Bytes::List::nil()))));
+                                            b".."))), ::std::convert::identity::<crate::Bytes::List<crate::ast::Lexeme>>(crate::Bytes::List::nil()))));
                                   {
                                     let field = {
                                       let parse_cap = parse.clone();
@@ -15001,91 +15298,6 @@ pub fn read_fn_sig(
             },
         ) as Rc<dyn Fn((u64, List<Lexeme>)) -> Option<(FnSig, List<Lexeme>)>>
     })
-}
-
-#[derive(Clone)]
-pub enum LexKind {
-    NameTok,
-    LiteralTok,
-    PunctTok,
-    CommentTok,
-}
-
-pub fn equal_lex_kind(x0: LexKind, x1: LexKind) -> bool {
-    crate::parser::equal_lex_kind_borrowed(&x0, &x1)
-}
-
-pub(crate) fn equal_lex_kind_borrowed(x0: &LexKind, x1: &LexKind) -> bool {
-    match ((x0, x1)) {
-        (LexKind::PunctTok, LexKind::CommentTok) => false,
-        (LexKind::CommentTok, LexKind::PunctTok) => false,
-        (LexKind::LiteralTok, LexKind::CommentTok) => false,
-        (LexKind::CommentTok, LexKind::LiteralTok) => false,
-        (LexKind::LiteralTok, LexKind::PunctTok) => false,
-        (LexKind::PunctTok, LexKind::LiteralTok) => false,
-        (LexKind::NameTok, LexKind::CommentTok) => false,
-        (LexKind::CommentTok, LexKind::NameTok) => false,
-        (LexKind::NameTok, LexKind::PunctTok) => false,
-        (LexKind::PunctTok, LexKind::NameTok) => false,
-        (LexKind::NameTok, LexKind::LiteralTok) => false,
-        (LexKind::LiteralTok, LexKind::NameTok) => false,
-        (LexKind::CommentTok, LexKind::CommentTok) => true,
-        (LexKind::PunctTok, LexKind::PunctTok) => true,
-        (LexKind::LiteralTok, LexKind::LiteralTok) => true,
-        (LexKind::NameTok, LexKind::NameTok) => true,
-    }
-}
-
-#[derive(Clone)]
-pub enum Delim {
-    Round,
-    Square,
-    Curly,
-}
-
-pub fn equal_delim(x0: Delim, x1: Delim) -> bool {
-    crate::parser::equal_delim_borrowed(&x0, &x1)
-}
-
-pub(crate) fn equal_delim_borrowed(x0: &Delim, x1: &Delim) -> bool {
-    match ((x0, x1)) {
-        (Delim::Square, Delim::Curly) => false,
-        (Delim::Curly, Delim::Square) => false,
-        (Delim::Round, Delim::Curly) => false,
-        (Delim::Curly, Delim::Round) => false,
-        (Delim::Round, Delim::Square) => false,
-        (Delim::Square, Delim::Round) => false,
-        (Delim::Curly, Delim::Curly) => true,
-        (Delim::Square, Delim::Square) => true,
-        (Delim::Round, Delim::Round) => true,
-    }
-}
-
-#[derive(Clone)]
-pub enum Lexeme {
-    Atom(LexKind, List<u8>),
-    Group(Delim, Box<List<Lexeme>>),
-}
-
-impl Equal for Lexeme {
-    fn equal(x0: Lexeme, x1: Lexeme) -> bool {
-        match ((x0, x1)) {
-            (Lexeme::Atom(_, _), Lexeme::Group(_, _)) => false,
-            (Lexeme::Group(_, _), Lexeme::Atom(_, _)) => false,
-            (Lexeme::Group(x21, p0), Lexeme::Group(y21, p0a)) => {
-                let x22 = *p0;
-                let y22 = *p0a;
-                equal_delim(x21, y21)
-                    && <crate::Bytes::List<Lexeme> as crate::HOL::Equal>::equal(
-                        x22.clone(),
-                        y22.clone(),
-                    )
-            }
-            (Lexeme::Atom(x11, x12), Lexeme::Atom(y11, y12)) => {
-                equal_lex_kind(x11, y11) && crate::Bytes::text_equal(x12.clone(), y12.clone())
-            }
-        }
-    }
 }
 
 pub fn lx_name_start(c: u8) -> bool {

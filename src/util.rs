@@ -2241,6 +2241,7 @@ pub(crate) fn wf_mono_item_borrowed(x0: &Item) -> bool {
                 (*items).clone(),
             )
         }
+        Item::IMacro(_) => false,
         Item::IAttributed(attrs, p0) => {
             let i = &(**p0);
             crate::List::list_all(
@@ -2294,6 +2295,70 @@ pub(crate) fn wf_mono_crate_borrowed(x0: &Crate) -> bool {
                 as Rc<dyn Fn(Module) -> bool>,
             (*modules).clone(),
         )
+    }
+}
+
+pub fn equal_lex_kind(x0: LexKind, x1: LexKind) -> bool {
+    crate::util::equal_lex_kind_borrowed(&x0, &x1)
+}
+
+pub(crate) fn equal_lex_kind_borrowed(x0: &LexKind, x1: &LexKind) -> bool {
+    match ((x0, x1)) {
+        (LexKind::PunctTok, LexKind::CommentTok) => false,
+        (LexKind::CommentTok, LexKind::PunctTok) => false,
+        (LexKind::LiteralTok, LexKind::CommentTok) => false,
+        (LexKind::CommentTok, LexKind::LiteralTok) => false,
+        (LexKind::LiteralTok, LexKind::PunctTok) => false,
+        (LexKind::PunctTok, LexKind::LiteralTok) => false,
+        (LexKind::NameTok, LexKind::CommentTok) => false,
+        (LexKind::CommentTok, LexKind::NameTok) => false,
+        (LexKind::NameTok, LexKind::PunctTok) => false,
+        (LexKind::PunctTok, LexKind::NameTok) => false,
+        (LexKind::NameTok, LexKind::LiteralTok) => false,
+        (LexKind::LiteralTok, LexKind::NameTok) => false,
+        (LexKind::CommentTok, LexKind::CommentTok) => true,
+        (LexKind::PunctTok, LexKind::PunctTok) => true,
+        (LexKind::LiteralTok, LexKind::LiteralTok) => true,
+        (LexKind::NameTok, LexKind::NameTok) => true,
+    }
+}
+
+pub fn equal_delim(x0: Delim, x1: Delim) -> bool {
+    crate::util::equal_delim_borrowed(&x0, &x1)
+}
+
+pub(crate) fn equal_delim_borrowed(x0: &Delim, x1: &Delim) -> bool {
+    match ((x0, x1)) {
+        (Delim::Square, Delim::Curly) => false,
+        (Delim::Curly, Delim::Square) => false,
+        (Delim::Round, Delim::Curly) => false,
+        (Delim::Curly, Delim::Round) => false,
+        (Delim::Round, Delim::Square) => false,
+        (Delim::Square, Delim::Round) => false,
+        (Delim::Curly, Delim::Curly) => true,
+        (Delim::Square, Delim::Square) => true,
+        (Delim::Round, Delim::Round) => true,
+    }
+}
+
+impl Equal for Lexeme {
+    fn equal(x0: Lexeme, x1: Lexeme) -> bool {
+        match ((x0, x1)) {
+            (Lexeme::Atom(_, _), Lexeme::Group(_, _)) => false,
+            (Lexeme::Group(_, _), Lexeme::Atom(_, _)) => false,
+            (Lexeme::Group(x21, p0), Lexeme::Group(y21, p0a)) => {
+                let x22 = *p0;
+                let y22 = *p0a;
+                equal_delim(x21, y21)
+                    && <crate::Bytes::List<Lexeme> as crate::HOL::Equal>::equal(
+                        x22.clone(),
+                        y22.clone(),
+                    )
+            }
+            (Lexeme::Atom(x11, x12), Lexeme::Atom(y11, y12)) => {
+                equal_lex_kind(x11, y11) && crate::Bytes::text_equal(x12.clone(), y12.clone())
+            }
+        }
     }
 }
 
