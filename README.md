@@ -8,7 +8,8 @@ frontend (R1). Normal builds use [src/ast.rs](src/ast.rs) and the matching
 The independent [Stage 1 seed](stage1/src) (R0) can rebuild the optimizer
 from scratch. Both packages use byte-identical AST definitions.
 See [EXPORT.md](EXPORT.md) for reproduction, layout and comparison commands.
-Use this branch with Isabelle2Rust `main` (tested at `2f2c1b24`).
+Use this branch with Isabelle2Rust `main` including the marker class fix.
+The [regeneration instructions](EXPORT.md) describe the required backend.
 RustLightAST `main` provides the older RustModule API for standalone RustLightOA.
 
 ```rust
@@ -21,6 +22,21 @@ if let Option::Some((symbols, tree)) = parse_module(initial_symtab(), input) {
     let bytes = print_module(symbols, tree);
 }
 ```
+
+## Where to make changes
+
+The two Rust packages are generated. The Stage 1 translator lives in the
+sibling Isabelle2Rust repository under `translate/`. The directory
+[stage1/](stage1/) here holds its output for bootstrapping. The default
+optimizer in `Isabelle2Rust/optimize/` links the generated root package.
+
+| Task | Start here |
+|---|---|
+| Change Rust types or syntax | [base](theories/base/), [syntax](theories/syntax/) |
+| Change parsing, printing or export | [frontend](theories/frontend/), [round-trip proofs](theories/frontend/parser_correctness/), [export](theories/frontend/export/) |
+| Resolve names, check types or evaluate a module | [elab](theories/elab/), [semantics](theories/semantics/) |
+| Develop translation validation | [tv](theories/tv/), [automation](theories/tv/automation/), [coverage](theories/tv/coverage/) |
+| Inspect build dependencies | [Isabelle sessions](theories/ROOT) |
 
 ## RustLight frontend from Isabelle
 

@@ -378,12 +378,12 @@ pub mod Arith {
             Self: Sized;
     }
     pub trait Power: One + Times {}
-    impl<T: One + Times> Power for T {}
     impl Times for num_bigint::BigInt {
         fn times(x: num_bigint::BigInt, y: num_bigint::BigInt) -> num_bigint::BigInt {
             x.clone() * y.clone()
         }
     }
+    impl Power for num_bigint::BigInt {}
     impl Ord for num_bigint::BigInt {
         fn less_eq(x: num_bigint::BigInt, y: num_bigint::BigInt) -> bool {
             x.clone() <= y.clone()

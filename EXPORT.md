@@ -3,7 +3,11 @@
 For changes to the Isabelle theories, use the [AST and parser/printer PR workflow](AST_WORKFLOW.md) to verify your working tree before publishing.
 
 Use RustLightAST/rustlight-theories beside Isabelle2Rust/main and RustLightOA/main.
-The bootstrap was checked with Isabelle2Rust `2f2c1b24` and RustLightOA `cfe14e40`.
+The backend must preserve HOL instances for classes without methods.
+In both generated packages, `Power` is implemented for `num_bigint::BigInt`.
+For the previous blanket implementation, pair Isabelle2Rust `1b0a2598`
+with RustLightAST `98926237`.
+The bootstrap uses RustLightOA `cfe14e40` for its test fixtures.
 The backend requires Isabelle2025 with the read-only `Code_Target.get_printings`
 interface described in the [backend setup](https://github.com/OpenSourceVerif/Isabelle2Rust/tree/main#1-environment).
 The old hand-written RustModule API lives on
