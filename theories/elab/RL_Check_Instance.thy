@@ -93,9 +93,109 @@ text \<open>The generated abort protocol builds a String from seven-bit
 abbreviation message_type where
   "message_type \<equiv> TyAdt (PathRef [] (Some [])) []"
 
+text \<open>Primitive checked arithmetic is normalized only after name resolution
+  and receiver checking. The internal method node carries its input type
+  as a single type argument and the empty built-in target. The source
+  resolver clears targets, so source calls cannot forge this marker.\<close>
+
+type_synonym instance_visitor = "expr \<Rightarrow> ty option \<Rightarrow> expr infer"
+
+definition integer_receiver :: "instance_visitor \<Rightarrow> expr \<Rightarrow> int_ty option \<Rightarrow> (expr \<times> int_ty) infer" where
+  "integer_receiver visit obj tag = do {
+     x \<leftarrow> visit obj (map_option TyInt tag);
+     a \<leftarrow> lift_i (typeof_expr x); u \<leftarrow> current_ty a;
+     case u of TyInt i \<Rightarrow> do { guard_i (i = I128 \<or> i = U128); pure_i (x,i) }
+       | _ \<Rightarrow> lift_i None }"
+
+definition integer_call :: "genv \<Rightarrow> instance_visitor \<Rightarrow> ty option \<Rightarrow> expr \<Rightarrow> sym_id \<Rightarrow>
+    int_ty option \<Rightarrow> expr list \<Rightarrow> bool \<Rightarrow> expr infer" where
+  "integer_call ge visit want obj n tag args unwrap = do {
+     (x,i) \<leftarrow> integer_receiver visit obj tag;
+     let op = name_text (symbols ge) n;
+     let input = TyInt i;
+     let finish = (\<lambda>ys. annotate_i want (EMethod x n [input] ys (Some [])));
+     if unwrap then
+       (if op \<in> {''checked_abs'',''checked_neg''} then do {
+          guard_i (i = I128 \<and> args = []); finish [] input }
+        else do {
+          guard_i (op \<in> {''checked_add'',''checked_sub'',''checked_mul'',''checked_div''});
+          ys \<leftarrow> expect_types visit args [input]; finish ys input })
+     else if op = ''unsigned_abs'' then do {
+        guard_i (i = I128 \<and> args = []); finish [] (TyInt U128) }
+     else if op = ''checked_div'' then do {
+        (path,_,_) \<leftarrow> lift_i (checked_option (symbols ge));
+        ys \<leftarrow> expect_types visit args [input];
+        finish ys (TyAdt (PathRef path (Some path)) [input]) }
+     else do {
+        guard_i (op = ''saturating_sub'' \<or> op = ''max'');
+        ys \<leftarrow> expect_types visit args [input]; finish ys input } }"
+
+definition from_primitive_path :: "genv \<Rightarrow> path_id \<Rightarrow> instance_visitor \<Rightarrow> ty option \<Rightarrow>
+    path_id \<Rightarrow> expr list \<Rightarrow> bool \<Rightarrow> expr infer" where
+  "from_primitive_path ge m visit want p args unwrap = do {
+     guard_i (primitive_checked_op ge m p \<and> length p = 2 \<and> args \<noteq> []);
+     tag \<leftarrow> lift_i (primitive_qualifier ge m p);
+     integer_call ge visit want (hd args) (last p) (Some tag) (tl args) unwrap }"
+
+definition integer_extract :: "genv \<Rightarrow> path_id \<Rightarrow> instance_visitor \<Rightarrow> ty option \<Rightarrow>
+    expr \<Rightarrow> string \<Rightarrow> expr list \<Rightarrow> expr infer" where
+  "integer_extract ge m visit want e terminal args =
+   (let checked = (terminal = ''unwrap'' \<and> args = [] \<or> terminal = ''expect'' \<and>
+         (case args of [Expr (ELit (LStr _)) _] \<Rightarrow> True | _ \<Rightarrow> False)) in
+    case e of
+      Expr (ECall (Expr (EPath (PathRef p (Some [])) []) _) [] xs) _ \<Rightarrow> do {
+        guard_i checked; from_primitive_path ge m visit want p xs True }
+    | Expr (EMethod obj n [] xs None) _ \<Rightarrow>
+        (if name_text (symbols ge) n = ''try_into'' then do {
+           guard_i (xs = [] \<and> (checked \<or> terminal = ''unwrap_or''));
+           (x,i) \<leftarrow> integer_receiver visit obj None;
+           t \<leftarrow> lift_i want; u \<leftarrow> current_ty t;
+           guard_i (i = U128 \<and> u \<in> {TyInt I128,TyInt U32});
+           ys \<leftarrow> (if checked then pure_i [] else expect_types visit args [u]);
+           annotate_i want (EMethod x n [TyInt i] ys (Some [])) u }
+         else do { guard_i checked; integer_call ge visit want obj n None xs True })
+    | _ \<Rightarrow> lift_i None)"
+
+
+text \<open>The generator emits constant byte arrays here. Check every byte,
+  including its suffix and sign namespace, before forming a mathematical
+  integer. No machine-sized intermediate is used.\<close>
+fun number_byte :: "expr \<Rightarrow> int option" where
+  "number_byte (Expr (ELit (LInt b tag)) _) =
+      (if 0 \<le> b \<and> b < 256 \<and> (tag = None \<or> tag = Some U8) then Some b else None)"
+| "number_byte _ = None"
+
+definition number_bytes :: "genv \<Rightarrow> path_id \<Rightarrow> expr list \<Rightarrow> int option" where
+  "number_bytes ge m args = (case args of
+     [Expr (EPath (PathRef sign (Some [])) []) _,
+      Expr (EBorrow Shared (Expr (EArray bs) _)) _] \<Rightarrow> do {
+        ds \<leftarrow> ty_map_options number_byte bs;
+        let z = foldl (\<lambda>x b. 256 * x + b) 0 ds;
+        if num_external ge m sign [''Sign'',''Plus''] then Some z
+        else if num_external ge m sign [''Sign'',''Minus''] then Some (-z)
+        else if num_external ge m sign [''Sign'',''NoSign''] then Some 0 else None }
+     | _ \<Rightarrow> None)"
+
+definition number_call_i :: "genv \<Rightarrow> path_id \<Rightarrow> path_id \<Rightarrow> instance_visitor \<Rightarrow>
+    expr list \<Rightarrow> ty option \<Rightarrow> expr infer" where
+  "number_call_i ge m p visit args want = (
+     if num_external ge m p [''BigInt'',''from_bytes_be''] then do {
+        z \<leftarrow> lift_i (number_bytes ge m args); annotate_i want (ELit (LInt z None)) TyBigInt }
+     else case args of [a] \<Rightarrow> do {
+        t \<leftarrow> lift_i (associated_number ge m (butlast p)); guard_i (t \<noteq> TyBigInt);
+        x \<leftarrow> visit a (Some TyBigInt);
+        annotate_i want (EMethod x (last p) [TyBigInt] [] (Some [])) t }
+      | _ \<Rightarrow> lift_i None)"
+
 definition protocol_call :: "genv \<Rightarrow> path_id \<Rightarrow> path_id \<Rightarrow>
   (expr \<Rightarrow> ty option \<Rightarrow> expr infer) \<Rightarrow> expr list \<Rightarrow> ty option \<Rightarrow> expr infer" where
-  "protocol_call ge m p visit args want = (case args of
+  "protocol_call ge m p visit args want = (
+     if number_factory ge m p then number_call_i ge m p visit args want
+     else if primitive_checked_op ge m p then from_primitive_path ge m visit want p args False
+     else if standard_path ge m p [''std'',''string'',''String'',''from''] False then
+       (case args of [Expr (ELit (LStr bs)) _] \<Rightarrow> annotate_i want (ELit (LStr bs)) message_type
+        | _ \<Rightarrow> lift_i None)
+     else case args of
      [] \<Rightarrow> do { guard_i (standard_path ge m p [''std'',''string'',''String'',''new''] False);
        annotate_i want (ELit (LStr [])) message_type }
    | [a] \<Rightarrow> (if path_names (symbols ge) p = [''char'',''from''] then do {
@@ -105,6 +205,22 @@ definition protocol_call :: "genv \<Rightarrow> path_id \<Rightarrow> path_id \<
         x \<leftarrow> visit a (Some message_type);
         annotate_i want (EBlock (Body [SExpr x True] (Some (Expr (EPanic None) (Some TyNever))))) TyNever })
    | _ \<Rightarrow> lift_i None)"
+
+text \<open>The byte slice iterator is consumed immediately. The accumulator
+  type comes from the seed and both the callback and result must agree.\<close>
+definition byte_fold_i :: "genv \<Rightarrow> instance_visitor \<Rightarrow> ty option \<Rightarrow> expr \<Rightarrow> sym_id \<Rightarrow> expr list \<Rightarrow> expr infer" where
+  "byte_fold_i ge visit want it n args = (case (it,args) of
+      (Expr (EMethod (Expr (EMethod source iter [] [] None) _) rev_id [] [] None) _,[init,step]) \<Rightarrow> do {
+         guard_i (name_text (symbols ge) iter = ''iter'' \<and> name_text (symbols ge) rev_id = ''rev'');
+         let byte = TyInt U8;
+         let slice = TySlice byte;
+         data \<leftarrow> visit source (Some (TyRef None Shared slice));
+         x \<leftarrow> visit init want;
+         raw \<leftarrow> lift_i (typeof_expr x); t \<leftarrow> current_ty raw;
+         f \<leftarrow> visit step (Some (TyDynFn [t,TyRef None Shared byte] t));
+         annotate_i want (EMethod data n [slice] [x,f] (Some [])) t }
+    | _ \<Rightarrow> lift_i None)"
+
 
 definition instance_node ::
   "ty_context \<Rightarrow> ty option \<Rightarrow> inference \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> local_types \<Rightarrow> ty \<Rightarrow> expr \<Rightarrow> ty option \<Rightarrow> expr infer" where
@@ -116,7 +232,13 @@ definition instance_node ::
       EVar (Global s p) \<Rightarrow> path_i ge (PathRef [s] (Some p)) [] want
     | EVar x \<Rightarrow> do { t \<leftarrow> lift_i (var_type ge env x); instance_local x t want }
     | EPath (PathRef p (Some [])) ts \<Rightarrow>
-        (if path_names (symbols ge) p = [''Self''] then do {
+        (if primitive_max ge m p then do { guard_i (ts = []); finish (ELit (LInt (2^32 - 1) (Some U32))) (TyInt U32) }
+         else if number_constant ge m p then do {
+            guard_i (ts = [] \<and> name_text (symbols ge) (last p) = ''ZERO'');
+            t \<leftarrow> lift_i (if path_names (symbols ge) (butlast p) = [''Self''] then self
+                        else associated_number ge m (butlast p));
+            guard_i (wrapped_name ge t \<noteq> None); finish (ELit (LInt 0 None)) t }
+         else if path_names (symbols ge) p = [''Self''] then do {
             guard_i (ts = []); u \<leftarrow> lift_i self;
             case u of TyAdt q us \<Rightarrow> path_i ge q us want | _ \<Rightarrow> lift_i None }
          else do {
@@ -130,10 +252,19 @@ definition instance_node ::
            a \<leftarrow> typ g; (ts,t) \<leftarrow> lift_i (callable_ty a);
            xs \<leftarrow> expect_types visit args ts; finish (ECall g [] xs) t }
          else protocol_call ge m p visit args want)
-    | EMethod e n [] [a] _ \<Rightarrow> do {
-         guard_i (path_names (symbols ge) [n] = [''push'']);
-         x \<leftarrow> visit e (Some message_type); defer_write True env x;
-         y \<leftarrow> visit a (Some (TyInt U8)); finish (EMethod x n [] [y] (Some [])) TyUnit }
+    | EMethod e n [] args None \<Rightarrow>
+        (let op = name_text (symbols ge) n in
+           if op = ''abs'' \<and> bigint_module ge = Some m then do {
+             guard_i (args = []); x \<leftarrow> visit e (Some TyBigInt);
+             finish (EMethod x n [TyBigInt] [] (Some [])) TyBigInt }
+           else if op = ''fold'' then byte_fold_i ge visit want e n args
+           else if op \<in> {''unwrap'',''expect'',''unwrap_or''} then integer_extract ge m visit want e op args
+           else if op \<in> {''checked_div'',''max'',''unsigned_abs'',''saturating_sub''}
+             then integer_call ge visit want e n None args False
+           else if op = ''push'' then do {
+             x \<leftarrow> visit e (Some message_type); defer_write True env x;
+             ys \<leftarrow> expect_types visit args [TyInt U8]; finish (EMethod x n [] ys (Some [])) TyUnit }
+           else infer_node prev ge m env ret exp want)
     | ECall f [] args \<Rightarrow> do {
          g \<leftarrow> visit f None; a \<leftarrow> typ g; u \<leftarrow> current_ty a; (ts,t) \<leftarrow> lift_i (callable_ty u);
          expect_ty t want; xs \<leftarrow> expect_types visit args ts; finish (ECall g [] xs) t }
@@ -175,7 +306,9 @@ definition instance_node ::
     | EIndex e i \<Rightarrow> do { x \<leftarrow> visit e None; a \<leftarrow> typ x; u \<leftarrow> current_ty a; t \<leftarrow> lift_i (index_ty u);
          ix \<leftarrow> visit i (Some (TyInt Usize)); finish (EIndex x ix) t }
     | ELit (LStr bs) \<Rightarrow> finish node (TyRef None Shared TyStr)
-    | ELit (LByteStr bs) \<Rightarrow> finish node (TyRef None Shared (TyArray (TyInt U8) (length bs)))
+    | ELit (LByteStr bs) \<Rightarrow> (case want of
+          Some (TyRef _ Shared (TySlice (TyInt U8))) \<Rightarrow> finish node (TyRef None Shared (TySlice (TyInt U8)))
+        | _ \<Rightarrow> finish node (TyRef None Shared (TyArray (TyInt U8) (length bs))))
     | EIfLetChain cs b alt \<Rightarrow> do {
          (ys,env') \<leftarrow> infer_conditions prev ge m env ret cs;
          (b',u) \<leftarrow> infer_body_at prev (enter_block ge m b) m env' ret b (if alt = None then Some TyUnit else want);
@@ -200,8 +333,25 @@ fun map_use_types :: "(ty \<Rightarrow> ty) \<Rightarrow> expr \<Rightarrow> exp
       | EClosure mv args ret e \<Rightarrow> EClosure mv (map (map_prod id (map_option f)) args) (map_option f ret) e
       | _ \<Rightarrow> node) (map_option f ann)"
 
+text \<open>The reserved empty method target cannot be supplied by source
+  syntax. Mark overloaded operators after unification, keeping both typed
+  operands. Their comparison borrows its operands, unlike arithmetic.\<close>
+
+fun number_operand :: "ty option \<Rightarrow> bool" where
+  "number_operand (Some TyBigInt) = True"
+| "number_operand (Some (TyAdt _ [])) = True"
+| "number_operand (Some (TyRef _ Shared TyBigInt)) = True"
+| "number_operand _ = False"
+
+definition mark_overload :: "expr \<Rightarrow> expr" where
+  "mark_overload e = (case e of Expr node ann \<Rightarrow>
+     (let operand = (case node of ELit (LInt _ None) \<Rightarrow> ann | EBinOp _ l _ \<Rightarrow> typeof_expr l
+             | EUnOp op x \<Rightarrow> (if op = OpDeref then None else typeof_expr x) | _ \<Rightarrow> None)
+      in if number_operand operand then Expr (EMethod e 0 [TyBigInt,TyBigInt] [] (Some [])) ann
+         else e))"
+
 definition fill_instance :: "istate \<Rightarrow> expr \<Rightarrow> expr" where
-  "fill_instance s = map_use_types (resolve_ivar s)"
+  "fill_instance s = mark_overload \<circ> map_use_types (resolve_ivar s)"
 
 fun checked_node :: "genv \<Rightarrow> expr \<Rightarrow> bool list \<Rightarrow> bool" where
   "checked_node ge (Expr node ann) children = (list_all id children \<and>
@@ -330,11 +480,16 @@ definition valid_impl_head :: "genv \<Rightarrow> path_id \<Rightarrow> gparam l
      scope \<leftarrow> definition_scope ge m theta (Some t) gs ws;
      Some (admissible scope (Some [(tr,t)])) })"
 
+fun check_library_impl :: "genv \<Rightarrow> path_id \<Rightarrow> ty \<Rightarrow> item list \<Rightarrow> bool" where
+  "check_library_impl ge m head fs = (bigint_module ge = Some m \<and>
+     (case impl_functions fs of [f] \<Rightarrow> check_definition ge m [] [] (Some head) f \<noteq> None | _ \<Rightarrow> False))"
+
 fun check_impl_definitions :: "genv \<Rightarrow> (path_id \<times> item) \<Rightarrow> bool" where
   "check_impl_definitions ge (m,IImpl _ gs (Some (TyAdt name [])) head ws fs) =
-     (case lookup_path ge (trait_table ge) m (written_path name) of None \<Rightarrow> False | Some tr \<Rightarrow>
+     (case lookup_path ge (trait_table ge) m (written_path name) of None \<Rightarrow> check_library_impl ge m head fs | Some tr \<Rightarrow>
         list_all is_method fs \<and> valid_impl_head ge m gs ws tr head \<and>
         list_all (\<lambda>f. check_method_definition ge m gs ws tr head f \<noteq> None) (impl_functions fs))"
+| "check_impl_definitions ge (m,IImpl _ [] (Some _) head [] fs) = check_library_impl ge m head fs"
 | "check_impl_definitions ge _ = False"
 
 definition check_definitions :: "genv \<Rightarrow> bool" where

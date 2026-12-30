@@ -185,6 +185,21 @@ lemma body_mono[tv_struct]:
    action_mono (run_body k a ge m theta ps block xs) (run_body l b ge m theta ps block xs)"
   unfolding run_body_def case_prod_beta Let_def by action_structure
 
+lemma iterate_values_mono[tv_struct]:
+  "(\<And>v p. action_mono (f v p) (g v p)) \<Longrightarrow>
+    action_mono (iterate_values f ps a) (iterate_values g ps a)"
+  by (induction ps arbitrary: a) (auto intro!: bind_v_mono action_mono_refl)
+
+lemma fold_bytes_mono[tv_struct]:
+  "(\<And>p f args. action_mono (call p f args) (call' p f args)) \<Longrightarrow>
+    action_mono (fold_bytes call vs) (fold_bytes call' vs)"
+  unfolding fold_bytes_def case_prod_beta by action_structure
+
+lemma number_operator_mono[tv_struct]:
+  "(\<And>x. action_mono (sub x) (sub' x)) \<Longrightarrow> (\<And>x. action_mono (ref x) (ref' x)) \<Longrightarrow>
+   action_mono (number_operator ge sub ref e t) (number_operator ge sub' ref' e t)"
+  unfolding number_operator_def by action_structure
+
 lemma eval_fuel_mono:
   "k \<le> l \<Longrightarrow> evaluator_mono (eval_fuel k) (eval_fuel l)"
 proof (induction k l rule: fuel_pair_induct)
@@ -576,6 +591,25 @@ lemma preserve_args[tv_struct]: "preserves M (bind_args k ge ps xs)"
 lemma preserve_body[tv_struct]:
   "evaluator_preserves M a \<Longrightarrow> preserves M (run_body k a ge m theta ps block xs)"
   unfolding run_body_def case_prod_beta Let_def by action_structure
+
+lemma preserve_iterate_values[tv_struct]:
+  "(\<And>v p. preserves M (f v p)) \<Longrightarrow> preserves M (iterate_values f ps a)"
+  by (induction ps arbitrary: a) (auto intro!: bind primitives)
+
+lemma preserve_fold_base[tv_struct]: "preserves M (fold_slice_base data)"
+  unfolding fold_slice_base_def by action_structure
+
+lemma preserve_fold_bytes[tv_struct]:
+  "(\<And>p f args. preserves M (call p f args)) \<Longrightarrow> preserves M (fold_bytes call vs)"
+  unfolding fold_bytes_def case_prod_beta by action_structure
+
+lemma preserve_number_arg[tv_struct]: "preserves M (number_arg ge t v)"
+  unfolding number_arg_def by action_structure
+
+lemma preserve_number_operator[tv_struct]:
+  "(\<And>x. preserves M (sub x)) \<Longrightarrow> (\<And>x. preserves M (ref x)) \<Longrightarrow>
+   preserves M (number_operator ge sub ref e t)"
+  unfolding number_operator_def by action_structure
 
 lemma eval_fuel_preserves: "evaluator_preserves M (eval_fuel k)"
 proof (induction k)

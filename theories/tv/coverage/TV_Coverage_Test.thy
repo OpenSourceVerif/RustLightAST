@@ -10,7 +10,7 @@ lemma two_trails:
       trail_rep_constructible[of b, unfolded constructible_def, THEN conjunct2], of s]) blast
 
 lemma no_magic_inhabitant: "\<not> constructible (\<lambda>_ _ _. False)"
-  by (simp add: constructible_def realizable_def)
+  by (simp add: constructible_def TV_Populate.realizable_def)
 
 lemma given_bound_excluded:
   "given_bounds g \<noteq> [] \<Longrightarrow> \<not> blocked_decl g m (FnDecl attrs vis (FnSig n gs args ret ws) b)"

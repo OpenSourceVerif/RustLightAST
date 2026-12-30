@@ -8,6 +8,7 @@ datatype (plugins del: quickcheck_full_exhaustive quickcheck_narrowing) owner = 
 
 primrec owners :: "rval \<Rightarrow> owner list" where
   "owners VUnit = []" | "owners (VBool _) = []" | "owners (VInt _ _) = []"
+| "owners (VBigInt _) = []"
 | "owners (VStr _) = []" | "owners (VFunction _) = []"
 | "owners (VInstance _ _) = []"
 | "owners (VClosure _ fs) = concat (map snd (map (map_prod id owners) fs))"
@@ -113,6 +114,7 @@ text \<open>In an extending let, preserve the operand of a borrow, not the
 
 primrec borrow_roots :: "rval \<Rightarrow> address list" where
   "borrow_roots VUnit = []" | "borrow_roots (VBool _) = []" | "borrow_roots (VInt _ _) = []"
+| "borrow_roots (VBigInt _) = []"
 | "borrow_roots (VStr _) = []" | "borrow_roots (VFunction _) = []"
 | "borrow_roots (VInstance _ _) = []"
 | "borrow_roots (VClosure _ fs) = concat (map snd (map (map_prod id borrow_roots) fs))"

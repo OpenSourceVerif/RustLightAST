@@ -11,6 +11,7 @@ datatype given_bound = GivenClone ty | GivenCopy ty | GivenTrait path_id ty
 record genv =
   given_bounds :: "given_bound list"
   symbols :: symtab
+  bigint_module :: "path_id option"
   adt_table :: "item path_table"
   ctor_table :: "(path_id \<times> fields) path_table"
   fn_table :: "fn_decl path_table"
@@ -196,12 +197,102 @@ fun register_impl :: "(path_id \<times> item) \<Rightarrow> genv \<Rightarrow> g
     ge\<lparr>impl_table := (m,IImpl a gs (Some tr) t ws fs) # impl_table ge\<rparr>"
 | "register_impl _ ge = ge"
 
+text \<open>Use an unspellable path outside the source symbol table for the
+  prelude Option used by checked division. Actual constructors are resolved
+  after local declarations and imports. This table is not a source module.\<close>
+
+definition checked_option :: "symtab \<Rightarrow> (path_id \<times> sym_id \<times> sym_id) option" where
+  "checked_option tab = do {
+    _ \<leftarrow> symbol tab ''checked_div'';
+    none \<leftarrow> symbol tab ''None'';
+    some \<leftarrow> symbol tab ''Some'';
+    marker \<leftarrow> (case tab of SymTab ns \<Rightarrow> checked_index (Suc (length ns)));
+    Some ([marker,none],none,some) }"
+
+definition register_checked_option :: "genv \<Rightarrow> genv" where
+  "register_checked_option ge = (case checked_option (symbols ge) of None \<Rightarrow> ge
+   | Some (p,none,some) \<Rightarrow> register_item (butlast p,
+       IEnum [] Pub (last p) [GPType none []] []
+         [(none,FUnit),(some,FTuple [(Pub,TyVar none)])]) ge)"
+
+definition pattern_env :: "genv \<Rightarrow> path_id \<Rightarrow> genv" where
+  "pattern_env ge p = (case symbols ge of SymTab ns \<Rightarrow>
+     if length p = 3 \<and> Some (hd p) = checked_index (Suc (length ns))
+     then register_checked_option ge else ge)"
+
+section \<open>A closed external interface for the wrapped number library\<close>
+
+text \<open>Check the declarations, macro token trees and invocations, including
+  the two external trait implementations, in the crate's own symbol table.
+  Ordinary functions are deliberately absent from the contract. Their bodies
+  and both explicit impl bodies go through the instance checker.\<close>
+
+external_file "contracts/wrapped.rs"
+local_setup \<open>fn lthy =>
+  let
+    val dir = Resources.master_directory (Proof_Context.theory_of lthy)
+    val src = File.read (Path.append dir (Path.explode "contracts/wrapped.rs"))
+  in Local_Theory.define ((Binding.name "wrapper_contract", NoSyn),
+       ((Binding.name "wrapper_contract_def", []), HOLogic.mk_literal src)) lthy |> snd end\<close>
+
+declare wrapper_contract_def[code]
+
+definition wrapper_scope :: "symtab \<Rightarrow> (path_id \<times> item) list \<Rightarrow> path_id option" where
+  "wrapper_scope tab items = do {
+     n \<leftarrow> symbol tab ''Rust_Source_BigInt'';
+     let ms = [i. (p,i) \<leftarrow> items, p = [n], (case i of IFn _ \<Rightarrow> False | _ \<Rightarrow> True)];
+     if ms = [] then None else do {
+       (_,md) \<leftarrow> parse_text tab (String.explode wrapper_contract);
+       if ms = map snd (module_items md) then Some [n] else None } }"
+
+definition wrapped_name :: "genv \<Rightarrow> ty \<Rightarrow> string option" where
+  "wrapped_name ge t = (case t of
+      TyBigInt \<Rightarrow> (if bigint_module ge = None then None else Some ''BigInt'')
+    | TyAdt (PathRef _ (Some p)) [] \<Rightarrow>
+        (if p \<noteq> [] \<and> bigint_module ge = Some (butlast p) then
+          (let s = name_text (symbols ge) (last p) in
+             if s \<in> {''Nat'',''Integer'',''Int''} then Some s else None)
+         else None)
+    | _ \<Rightarrow> None)"
+
+definition wrapper_ty :: "genv \<Rightarrow> string \<Rightarrow> ty option" where
+  "wrapper_ty ge s = do {
+     m \<leftarrow> bigint_module ge; n \<leftarrow> symbol (symbols ge) s;
+     let p = m @ [n]; let t = TyAdt (PathRef p (Some p)) [];
+     if wrapped_name ge t = Some s \<and> map_of (adt_table ge) p \<noteq> None then Some t else None }"
+
+definition associated_number :: "genv \<Rightarrow> path_id \<Rightarrow> path_id \<Rightarrow> ty option" where
+  "associated_number ge m p = (if bigint_module ge = None \<or> p = [] then None
+    else if bigint_module ge = Some m \<and> path_names (symbols ge) p = [''BigInt''] then Some TyBigInt
+    else do {
+       q \<leftarrow> lookup_path ge (type_namespace ge) m p;
+       let t = TyAdt (PathRef q (Some q)) [];
+       if wrapped_name ge t \<noteq> None then Some t else None })"
+
+definition num_external :: "genv \<Rightarrow> path_id \<Rightarrow> path_id \<Rightarrow> string list \<Rightarrow> bool" where
+  "num_external ge m p names = (bigint_module ge \<noteq> None \<and>
+     path_names (symbols ge) p = ''num_bigint'' # names \<and>
+     external_crate_is_visible ge m ''num_bigint'')"
+
+definition number_factory :: "genv \<Rightarrow> path_id \<Rightarrow> path_id \<Rightarrow> bool" where
+  "number_factory ge m p = (bigint_module ge \<noteq> None \<and> p \<noteq> [] \<and>
+     ((name_text (symbols ge) (last p) = ''from_bigint'' \<and>
+         associated_number ge m (butlast p) \<noteq> None) \<or>
+       num_external ge m p [''BigInt'',''from_bytes_be'']))"
+
+definition number_constant :: "genv \<Rightarrow> path_id \<Rightarrow> path_id \<Rightarrow> bool" where
+  "number_constant ge m p = (bigint_module ge \<noteq> None \<and> p \<noteq> [] \<and>
+     ((name_text (symbols ge) (last p) = ''ZERO'' \<and>
+       (associated_number ge m (butlast p) \<noteq> None \<or>
+         (bigint_module ge = Some m \<and> path_names (symbols ge) (butlast p) = [''Self'']))) \<or>
+       list_ex (\<lambda>s. num_external ge m p [''Sign'',s]) [''Plus'',''Minus'',''NoSign'']))"
+
 fun build_genv :: "crate \<Rightarrow> genv" where
   "build_genv (Crate tab ms) = (let items = concat (map module_items ms);
        loaded = concat (map (\<lambda>md. case md of Module m xs \<Rightarrow>
          m # concat (map (\<lambda>i. inline_module_paths i m) xs)) ms)
      in foldr register_impl items (foldr register_item items
-     \<lparr>given_bounds = [], symbols = tab, adt_table = [], ctor_table = [], fn_table = [], fn_modules = [], block_functions = [], const_table = [],
+     \<lparr>given_bounds = [], symbols = tab, bigint_module = wrapper_scope tab items, adt_table = [], ctor_table = [], fn_table = [], fn_modules = [], block_functions = [], const_table = [],
       alias_table = [], use_table = [], glob_imports = [], impl_table = [], trait_table = [], alias_params = [], late_types = False, bodies_elaborated = False,
       module_paths = map (\<lambda>md. case md of Module p _ \<Rightarrow> p) ms, loaded_modules = loaded\<rparr>))"
 

@@ -102,7 +102,7 @@ fun instantiated_type :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightar
      | TyPhantom u \<Rightarrow> map_option TyPhantom (sub u)
      | TyArray u n \<Rightarrow> map_option (\<lambda>a. TyArray a n) (sub u)
      | TySlice u \<Rightarrow> map_option TySlice (sub u)
-     | TyInfer \<Rightarrow> None | TyBigInt \<Rightarrow> None
+     | TyInfer \<Rightarrow> None | TyBigInt \<Rightarrow> (if bigint_module ge = Some m then Some t else None)
      | _ \<Rightarrow> Some t })"
 
 definition type_at :: "genv \<Rightarrow> path_id \<Rightarrow> ty_context \<Rightarrow> ty option \<Rightarrow> ty \<Rightarrow> ty option" where
@@ -111,7 +111,7 @@ definition type_at :: "genv \<Rightarrow> path_id \<Rightarrow> ty_context \<Rig
 
 fun ground_type :: "ty \<Rightarrow> bool" where
   "ground_type (TyVar _) = False" | "ground_type TyInfer = False"
-| "ground_type TySelf = False" | "ground_type TyBigInt = False"
+| "ground_type TySelf = False"
 | "ground_type (TyContainer _ _ _) = False"
 | "ground_type (TyAdt p ts) = (resolved_path p \<noteq> None \<and> list_all ground_type ts)"
 | "ground_type (TyTuple ts) = list_all ground_type ts"
@@ -167,7 +167,7 @@ definition applied_ctor :: "genv \<Rightarrow> path_id \<Rightarrow> ty list \<R
      Some (fs,ts,TyAdt (PathRef adt (Some adt)) us) }"
 
 definition ctor_for :: "genv \<Rightarrow> path_id \<Rightarrow> ty \<Rightarrow> (fields \<times> ty list \<times> ty) option" where
-  "ctor_for ge p t = (case t of TyAdt _ [] \<Rightarrow> ctor_sig ge p | TyAdt _ us \<Rightarrow> applied_ctor ge p us
+  "ctor_for ge p t = (case t of TyAdt _ [] \<Rightarrow> ctor_sig ge p | TyAdt _ us \<Rightarrow> applied_ctor (pattern_env ge p) p us
      | TyPhantom _ \<Rightarrow> if p = [] then Some (FUnit,[],t) else None | _ \<Rightarrow> None)"
 
 definition global_type :: "genv \<Rightarrow> path_id \<Rightarrow> ty option" where
@@ -288,6 +288,21 @@ definition binary_type :: "bop \<Rightarrow> ty \<Rightarrow> ty \<Rightarrow> t
     else if comparison op then (if a = TyBool \<or> integer_ty a then Some TyBool else None)
     else if integer_ty a \<or> (a = TyBool \<and> op \<in> {OpBitAnd,OpBitOr,OpBitXor}) then Some a else None)"
 
+definition wrapped_binary :: "genv \<Rightarrow> bop \<Rightarrow> ty \<Rightarrow> ty \<Rightarrow> ty option" where
+  "wrapped_binary ge op a b = (if bigint_module ge = None then None
+    else if a = TyRef None Shared TyBigInt \<and> a = b \<and> op = OpDiv then Some TyBigInt
+    else if a = TyBigInt \<and> b = TyInt Usize \<and> op = OpShl then Some a
+    else if a \<noteq> b then None else do {
+       s \<leftarrow> wrapped_name ge a;
+       if comparison op then Some TyBool
+       else if op \<in> {OpAdd,OpSub,OpMul} \<or>
+            (s \<noteq> ''Nat'' \<and> op \<in> {OpBitAnd,OpBitOr,OpBitXor}) \<or>
+            (a = TyBigInt \<and> op \<in> {OpDiv,OpRem}) then Some a else None })"
+
+definition wrapped_unary :: "genv \<Rightarrow> uop \<Rightarrow> ty \<Rightarrow> bool" where
+  "wrapped_unary ge op t = (op \<in> {OpNeg,OpNot} \<and>
+     (case wrapped_name ge t of None \<Rightarrow> False | Some s \<Rightarrow> s \<noteq> ''Nat''))"
+
 fun deref_type :: "ty \<Rightarrow> ty option" where
   "deref_type (TyBox t) = Some t" | "deref_type (TyRc t) = Some t"
 | "deref_type (TyRef _ _ t) = Some t" | "deref_type _ = None"
@@ -307,6 +322,7 @@ fun cloneable :: "genv \<Rightarrow> ty \<Rightarrow> bool" where
 | "cloneable ge (TyArray u _) = cloneable ge u"
 | "cloneable ge (TyPhantom _) = True"
 | "cloneable ge (TyDynFn _ _) = True"
+| "cloneable ge TyBigInt = (bigint_module ge \<noteq> None)"
 | "cloneable ge _ = False"
 
 fun has_inherent_clone :: "genv \<Rightarrow> ty \<Rightarrow> bool" where
@@ -542,10 +558,11 @@ fun obligation_step :: "genv \<Rightarrow> istate \<Rightarrow> obligation \<Rig
       else type_equation (clone_candidate ge s t) out)"
 | "obligation_step ge s (ObUnOp op a) = (let t = resolve_ivar s a in
       if pending_ty t then Pending else
-      if (case t of TyInt i \<Rightarrow> op = OpNot \<or> (op = OpNeg \<and> signed_int_ty i)
+      if wrapped_unary ge op t \<or> (case t of TyInt i \<Rightarrow> op = OpNot \<or> (op = OpNeg \<and> signed_int_ty i)
            | TyBool \<Rightarrow> op = OpNot | _ \<Rightarrow> False) then Solved (pure_i ()) else Invalid)"
 | "obligation_step ge s (ObBinOp op a b out) = (let t = resolve_ivar s a; u = resolve_ivar s b in
-      if pending_ty t \<or> pending_ty u then Pending else type_equation (binary_type op t u) out)"
+      if pending_ty t \<or> pending_ty u then Pending else type_equation (case wrapped_binary ge op t u of
+          Some r \<Rightarrow> Some r | None \<Rightarrow> binary_type op t u) out)"
 | "obligation_step ge s (ObCast a b) = (let t = resolve_ivar s a in
       if pending_ty t then Pending
       else if (integer_ty t \<or> t = TyBool) \<and> integer_ty b then Solved (pure_i ()) else Invalid)"
@@ -710,7 +727,8 @@ fun infer_node :: "inference \<Rightarrow> genv \<Rightarrow> path_id \<Rightarr
           expected = (if logic then Some TyBool else None)
         in do { x \<leftarrow> visit l expected; a \<leftarrow> typ x; y \<leftarrow> visit r expected; b \<leftarrow> typ y;
                 (if shift \<or> logic then pure_i () else unify_ty a b);
-                let t = (if logic \<or> comparison op then TyBool else a);
+                t \<leftarrow> (if op = OpDiv \<and> bigint_module ge \<noteq> None then fresh_ivar IKGeneral
+                  else pure_i (if logic \<or> comparison op then TyBool else a));
                 defer_i (ObBinOp op a b t); finish (EBinOp op x y) t })
     | EUnOp OpNeg (Expr (ELit (LInt n suffix)) _) \<Rightarrow> do { t \<leftarrow> infer_int True n suffix;
          defer_i (ObUnOp OpNeg t); finish (EUnOp OpNeg (Expr (ELit (LInt n suffix)) (Some t))) t }

@@ -1,6 +1,80 @@
 theory RL_Semantics
-  imports RL_Closure
+  imports RL_Numbers
 begin
+
+text \<open>A method marked by the instance checker consumes evaluated operands
+  in Rust order. All payloads here are primitive integers. Checked failure
+  becomes None inside checked_div and panic for the fused unwrap or expect.
+  Conversion with unwrap_or evaluates its fallback even on success.\<close>
+definition division_option :: "symtab \<Rightarrow> int_ty \<Rightarrow> int \<Rightarrow> int \<Rightarrow> eval_res" where
+  "division_option tab i x y = (case checked_option tab of None \<Rightarrow> ResStuck
+   | Some (p,none,some) \<Rightarrow> (case int_binop OpDiv i x i y of
+       ResPanic \<Rightarrow> ResVal (VCtor p none [])
+     | ResVal v \<Rightarrow> ResVal (VCtor p some [v])
+     | _ \<Rightarrow> ResStuck))"
+
+definition integer_method :: "symtab \<Rightarrow> sym_id \<Rightarrow> ty \<Rightarrow> ty \<Rightarrow> rval list \<Rightarrow> eval_res" where
+  "integer_method tab n input result vs = (let op = name_text tab n in
+    case vs of VInt i x # rest \<Rightarrow>
+      (if input \<noteq> TyInt i \<or> (i \<noteq> U128 \<and> i \<noteq> I128) then ResStuck
+       else if op = ''try_into'' then (case result of TyInt t \<Rightarrow>
+         (if i \<noteq> U128 \<or> \<not> t \<in> {U32,I128} then ResStuck else
+          (case rest of [] \<Rightarrow> checked_int t x
+           | [VInt u d] \<Rightarrow> if u \<noteq> t then ResStuck else
+               (case checked_int t x of ResPanic \<Rightarrow> ResVal (VInt u d) | r \<Rightarrow> r)
+           | _ \<Rightarrow> ResStuck))
+         | _ \<Rightarrow> ResStuck)
+       else case rest of
+          [] \<Rightarrow> (if i \<noteq> I128 then ResStuck
+                 else if op = ''unsigned_abs'' \<and> result = TyInt U128 then checked_int U128 (abs x)
+                 else if result \<noteq> input then ResStuck
+                 else if op = ''checked_neg'' then checked_int i (-x)
+                 else if op = ''checked_abs'' then checked_int i (abs x)
+                 else ResStuck)
+        | [VInt j y] \<Rightarrow> (if j \<noteq> i then ResStuck
+                 else if op = ''checked_div'' \<and> result \<noteq> input then
+                   (case checked_option tab of None \<Rightarrow> ResStuck | Some (p,_,_) \<Rightarrow>
+                      if result = TyAdt (PathRef p (Some p)) [input] then division_option tab i x y else ResStuck)
+                 else if result \<noteq> input then ResStuck
+                 else if op = ''checked_add'' then int_binop OpAdd i x i y
+                 else if op = ''checked_mul'' then int_binop OpMul i x i y
+                 else if op = ''checked_sub'' then int_binop OpSub i x i y
+                 else if op = ''checked_div'' then int_binop OpDiv i x i y
+                 else if op = ''max'' then checked_int i (max x y)
+                 else if op = ''saturating_sub'' then checked_int i (min (high_int i) (max (low_int i) (x-y)))
+                 else ResStuck)
+        | _ \<Rightarrow> ResStuck)
+     | _ \<Rightarrow> ResStuck)"
+
+
+text \<open>The ordinary closure call and its cleanup run once per byte.
+  A slice backed by an array retains the caller's element addresses.
+  The value representation of a byte string has no address, so its
+  elements are materialized for the lifetime of this fold.\<close>
+fun iterate_values :: "(rval \<Rightarrow> place \<Rightarrow> rval action) \<Rightarrow> place list \<Rightarrow> rval \<Rightarrow> rval action" where
+  "iterate_values step [] seed = pure_v seed"
+| "iterate_values step (p#ps) seed = do {
+     next \<leftarrow> step seed p; iterate_values step ps next }"
+
+definition fold_slice_base :: "rval \<Rightarrow> (place \<times> nat) action" where
+  "fold_slice_base data = (case data of
+     VStr bs \<Rightarrow> do {
+       base \<leftarrow> alloc_slot (StackValue (VTuple (map (\<lambda>b. VInt U8 (int (unat (byte_word b)))) bs)));
+       pure_v (base,length bs) }
+   | VRef Shared p \<Rightarrow> do {
+       a \<leftarrow> read_place p;
+       case a of VTuple vs \<Rightarrow> pure_v (p,length vs) | _ \<Rightarrow> emit ResStuck }
+   | _ \<Rightarrow> emit ResStuck)"
+
+definition fold_bytes :: "(place \<Rightarrow> rval \<Rightarrow> rval list \<Rightarrow> rval action) \<Rightarrow> rval list \<Rightarrow> rval action" where
+  "fold_bytes call vs = (case vs of [data,seed,f] \<Rightarrow> local_scope (do {
+     (base,n) \<leftarrow> fold_slice_base data;
+     cp \<leftarrow> alloc_slot (StackValue f);
+     indices \<leftarrow> require_v (ty_map_options checked_index (rev [0..<n]));
+     iterate_values (\<lambda>v p. call cp f [v,VRef Shared p])
+       (map (\<lambda>i. subplace base (TupleIdx i)) indices) seed })
+    | _ \<Rightarrow> emit ResStuck)"
+
 
 definition eval_expr_step :: "nat \<Rightarrow> evaluator \<Rightarrow> genv \<Rightarrow> frame \<Rightarrow> expr \<Rightarrow> rval action" where
   "eval_expr_step k prev ge fr e = (case e of Expr node ann \<Rightarrow> (let sub = eval_expr_at prev ge fr; place = eval_place_at prev ge fr;
@@ -37,6 +111,18 @@ definition eval_expr_step :: "nat \<Rightarrow> evaluator \<Rightarrow> genv \<R
            a \<leftarrow> place f; (p,v) \<leftarrow> callable_place k a; xs \<leftarrow> operands id sub es;
            apply_value k prev ge p v xs })
     | ETraitCall tr a n ts es \<Rightarrow> do { xs \<leftarrow> operands id sub es; invoke_method k prev ge tr a n ts xs }
+    | EMethod e n [a,b] [] (Some []) \<Rightarrow>
+         (if a = TyBigInt \<and> b = TyBigInt \<and> n = 0 then
+            number_operator ge (\<lambda>x. sub x) (\<lambda>x. ref x) e t else emit ResStuck)
+    | EMethod e n [input] args (Some []) \<Rightarrow>
+        (if input = TyBigInt \<and> args = [] then do {
+         x \<leftarrow> (if name_text (symbols ge) n = ''abs'' then ref e else sub e);
+         emit (number_method ge n t x) }
+        else do {
+         xs \<leftarrow> operands id sub (e # args);
+         if input = TySlice (TyInt U8) \<and> name_text (symbols ge) n = ''fold''
+         then fold_bytes (\<lambda>p f vs. apply_value k prev ge p f vs) xs
+         else emit (integer_method (symbols ge) n input t xs) })
     | EMethod e n [] [] (Some target) \<Rightarrow> (if n = SYM_CLONE \<and> target = [SYM_CLONE] then do {
           u \<leftarrow> require_v (typeof_expr e); x \<leftarrow> ref e; clone_receiver k u t x } else emit ResStuck)
     | EMethod e n [] [arg] (Some []) \<Rightarrow> do {

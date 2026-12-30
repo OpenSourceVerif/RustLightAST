@@ -70,7 +70,7 @@ def check(n):
     result = batch/"out.tsv"
     env = dict(os.environ, LIBRARY_JOBS=str(batch/"jobs.tsv"), LIBRARY_OUT=str(result))
     cmd = [env.get("ISABELLE","isabelle"), "process", "-d", repo.parent/"Isabelle2Rust",
-           "-d", repo/"theories", "-l", "RustLight_TV_Numeric", "-o", "threads=2",
+           "-d", repo/"theories", "-l", "RustLight_Semantics", "-o", "threads=2",
            "-o", "quick_and_dirty=false", "-T", "Library_Check"]
     with (batch/"build.log").open("w") as log:
         subprocess.run(cmd, cwd=here, env=env, stdout=log, stderr=subprocess.STDOUT,
@@ -91,7 +91,8 @@ for row in records:
     z = prev[row["record"],row["stage"]]
     old = ("parse_failed" if z["after"] != "true" else
            "defined" if z["definitions"] == "true" else "definitions_failed")
-    assert strict == old, (row["record"], strict, old)
+    assert (strict == "parse_failed") == (old == "parse_failed"), (row["record"], strict, old)
+    assert old != "defined" or strict == "defined"
     assert disabled or strict == library
     row.update(strict=strict, library=library, disabled=disabled)
     seen[row["key"]] = row
@@ -103,4 +104,7 @@ for s in ("1", "2"):
         print(kind,Counter(r[kind] for r in stage))
     print("disabled test file(s)",sum(bool(r["disabled"]) for r in stage))
     print("library transitions",Counter((r["strict"],r["library"]) for r in stage))
-print("P2 strict results unchanged. Library checks are reported separately.")
+    assert len(stage) == 390
+    assert sum(r["strict"] == "parse_failed" for r in stage) == 3
+    assert all(r["library"] == "defined" for r in stage)
+print("P2 strict parse results unchanged. All three primary library profiles checked.")
