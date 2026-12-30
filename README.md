@@ -1,16 +1,32 @@
 # RustLightAST
 
-Changing the AST, parser or printer? Follow the [pre-PR workflow for contributors and agents](AST_WORKFLOW.md).
+This branch (`rustlight-theories`) contains the Isabelle formalization of
+RustLight, the generated Rust frontend and the translation validation tools.
+Start with the [Isabelle theories](theories/) to work on the language or
+[translation validation](theories/tv/) to work on proofs about generated code.
 
-On rustlight-theories, the root Cargo package is the Stage 2 optimized
-frontend (R1). Normal builds use [src/ast.rs](src/ast.rs) and the matching
-[parser](src/parser.rs), [printer](src/printer.rs) and [utilities](src/util.rs).
-The independent [Stage 1 seed](stage1/src) (R0) can rebuild the optimizer
-from scratch. Both packages use byte-identical AST definitions.
-See [EXPORT.md](EXPORT.md) for reproduction, layout and comparison commands.
-Use this branch with Isabelle2Rust `main` including the marker class fix.
-The [regeneration instructions](EXPORT.md) describe the required backend.
-RustLightAST `main` provides the older RustModule API for standalone RustLightOA.
+## Repository layout
+
+| Directory | Purpose |
+|---|---|
+| [theories/](theories/) | Maintained Isabelle sources and [session dependencies](theories/ROOT) |
+| [src/](src/) | Generated frontend used by the root Cargo package and the Stage 2 optimizer (R1) |
+| [bootstrap/](bootstrap/) | Direct Isabelle export used to rebuild that frontend from scratch (R0) |
+| [tools/](tools/) | Export, layout and verification scripts |
+| [tests/](tests/) | Rust tests shared by the two generated packages |
+| [experiments/](experiments/) | Differential checks, [numeric adapters](experiments/numeric_adapters/) and [TV drivers](experiments/tv/) |
+
+The Stage 1 translator and Stage 2 optimizer live in the sibling
+Isabelle2Rust repository under `translate/` and `optimize/`. The root
+`stage1` symlink points to [bootstrap/seed/](bootstrap/seed/) for compatibility
+with Isabelle2Rust `0d61407d`. RustLightAST `main` provides the older
+RustModule API for standalone RustLightOA.
+
+For syntax changes, follow the [contributor workflow](AST_WORKFLOW.md).
+The [release checks](EXPORT.md) regenerate both Rust packages and check
+that their AST definitions are byte-identical.
+
+## Use the generated frontend
 
 ```rust
 use isabelle_exported::{Bytes::List, ast::Module, parser::parse_module,
@@ -22,21 +38,6 @@ if let Option::Some((symbols, tree)) = parse_module(initial_symtab(), input) {
     let bytes = print_module(symbols, tree);
 }
 ```
-
-## Where to make changes
-
-The two Rust packages are generated. The Stage 1 translator lives in the
-sibling Isabelle2Rust repository under `translate/`. The directory
-[stage1/](stage1/) here holds its output for bootstrapping. The default
-optimizer in `Isabelle2Rust/optimize/` links the generated root package.
-
-| Task | Start here |
-|---|---|
-| Change Rust types or syntax | [base](theories/base/), [syntax](theories/syntax/) |
-| Change parsing, printing or export | [frontend](theories/frontend/), [round-trip proofs](theories/frontend/parser_correctness/), [export](theories/frontend/export/) |
-| Resolve names, check types or evaluate a module | [elab](theories/elab/), [semantics](theories/semantics/) |
-| Develop translation validation | [tv](theories/tv/), [automation](theories/tv/automation/), [coverage](theories/tv/coverage/) |
-| Inspect build dependencies | [Isabelle sessions](theories/ROOT) |
 
 ## RustLight frontend from Isabelle
 

@@ -1,4 +1,4 @@
-"""Build the Stage 1 frontend and reproduce the checked-in stage1 package."""
+"""Build the Stage 1 frontend and reproduce the checked-in bootstrap seed."""
 import argparse
 import hashlib
 import os
@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-SEED = ROOT / "stage1"
+SEED = ROOT / "bootstrap" / "seed"
 SPLIT = ROOT / "theories/frontend/generated/split/export1"
 
 
@@ -21,7 +21,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", type=Path, default=ROOT.parent / "Isabelle2Rust")
     parser.add_argument("--reuse-split", action="store_true", help="skip Isabelle for layout development")
-    parser.add_argument("--output", type=Path, help="write a new directory instead of checking stage1/src")
+    parser.add_argument("--output", type=Path, help="write a new directory instead of checking bootstrap/seed/src")
     args = parser.parse_args()
     if not args.reuse_split:
         subprocess.run([os.getenv("ISABELLE", "isabelle"), "build", "-b", "-e",

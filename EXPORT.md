@@ -16,11 +16,15 @@ RustLightAST/main for the baseline optimizer and standalone RustLightOA.
 | Path | Purpose |
 |---|---|
 | [src](src) | R1, the optimized frontend used by the root Cargo package and the default Stage 2 build |
-| [stage1/src](stage1/src) | R0, the direct grouped Isabelle export used to build the first optimizer |
-| [stage1/ORIGIN.tsv](stage1/ORIGIN.tsv) | Byte ranges in the split Stage 1 output before grouping and qualification |
-| [SHA256SUMS](SHA256SUMS) and [stage1/SHA256SUMS](stage1/SHA256SUMS) | Separate manifests for the two packages, including their Cargo locks |
+| [bootstrap/seed/src](bootstrap/seed/src) | R0, the direct grouped Isabelle export used to build the first optimizer |
+| [bootstrap/seed/ORIGIN.tsv](bootstrap/seed/ORIGIN.tsv) | Byte ranges in the split Stage 1 output before grouping and qualification |
+| [SHA256SUMS](SHA256SUMS) and [bootstrap/seed/SHA256SUMS](bootstrap/seed/SHA256SUMS) | Separate manifests for the two packages, including their Cargo locks |
 
-The root [ast.rs](src/ast.rs) and [seed AST](stage1/src/ast.rs) are identical.
+Use `bootstrap/seed/` for updates. The relative link `stage1` points to
+this directory for the frozen Isabelle2Rust `0d61407d` bootstrap and
+Makefile. Preserve symbolic links when copying the checkout.
+
+The root [ast.rs](src/ast.rs) and [seed AST](bootstrap/seed/src/ast.rs) are identical.
 Change the theories and regenerate both packages together. The bootstrap preserves
 the AST file, module exports, the four raw runtime modules and public function
 signatures. The optimized parser, printer and utilities are generated Rust.
@@ -41,8 +45,8 @@ and version. The following directory names under the temporary directory must be
 unset CARGO_TARGET_DIR
 work=$(mktemp -d)
 shasum -a 256 -c SHA256SUMS
-(cd stage1 && shasum -a 256 -c SHA256SUMS)
-cmp src/ast.rs stage1/src/ast.rs
+(cd bootstrap/seed && shasum -a 256 -c SHA256SUMS)
+cmp src/ast.rs bootstrap/seed/src/ast.rs
 cargo +1.94.0 test --locked
 python3 tools/check_driver.py
 make -C ../Isabelle2Rust/optimize bootstrap WORK="$work/replay"
@@ -55,7 +59,7 @@ make -C ../Isabelle2Rust/optimize bootstrap-from-theories WORK="$work/full"
 ~~~
 
 The full check exports RustLight_Frontend_Split, groups the symbols with
-tools/frontend-layout, checks the fresh output against stage1/, then builds
+tools/frontend-layout, checks the fresh output against bootstrap/seed/, then builds
 O0 with that fresh seed. O0 generates R1. O1 links R1 and must reproduce R1
 when given the original R0. O1 also processes the optimizer sources to build
 a separate O2. O2 must replay R1 too. verified.json is written only after
@@ -71,7 +75,7 @@ python3 ../Isabelle2Rust/scripts/bootstrap-stage2.py "$work/new" --from-theories
 A candidate build only reads the theories, tools, shared tests, the seed lockfile
 and the paired repositories. It can run without either checked-in src tree.
 Inspect verified.json, the comparison logs and diffs first. Publish the generated
-Cargo.toml, Cargo.lock, SHA256SUMS and src/ from export/ to stage1/ along with
+Cargo.toml, Cargo.lock, SHA256SUMS and src/ from export/ to bootstrap/seed/ along with
 ORIGIN.tsv. Publish the same four entries from O1/RustLightAST/ to the root.
 Keep the shared tests under tests/. Then repeat the full verification without
 --candidate and commit both exports together. The script never overwrites a checkout.
