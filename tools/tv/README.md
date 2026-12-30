@@ -1,5 +1,8 @@
 # Translation validation driver
 
+For paired corpus runs, see the [P4 obligation generator](goals/).
+It consumes the release ledger and P3 handoff independently of these Make targets.
+
 Run the [Makefile](../../Makefile) from the RustLightAST checkout after
 loading the workspace environment. Only load trusted Isabelle theories.
 Their commands can execute ML.
