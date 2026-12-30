@@ -61,3 +61,7 @@ session RustLight_Frontend_Split in "frontend/export_split" = RustLight_Export_C
 session RustLight_Subtraction_Check in "frontend/parser_correctness" = RustLight_Syntax +
   options [quick_and_dirty = false]
   theories Subtraction_Correctness Subtraction_Roundtrip
+
+session RustLight_TV_Numeric in "tv/numeric" = RustLight_TV_Direct +
+  options [timeout = 600, quick_and_dirty = false]
+  theories TV_Numeric_Test
