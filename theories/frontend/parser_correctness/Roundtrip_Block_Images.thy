@@ -1,5 +1,5 @@
 theory Roundtrip_Block_Images
-  imports Roundtrip_Control_Condition_Images
+  imports Roundtrip_Control_Condition_Images Roundtrip_Assertion_Statements
 begin
 
 context begin
@@ -349,7 +349,7 @@ proof -
       let ?read = "read_statement_expr (read_prefix n tab True) (read_suffix n tab True 0) ts"
       let ?result_for = "\<lambda>e after. if after = [] then Some (Body [] (Some e))
          else if ty_starts (ty_sym '';'') after then ?add (SExpr e True) (read_rust_block n tab (tl after))
-         else if block_expression e then ?add (SExpr e False) (read_rust_block n tab after) else None"
+         else if block_expression e then ?add (SExpr e False) (read_rust_block n tab after) else assertion_block (read_rust_block n tab) ts"
       have expr: "(?read \<bind> (\<lambda>(e,after). ?result_for e after)) = ?result"
         using read[unfolded ts] unfolding ts
         by (subst (asm) read_rust_block.simps(2); simp only: Let_def list.case if_not_P[OF semi]
@@ -376,10 +376,19 @@ proof -
           show ?thesis using first parsed remainder by blast
         next
           case False
-          have block: "block_expression e" using res nonempty False by (cases "block_expression e"; simp)
-          from False have added: "?add (SExpr e False) (read_rust_block n tab after) = ?result"
-            using res nonempty by (cases "block_expression e"; simp)
-          show ?thesis using first[OF added] block by simp
+          note no_semi = False
+          show ?thesis
+          proof (cases "block_expression e")
+            case False
+            then have "assertion_block (read_rust_block n tab) ts = ?result"
+              using res nonempty no_semi by simp
+            then show ?thesis by auto
+          next
+            case True
+            then have added: "?add (SExpr e False) (read_rust_block n tab after) = ?result"
+              using res nonempty no_semi by simp
+            show ?thesis using first[OF added] True by simp
+          qed
         qed
       qed
     qed
@@ -426,6 +435,39 @@ proof -
     using head(4) token_head by (cases "printed_block_tokens f"; simp add: prepend_statement_fragment_def expression_tail_tokens_def)
   show ?thesis using valid names front tail(2)
     by (intro exI[of _ ?g]; simp add: source_printed_body_form_def prepend_statement_fragment_def join_block_statement_def)
+qed
+
+lemma append_source_assertion_image:
+  assumes read: "read_rust_block (Suc n) tab ts = Some (Body (SMacro m # ss) tail)"
+    and source: "list_all (source_token_valid tab) ts"
+    and leading: "\<not> ty_starts (ty_sym '';'') ts"
+    and cont: "\<And>xs. read_rust_block n tab xs = Some (Body ss tail) \<Longrightarrow>
+      list_all (source_token_valid tab) xs \<Longrightarrow> \<exists>f. source_printed_body_form tab f (Body ss tail)"
+  shows "\<exists>f. source_printed_body_form tab f (Body (SMacro m # ss) tail)"
+proof -
+  obtain t rest where ts: "ts = t # rest" using read by (cases ts; auto)
+  have not_semi: "t \<noteq> ty_sym '';''" using leading unfolding ts by (cases t; auto simp: ty_sym_def)
+  have excluded: "(case r of Body xs b \<Rightarrow> Body (st # xs) b) = Body (SMacro m # ss) tail \<longleftrightarrow>
+       st = SMacro m \<and> r = Body ss tail" for r st by (cases r; simp)
+  have reached: "assertion_block (read_rust_block n tab) ts = Some (Body (SMacro m # ss) tail)"
+    using read unfolding ts
+    apply (subst (asm) read_rust_block.simps(2))
+    by (auto simp: not_semi Let_def Option.bind_eq_Some_conv map_option_eq_Some excluded
+       split: prod.splits if_splits del: read_rust_block.simps assertion_only; metis surj_pair)
+  obtain xs where part: "read_assertion ts = Some (m,xs)" "read_rust_block n tab xs = Some (Body ss tail)"
+    using reached by auto
+  have origin: "assertion_form tab m" "printed_token_names_known tab (macro_tokens m)" "list_all (source_token_valid tab) xs"
+    using read_assertion_origin[OF part(1) source] by blast+
+  obtain f where g: "source_printed_body_form tab f (Body ss tail)" using cont[OF part(2) origin(3)] by blast
+  have after: "printed_block_valid tab f" "printed_block_ast f = Body ss tail"
+              "printed_token_names_known tab (printed_block_tokens f)" using g unfolding source_printed_body_form_def by simp_all
+  have printed: "printed_block_valid tab (prepend_assertion m f)" by (rule prepend_assertion_valid[OF origin(1) after(1)])
+  have names: "printed_token_names_known tab (macro_tokens m @ printed_block_tokens f)"
+    using origin(2) after(3) by (simp add: printed_token_names_known_def list_all_append)
+  have first: "\<not> ty_starts (ty_sym '';'') (macro_tokens m @ printed_block_tokens f)"
+    by (cases m; simp add: ty_sym_def)
+  show ?thesis using printed names first after(2)
+    by (intro exI[of _ "prepend_assertion m f"]; simp add: source_printed_body_form_def prepend_assertion_def join_block_statement_def)
 qed
 
 lemma read_module_body_image_step:
@@ -510,6 +552,7 @@ proof -
         case False
         consider (Binding) "(\<exists>e. s = SReturn (Some e)) \<or> (\<exists>p t e. s = SLet p t (Some e))"
           | (Expr) e semi where "s = SExpr e semi" | (Local) fn where "s = SLocalFn fn"
+          | (Assertion) m where "s = SMacro m"
           using False by (cases s; auto simp: all_opt_def split: option.splits)
         then show ?thesis
         proof cases
@@ -557,6 +600,10 @@ proof -
             have flag: "semi = True" using semi by simp
             show ?thesis unfolding b Cons Expr flag by (rule prepend_plain_statement_image[OF f g])
           qed
+        next
+          case (Assertion m)
+          show ?thesis unfolding b Cons Assertion
+            by (rule append_source_assertion_image[OF step[unfolded Assertion] source leading]; rule body)
         next
           case (Local fn)
           show ?thesis unfolding b Cons Local

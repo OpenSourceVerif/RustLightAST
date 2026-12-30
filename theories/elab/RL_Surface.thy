@@ -114,6 +114,7 @@ and surface_fn_decl :: "fn_decl \<Rightarrow> fn_decl" where
 | "surface_stmt (SReturn e) = SReturn (map_option (surface_expr) e)"
 | "surface_stmt SBreak = SBreak"
 | "surface_stmt SContinue = SContinue"
+| "surface_stmt (SMacro m) = SMacro m"
 | "surface_stmt (SLocalFn decl) = SLocalFn (surface_fn_decl decl)"
 | "surface_fn_decl (FnDecl attrs v sig b) = FnDecl attrs v (surface_sig sig) (surface_blk b)"
 

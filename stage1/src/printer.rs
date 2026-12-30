@@ -759,6 +759,41 @@ pub fn unary_text (x0: Uop) -> List<u8> {
     }
 }
 
+pub fn macro_tree_text (x0: Lexeme) -> List<u8> {
+    match x0 {
+        Lexeme::Atom (_, s) => append(s.clone(), identity::<List<u8>>(crate::Bytes::List::literal(b" "))),
+        Lexeme::Group (d, p0) => {
+            let ts = *p0;
+            append(
+                match d.clone() {
+                    Delim::Round => identity::<List<u8>>(crate::Bytes::List::literal(b"( ")),
+                    Delim::Square => identity::<List<u8>>(crate::Bytes::List::literal(b"[ ")),
+                    Delim::Curly => identity::<List<u8>>(crate::Bytes::List::literal(b"{ ")),
+                    _ => panic!("non-exhaustive match"),
+                },
+                append(
+                    maps(
+                        Rc::new(move |a: Lexeme| -> List<u8> {
+                            macro_tree_text(a.clone())
+                        }) as Rc<dyn Fn(Lexeme) -> List<u8>>,
+                        ts.clone()
+                    ),
+                    append(lx_close(d.clone()), identity::<List<u8>>(crate::Bytes::List::literal(b" ")))
+                )
+            )
+        },
+        _ => panic!("non-exhaustive match"),
+    }
+}
+
+pub fn macro_item_text (x0: MacroItem) -> List<u8> {
+    match x0 {
+        MacroItem::MacroRules (name, lhs, rhs) => append(identity::<List<u8>>(crate::Bytes::List::literal(b"macro_rules ! ")), append(name.clone(), append(identity::<List<u8>>(crate::Bytes::List::literal(b" { ")), append(macro_tree_text(Lexeme::Group (Delim::Round, Box::new(lhs.clone()))), append(identity::<List<u8>>(crate::Bytes::List::literal(b"=> ")), append(macro_tree_text(Lexeme::Group (Delim::Curly, Box::new(rhs.clone()))), identity::<List<u8>>(crate::Bytes::List::literal(b"}")))))))),
+        MacroItem::MacroInvocation (name, args) => append(name.clone(), append(identity::<List<u8>>(crate::Bytes::List::literal(b" ! ")), append(macro_tree_text(Lexeme::Group (Delim::Round, Box::new(args.clone()))), identity::<List<u8>>(crate::Bytes::List::literal(b";"))))),
+        _ => panic!("non-exhaustive match"),
+    }
+}
+
 pub fn bound_text (tab: Symtab, x1: Bound) -> List<u8> {
     match (tab, x1) {
         (taba, Bound::BTrait (p, ts)) => append(
@@ -1176,6 +1211,7 @@ pub fn statement_text (tab: Symtab, x1: Stmt) -> List<u8> {
         },
         (_, Stmt::SBreak) => identity::<List<u8>>(crate::Bytes::List::literal(b"break;")),
         (_, Stmt::SContinue) => identity::<List<u8>>(crate::Bytes::List::literal(b"continue;")),
+        (_, Stmt::SMacro (m)) => macro_item_text(m.clone()),
         (taba, Stmt::SLocalFn (p0)) => {
             let f = *p0;
             function_text(taba.clone(), f.clone())
@@ -1840,41 +1876,6 @@ pub fn use_text (tab: Symtab, x1: UseTree) -> List<u8> {
                 )
             )
         },
-        _ => panic!("non-exhaustive match"),
-    }
-}
-
-pub fn macro_tree_text (x0: Lexeme) -> List<u8> {
-    match x0 {
-        Lexeme::Atom (_, s) => append(s.clone(), identity::<List<u8>>(crate::Bytes::List::literal(b" "))),
-        Lexeme::Group (d, p0) => {
-            let ts = *p0;
-            append(
-                match d.clone() {
-                    Delim::Round => identity::<List<u8>>(crate::Bytes::List::literal(b"( ")),
-                    Delim::Square => identity::<List<u8>>(crate::Bytes::List::literal(b"[ ")),
-                    Delim::Curly => identity::<List<u8>>(crate::Bytes::List::literal(b"{ ")),
-                    _ => panic!("non-exhaustive match"),
-                },
-                append(
-                    maps(
-                        Rc::new(move |a: Lexeme| -> List<u8> {
-                            macro_tree_text(a.clone())
-                        }) as Rc<dyn Fn(Lexeme) -> List<u8>>,
-                        ts.clone()
-                    ),
-                    append(lx_close(d.clone()), identity::<List<u8>>(crate::Bytes::List::literal(b" ")))
-                )
-            )
-        },
-        _ => panic!("non-exhaustive match"),
-    }
-}
-
-pub fn macro_item_text (x0: MacroItem) -> List<u8> {
-    match x0 {
-        MacroItem::MacroRules (name, lhs, rhs) => append(identity::<List<u8>>(crate::Bytes::List::literal(b"macro_rules ! ")), append(name.clone(), append(identity::<List<u8>>(crate::Bytes::List::literal(b" { ")), append(macro_tree_text(Lexeme::Group (Delim::Round, Box::new(lhs.clone()))), append(identity::<List<u8>>(crate::Bytes::List::literal(b"=> ")), append(macro_tree_text(Lexeme::Group (Delim::Curly, Box::new(rhs.clone()))), identity::<List<u8>>(crate::Bytes::List::literal(b"}")))))))),
-        MacroItem::MacroInvocation (name, args) => append(name.clone(), append(identity::<List<u8>>(crate::Bytes::List::literal(b" ! ")), append(macro_tree_text(Lexeme::Group (Delim::Round, Box::new(args.clone()))), identity::<List<u8>>(crate::Bytes::List::literal(b";"))))),
         _ => panic!("non-exhaustive match"),
     }
 }

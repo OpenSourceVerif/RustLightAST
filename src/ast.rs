@@ -45,6 +45,12 @@ pub enum Pat {
 }
 
 #[derive(Clone)]
+pub enum MacroItem {
+    MacroRules (List<u8>, List<Lexeme>, List<Lexeme>),
+    MacroInvocation (List<u8>, List<Lexeme>),
+}
+
+#[derive(Clone)]
 pub enum Bound {
     BTrait (List<u64>, List<Ty>),
     BLifetime (Lt),
@@ -85,6 +91,7 @@ pub enum Stmt {
     SBreak,
     SContinue,
     SLocalFn (Box<FnDecl>),
+    SMacro (MacroItem),
 }
 
 #[derive(Clone)]
@@ -130,12 +137,6 @@ pub enum Ekind {
 #[derive(Clone)]
 pub enum Arm {
     Arm (Pat, Box<Option<Expr>>, Box<Expr>),
-}
-
-#[derive(Clone)]
-pub enum MacroItem {
-    MacroRules (List<u8>, List<Lexeme>, List<Lexeme>),
-    MacroInvocation (List<u8>, List<Lexeme>),
 }
 
 #[derive(Clone)]

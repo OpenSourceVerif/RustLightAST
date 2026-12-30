@@ -131,6 +131,7 @@ and wf_mono_fn_decl :: "fn_decl \<Rightarrow> bool" where
 | "wf_mono_stmt SBreak = (False)"
 | "wf_mono_stmt SContinue = (False)"
 | "wf_mono_stmt (SLocalFn f) = (wf_mono_fn_decl f)"
+| "wf_mono_stmt (SMacro m) = False"
 | "wf_mono_fn_decl (FnDecl attrs v sig b) = (list_all wf_mono_attr attrs \<and> wf_mono_fn_sig sig \<and> wf_mono_blk b)"
 
 fun is_method :: "item \<Rightarrow> bool" where
@@ -218,6 +219,7 @@ and map_fn_decl :: "(expr \<Rightarrow> expr) \<Rightarrow> fn_decl \<Rightarrow
 | "map_stmt f SBreak = SBreak"
 | "map_stmt f SContinue = SContinue"
 | "map_stmt f (SLocalFn decl) = SLocalFn (map_fn_decl f decl)"
+| "map_stmt f (SMacro m) = SMacro m"
 | "map_fn_decl f (FnDecl attrs v sig b) = FnDecl attrs v sig (map_blk f b)"
 
 fun option_list :: "'a option \<Rightarrow> 'a list" where
@@ -271,6 +273,7 @@ and fold_fn_decl :: "(expr \<Rightarrow> 'a list \<Rightarrow> 'a) \<Rightarrow>
 | "fold_stmt f SBreak = []"
 | "fold_stmt f SContinue = []"
 | "fold_stmt f (SLocalFn decl) = fold_fn_decl f decl"
+| "fold_stmt f (SMacro m) = []"
 | "fold_fn_decl f (FnDecl attrs v sig b) = fold_blk f b"
 
 text \<open>Free local names are computed with lexical binders. Before resolution,
@@ -353,6 +356,7 @@ and fv_fn_decl :: "fn_decl \<Rightarrow> ident list" where
 | "fv_stmt SBreak = ([], [])"
 | "fv_stmt SContinue = ([], [])"
 | "fv_stmt (SLocalFn f) = ([], fv_fn_decl f)"
+| "fv_stmt (SMacro m) = ([], [])"
 | "fv_fn_decl (FnDecl attrs v sig b) = outside (arg_bindings sig) (fv_blk b)"
 
 definition free_vars :: "expr \<Rightarrow> ident list" where

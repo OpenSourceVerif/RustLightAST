@@ -41,6 +41,17 @@ text \<open>A macro can inspect the spelling of a literal token before decoding.
 datatype macro_string_literal =
   MacroStringLiteral (macro_literal_spelling: "byte list") (macro_literal_bytes: "byte list")
 
+text \<open>Rust declarative macros match and emit token trees. Keep the three
+  delimiters distinct and retain the spelling of each token. No macro
+  expansion or type-checking of the expansion is implied by this syntax.\<close>
+datatype delim = Round | Square | Curly
+datatype lex_kind = NameTok | LiteralTok | PunctTok | CommentTok
+datatype lexeme = Atom lex_kind string | Group delim "lexeme list"
+
+datatype macro_item =
+    MacroRules string "lexeme list" "lexeme list"
+  | MacroInvocation string "lexeme list"
+
 datatype expr =
     Expr ekind "ty option"
 and ekind =
@@ -86,6 +97,7 @@ and stmt =
   | SBreak
   | SContinue
   | SLocalFn fn_decl
+  | SMacro macro_item
 and fn_decl =
     FnDecl "attr list" vis fn_sig blk
 
@@ -95,17 +107,6 @@ datatype use_tree =
   | UGlob
   | UPath sym_id use_tree
   | UGroup "use_tree list"
-
-text \<open>Rust declarative macros match and emit token trees. Keep the three
-  delimiters distinct and retain the spelling of each token. No macro
-  expansion or type-checking of the expansion is implied by this syntax.\<close>
-datatype delim = Round | Square | Curly
-datatype lex_kind = NameTok | LiteralTok | PunctTok | CommentTok
-datatype lexeme = Atom lex_kind string | Group delim "lexeme list"
-
-datatype macro_item =
-    MacroRules string "lexeme list" "lexeme list"
-  | MacroInvocation string "lexeme list"
 
 datatype item =
     IFn fn_decl

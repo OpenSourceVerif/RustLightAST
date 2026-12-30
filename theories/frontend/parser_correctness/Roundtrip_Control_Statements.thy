@@ -389,7 +389,7 @@ proof -
       else if block_expression exp then
         map_option (\<lambda>b. case b of Body earlier result \<Rightarrow> Body (SExpr exp False # earlier) result)
           (read_rust_block n tab more)
-      else None)) = Some (Body (SExpr e semi # ss) tail)"
+      else assertion_block (read_rust_block n tab) tokens)) = Some (Body (SExpr e semi # ss) tail)"
     using read no_semi dispatch unfolding ts
     by (subst (asm) read_rust_block.simps(2); simp add: Let_def del: read_rust_block.simps)
   obtain expr after where stmt: "read_statement_expr (read_prefix n tab True) (read_suffix n tab True 0) tokens =

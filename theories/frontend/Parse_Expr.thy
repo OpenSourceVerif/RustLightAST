@@ -164,6 +164,69 @@ definition read_statement_expr :: "expr reader \<Rightarrow> (expr \<Rightarrow>
      then Some (e, rest) else suffix e rest
    }"
 
+text \<open>Single-rule declarative macros and parenthesized item invocations.
+  The lexer has already paired all nested delimiters. Restrict the token
+  alphabet to spellings with an unambiguous space-separated rendering.\<close>
+definition macro_word :: "string \<Rightarrow> bool" where
+  "macro_word s = (lx_starts lx_name_start s \<and> list_all lx_name_char s)"
+
+definition macro_number :: "string \<Rightarrow> bool" where
+  "macro_number s = (lx_starts lx_digit s \<and>
+     dropWhile lx_digit s \<in> set [[], ''u8'', ''u16'', ''u32'', ''u64'', ''u128'', ''usize'',
+       ''i8'', ''i16'', ''i32'', ''i64'', ''i128'', ''isize''])"
+
+fun macro_token_ok :: "lexeme \<Rightarrow> bool" where
+  "macro_token_ok (Atom NameTok s) = macro_word s"
+| "macro_token_ok (Atom LiteralTok s) = macro_number s"
+| "macro_token_ok (Atom PunctTok s) = (s \<in> set
+    [''$'', ''#'', '','', '':'', '';'', ''.'', ''::'', ''=>'', ''->'', ''='', ''<'', ''>'',
+     ''+'', ''-'', ''*'', ''/'', ''%'', ''!'', ''&'', ''|'', ''^'', ''=='', ''!='', ''<='', ''>='',
+     ''<<'', ''>>'', ''&&'', ''||'', ''?'', ''..'', ''..=''])"
+| "macro_token_ok (Atom CommentTok _) = False"
+| "macro_token_ok (Group d ts) = list_all macro_token_ok ts"
+
+definition macro_name_ok :: "string \<Rightarrow> bool" where
+  "macro_name_ok s = (macro_word s \<and> decl_name s)"
+
+fun macro_shape :: "macro_item \<Rightarrow> bool" where
+  "macro_shape (MacroRules s lhs rhs) =
+     (macro_name_ok s \<and> list_all macro_token_ok lhs \<and> list_all macro_token_ok rhs)"
+| "macro_shape (MacroInvocation s args) =
+     (macro_name_ok s \<and> s \<noteq> ''macro_rules'' \<and> list_all macro_token_ok args)"
+
+fun macro_arm :: "lexeme list \<Rightarrow> (lexeme list \<times> lexeme list) option" where
+  "macro_arm (Group Round lhs # arrow # Group Curly rhs # end_tokens) =
+    (if arrow = ty_sym ''=>'' \<and> (end_tokens = [] \<or> end_tokens = [ty_sym '';''])
+     then Some (lhs, rhs) else None)"
+| "macro_arm _ = None"
+
+definition read_macro :: "string \<Rightarrow> macro_item reader" where
+  "read_macro tag ts = (case ts of bang # head # last_tok # rest \<Rightarrow>
+      if bang \<noteq> ty_sym ''!'' then None else do {
+        m \<leftarrow> (if tag = ''macro_rules'' then
+           (case (head,last_tok) of (Atom NameTok s,Group Curly body) \<Rightarrow>
+               map_option (\<lambda>(lhs,rhs). MacroRules s lhs rhs) (macro_arm body)
+            | _ \<Rightarrow> None)
+         else (case head of Group Round args \<Rightarrow>
+            if last_tok = ty_sym '';'' then Some (MacroInvocation tag args) else None
+          | _ \<Rightarrow> None));
+        if macro_shape m then Some (m, rest) else None }
+     | _ \<Rightarrow> None)"
+
+text \<open>Rust's assertion macros consume token trees. They are statements
+  only when the closing delimiter is followed by a semicolon. Preserve the
+  name and tokens for expansion, including operator and borrowing choices.\<close>
+definition read_assertion :: "macro_item reader" where
+  "read_assertion ts = (case ts of Atom NameTok tag # more \<Rightarrow>
+     if tag = ''assert'' \<or> tag = ''assert_eq'' then read_macro tag more else None
+   | _ \<Rightarrow> None)"
+
+definition assertion_block :: "(lexeme list \<Rightarrow> blk option) \<Rightarrow> lexeme list \<Rightarrow> blk option" where
+  "assertion_block sub ts = do {
+     (m,more) \<leftarrow> read_assertion ts;
+     map_option (\<lambda>b. case b of Body ss tail \<Rightarrow> Body (SMacro m # ss) tail) (sub more)
+   }"
+
 function read_expr :: "nat \<Rightarrow> symtab \<Rightarrow> bool \<Rightarrow> nat \<Rightarrow> expr reader"
 and read_prefix :: "nat \<Rightarrow> symtab \<Rightarrow> bool \<Rightarrow> expr reader"
 and read_suffix :: "nat \<Rightarrow> symtab \<Rightarrow> bool \<Rightarrow> nat \<Rightarrow> expr \<Rightarrow> expr reader"
@@ -334,7 +397,7 @@ and read_arms :: "nat \<Rightarrow> symtab \<Rightarrow> lexeme list \<Rightarro
               add (SExpr e True) (read_rust_block fuel tab (tl tail))
            else if block_expression e then
               add (SExpr e False) (read_rust_block fuel tab tail)
-           else None
+           else assertion_block (read_rust_block fuel tab) ts
          }))"
 | "read_if_else 0 tab ts = None"
 | "read_if_else (Suc fuel) tab ts = (if ty_starts (token_name ''else'') ts then

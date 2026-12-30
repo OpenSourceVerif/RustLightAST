@@ -4,6 +4,34 @@ begin
 
 context begin
 
+lemma assertion_only [simp]:
+  "assertion_block sub ts = Some (Body (s # ss) tail) \<longleftrightarrow>
+    (\<exists>m more. s = SMacro m \<and> read_assertion ts = Some (m,more) \<and>
+       sub more = Some (Body ss tail))"
+proof (cases "read_assertion ts")
+  case None
+  then show ?thesis by (simp add: assertion_block_def)
+next
+  case (Some z)
+  obtain m more where z: "z = (m,more)" by (cases z; simp)
+  show ?thesis
+  proof (cases "sub more")
+    case None
+    with Some z show ?thesis by (simp add: assertion_block_def)
+  next
+    case (Some b)
+    show ?thesis using Some z \<open>read_assertion ts = Some z\<close> by (cases b; auto simp: assertion_block_def)
+  qed
+qed
+
+lemma assertion_not_empty [simp]:
+  "assertion_block sub ts \<noteq> Some (Body [] tail)"
+proof -
+  have never: "(case b of Body xs r \<Rightarrow> Body (SMacro m # xs) r) \<noteq> Body [] tail"
+    for m b by (cases b; simp)
+  show ?thesis by (auto simp: assertion_block_def Option.bind_eq_Some_conv map_option_eq_Some never split: prod.splits)
+qed
+
 lemma split_plain_source_tokens:
   assumes "split_plain sep ts = (lhs,tail)" "list_all (source_token_valid tab) ts"
   shows "list_all (source_token_valid tab) lhs \<and> list_all (source_token_valid tab) tail"
@@ -61,6 +89,7 @@ fun source_statement_form_supported where
 | "source_statement_form_supported SBreak = True"
 | "source_statement_form_supported SContinue = True"
 | "source_statement_form_supported (SLocalFn _) = False"
+| "source_statement_form_supported (SMacro _) = False"
 
 private definition source_statement_form where
   "source_statement_form tab f s =
@@ -306,7 +335,7 @@ proof -
       have semi: "ty_starts (ty_sym '';'') remaining"
         using read unfolding Cons
         apply (subst (asm) read_rust_block.simps(2))
-        using Expression statement[unfolded Cons] False
+        using Expression statement[unfolded Cons] False supported
         by (auto simp: Let_def map_option_eq_Some excluded split: if_splits del: read_rust_block.simps)
       obtain remaining_statements where stmts: "s # ss = SExpr e True # remaining_statements"
         and rest: "read_rust_block n tab (tl remaining) = Some (Body remaining_statements tail)"

@@ -766,6 +766,7 @@ fun infer_body_with :: "bool \<Rightarrow> (inference \<Rightarrow> genv \<Right
      | SExpr e semi \<Rightarrow> do { x \<leftarrow> visit e None; pure_i (SExpr x semi,after_assignment x env,typeof_expr x = Some TyNever) }
      | SReturn e \<Rightarrow> do { guard_i (e \<noteq> None \<or> ret = TyUnit);
          x \<leftarrow> opt_i (\<lambda>e. visit e (Some ret)) e; pure_i (SReturn x,env,True) }
+     | SMacro _ \<Rightarrow> lift_i None
      | SLocalFn f \<Rightarrow> do { g \<leftarrow> lift_i (check_local prev ge m f); pure_i (SLocalFn g,env,False) }
      | SBreak \<Rightarrow> pure_i (SBreak,env,True)
      | SContinue \<Rightarrow> pure_i (SContinue,env,True));

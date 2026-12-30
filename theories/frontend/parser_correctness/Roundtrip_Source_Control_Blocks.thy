@@ -1189,7 +1189,7 @@ proof -
       let ?read = "read_statement_expr (read_prefix n tab True) (read_suffix n tab True 0) ts"
       let ?result_for = "\<lambda>e after. if after = [] then Some (Body [] (Some e))
          else if ty_starts (ty_sym '';'') after then ?add (SExpr e True) (read_rust_block n tab (tl after))
-         else if block_expression e then ?add (SExpr e False) (read_rust_block n tab after) else None"
+         else if block_expression e then ?add (SExpr e False) (read_rust_block n tab after) else assertion_block (read_rust_block n tab) ts"
       have expr: "(?read \<bind> (\<lambda>(e,after). ?result_for e after)) = ?result"
         using read[unfolded ts] unfolding ts
         by (subst (asm) read_rust_block.simps(2); simp only: Let_def list.case if_not_P[OF semi]
@@ -1216,9 +1216,19 @@ proof -
           show ?thesis using first parsed remainder by blast
         next
           case False
-          then have added: "?add (SExpr e False) (read_rust_block n tab after) = ?result"
-            using res nonempty by (cases "block_expression e"; simp)
-          show ?thesis using first[OF added] by simp
+          note no_semi = False
+          show ?thesis
+          proof (cases "block_expression e")
+            case False
+            then have "assertion_block (read_rust_block n tab) ts = ?result"
+              using res nonempty no_semi by simp
+            then show ?thesis by auto
+          next
+            case True
+            then have added: "?add (SExpr e False) (read_rust_block n tab after) = ?result"
+              using res nonempty no_semi by simp
+            show ?thesis using first[OF added] True by simp
+          qed
         qed
       qed
     qed

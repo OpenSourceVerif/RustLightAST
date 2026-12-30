@@ -199,6 +199,7 @@ pub fn local_fn_names(x0: Stmt) -> List<Ident> {
         Stmt::SReturn(p0) => identity::<List<Ident>>(List::nil()),
         Stmt::SBreak => identity::<List<Ident>>(List::nil()),
         Stmt::SContinue => identity::<List<Ident>>(List::nil()),
+        Stmt::SMacro(p0) => identity::<List<Ident>>(List::nil()),
     }
 }
 
@@ -342,6 +343,10 @@ pub(crate) fn fv_stmt_borrowed(x0: &Stmt) -> (List<Ident>, List<Ident>) {
                 crate::util::fv_fn_decl_borrowed(&(*f).clone()),
             )
         }
+        Stmt::SMacro(_) => (
+            identity::<List<Ident>>(List::nil()),
+            identity::<List<Ident>>(List::nil()),
+        ),
     }
 }
 
@@ -768,6 +773,7 @@ pub(crate) fn map_stmt_borrowed(f: Rc<dyn Fn(Expr) -> Expr>, x1: &Stmt) -> Stmt 
             let decl = &(**p0);
             Stmt::SLocalFn(Box::new(map_fn_decl(fa, (*decl).clone())))
         }
+        (_, Stmt::SMacro(m)) => Stmt::SMacro((*m).clone()),
     }
 }
 
@@ -1182,6 +1188,7 @@ where
             let decl = &(**p0);
             fold_fn_decl(fa, (*decl).clone())
         }
+        (_, Stmt::SMacro(_)) => identity::<List<A>>(List::nil()),
     }
 }
 
@@ -1947,6 +1954,7 @@ pub(crate) fn wf_mono_stmt_borrowed(x0: &Stmt) -> bool {
             let f = &(**p0);
             crate::util::wf_mono_fn_decl_borrowed(&(*f).clone())
         }
+        Stmt::SMacro(_) => false,
     }
 }
 

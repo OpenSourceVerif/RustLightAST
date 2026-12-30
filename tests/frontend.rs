@@ -443,3 +443,94 @@ impl Count {
         );
     }
 }
+
+#[test]
+fn assertion_statement_token_trees() {
+    std::thread::Builder::new()
+        .stack_size(128 * 1024 * 1024)
+        .spawn(check_assertions)
+        .unwrap()
+        .join()
+        .unwrap()
+}
+fn check_assertions() {
+    use isabelle_exported::ast::{Blk, Delim, FnDecl, Item, Lexeme, MacroItem, Stmt};
+    use std::{fs, process::Command};
+    fn bytes(mut list: List<u8>) -> Vec<u8> {
+        let mut v = Vec::new();
+        while let Some(b) = list.pop() {
+            v.push(b);
+        }
+        v
+    }
+    fn inspect(Module::Module(_, mut items): Module) {
+        let Some(Item::IFn(FnDecl::FnDecl(_, _, _, block))) = items.pop() else {
+            panic!("function")
+        };
+        let Blk::Body(mut ss, _) = *block;
+        let Some(Stmt::SMacro(MacroItem::MacroInvocation(s, mut args))) = ss.pop() else {
+            panic!("assertion")
+        };
+        assert_eq!(bytes(s), b"assert");
+        assert!(matches!(args.pop(), Some(Lexeme::Group(Delim::Round, _))));
+        let Some(Stmt::SMacro(MacroItem::MacroInvocation(s, _))) = ss.pop() else {
+            panic!("equality")
+        };
+        assert_eq!(bytes(s), b"assert_eq");
+        assert!(ss.pop().is_none());
+    }
+    let src = b"fn test(x:u128) { assert!((x == 3)); assert_eq!((x, x + 1), (3, 4)); }";
+    let Opt::Some((tab, tree)) = parse_module(initial_symtab(), List::from_source(src)) else {
+        panic!("parse")
+    };
+    inspect(tree.clone());
+    let printed = print_module(tab.clone(), tree);
+    let Opt::Some((again, tree)) = parse_module(tab, printed.clone()) else {
+        panic!("reparse")
+    };
+    inspect(tree.clone());
+    let mut text = bytes(printed);
+    assert_eq!(text, bytes(print_module(again, tree)));
+    text.extend_from_slice(
+        b"\nfn main(){test(3); assert!(std::panic::catch_unwind(|| test(4)).is_err());}\n",
+    );
+    let dir = std::env::temp_dir().join(format!("rustlight-assert-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("sample.rs"), text).unwrap();
+    let out = Command::new("rustc")
+        .current_dir(&dir)
+        .args(["--edition=2024", "sample.rs"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(Command::new(dir.join("sample"))
+        .output()
+        .unwrap()
+        .status
+        .success());
+    fs::remove_dir_all(dir).unwrap();
+    for bad in [
+        "fn x(){assert!(a)}",
+        "fn x(){assert![a];}",
+        "fn x(){other!(a);}",
+    ] {
+        assert!(
+            matches!(
+                parse_module(initial_symtab(), List::from_source(bad.as_bytes())),
+                Opt::None
+            ),
+            "{bad}"
+        );
+    }
+    assert!(matches!(
+        parse_module(
+            initial_symtab(),
+            List::from_source(b"fn f(){assert(true);}")
+        ),
+        Opt::Some(_)
+    ));
+}

@@ -235,6 +235,18 @@ fun ends_in_cast :: "expr \<Rightarrow> bool" where
 | "ends_in_cast (Expr (EBinOp _ _ r) _) = ends_in_cast r"
 | "ends_in_cast _ = False"
 
+primrec macro_tree_text :: "lexeme \<Rightarrow> string" where
+  "macro_tree_text (Atom k s) = s @ '' ''"
+| "macro_tree_text (Group d ts) =
+    (case d of Round \<Rightarrow> ''( '' | Curly \<Rightarrow> ''{ '' | Square \<Rightarrow> ''[ '') @
+      concat (map macro_tree_text ts) @ lx_close d @ '' ''"
+
+fun macro_item_text :: "macro_item \<Rightarrow> string" where
+  "macro_item_text (MacroRules name lhs rhs) =
+     ''macro_rules ! '' @ name @ '' { '' @ macro_tree_text (Group Round lhs) @
+        ''=> '' @ macro_tree_text (Group Curly rhs) @ ''}''"
+| "macro_item_text (MacroInvocation name args) = name @ '' ! '' @ macro_tree_text (Group Round args) @ '';''"
+
 primrec expression_text :: "symtab \<Rightarrow> nat \<Rightarrow> expr \<Rightarrow> string"
 and expression_kind_text :: "symtab \<Rightarrow> nat \<Rightarrow> ekind \<Rightarrow> string"
 and arm_text :: "symtab \<Rightarrow> arm \<Rightarrow> string"
@@ -320,6 +332,7 @@ and function_text :: "symtab \<Rightarrow> fn_decl \<Rightarrow> string" where
 | "statement_text tab (SReturn e) = ''return'' @ case_option [] (append '' '') (map_option (expression_text tab 0) e) @ '';''"
 | "statement_text tab SBreak = ''break;''"
 | "statement_text tab SContinue = ''continue;''"
+| "statement_text tab (SMacro m) = macro_item_text m"
 | "statement_text tab (SLocalFn f) = function_text tab f"
 | "function_text tab (FnDecl attrs v sig b) =
     concat (map attr_text attrs) @ vis_text v @ signature_text tab sig @ '' '' @ block_text tab b"
@@ -336,18 +349,6 @@ primrec use_text :: "symtab \<Rightarrow> use_tree \<Rightarrow> string" where
 | "use_text tab UGlob = ''*''"
 | "use_text tab (UPath n next) = name_text tab n @ ''::'' @ use_text tab next"
 | "use_text tab (UGroup xs) = braces (comma_join (map (use_text tab) xs))"
-
-primrec macro_tree_text :: "lexeme \<Rightarrow> string" where
-  "macro_tree_text (Atom k s) = s @ '' ''"
-| "macro_tree_text (Group d ts) =
-    (case d of Round \<Rightarrow> ''( '' | Curly \<Rightarrow> ''{ '' | Square \<Rightarrow> ''[ '') @
-      concat (map macro_tree_text ts) @ lx_close d @ '' ''"
-
-fun macro_item_text :: "macro_item \<Rightarrow> string" where
-  "macro_item_text (MacroRules name lhs rhs) =
-     ''macro_rules ! '' @ name @ '' { '' @ macro_tree_text (Group Round lhs) @
-        ''=> '' @ macro_tree_text (Group Curly rhs) @ ''}''"
-| "macro_item_text (MacroInvocation name args) = name @ '' ! '' @ macro_tree_text (Group Round args) @ '';''"
 
 primrec item_text :: "symtab \<Rightarrow> item \<Rightarrow> string" where
   "item_text tab (IFn f) = function_text tab f"

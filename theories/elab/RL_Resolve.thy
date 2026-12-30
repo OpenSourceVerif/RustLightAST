@@ -259,6 +259,7 @@ and resolve_block :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow>
       | SExpr e semi \<Rightarrow> do { x \<leftarrow> sub e; pure_f (SExpr x semi,env) }
       | SReturn e \<Rightarrow> do { x \<leftarrow> opt_f sub e; pure_f (SReturn x,env) }
       | SBreak \<Rightarrow> pure_f (SBreak,env) | SContinue \<Rightarrow> pure_f (SContinue,env)
+      | SMacro _ \<Rightarrow> lift_f None
       | SLocalFn f \<Rightarrow> do {
           require_f (list_all (\<lambda>g. function_name f \<noteq> function_name g) [g. SLocalFn g \<leftarrow> ss]);
           g \<leftarrow> resolve_decl_with (resolve_block k) ge m f; pure_f (SLocalFn g,env) });
