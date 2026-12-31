@@ -1,22 +1,51 @@
 session RustLight_Syntax = Rust +
   options [timeout = 600, quick_and_dirty = false]
   sessions "HOL-Library"
-  directories "base" "syntax" "frontend"
-  theories RL_Syntax_Test Frontend_Test
+  directories
+    "base" "syntax"
+    "frontend/lexer" "frontend/parser" "frontend/printer" "frontend/import"
+  theories Rust_Import
 
 session RustLight_Semantics in "semantics" = RustLight_Syntax +
   options [timeout = 600, quick_and_dirty = false]
-  directories "../elab"
-  theories RL_Elab_Print RL_Elab_Test RL_Stack_Props RL_Cleanup_Props RL_Memory_Test RL_Diff_Export RL_Validation
+  directories "../elab" "memory" "proofs"
+  theories RL_Elab_Print RL_Stack_Props RL_Cleanup_Props RL_Diff_Export RL_Validation
 
 session RustLight_TV in "tv" = RustLight_Semantics +
   options [timeout = 600, quick_and_dirty = false]
+  directories
+    "representation" "specification" "rules" "peano"
   theories
     TV_Mem_Props TV_Place_Rel TV_Data TV_Resources TV_List_Rep TV_Write
-    TV_Refine TV_Execute_Props TV_Fn_Spec TV_Call_Rules TV_Operations
-    TV_Spec_Test TV_Recursive_Test TV_Entry_Test TV_F1_Test
-    TV_Generic_Test TV_Tree_Test TV_Trait_Test TV_Marker_Test
-    TV_Write_Test TV_Lifetime_Test TV_Scope_Test TV_Contract_Test TV_Mutant_Test TV_Audit
+    TV_Refine TV_Run_Props TV_Fn_Spec TV_Call_Rules TV_Operations
+    TV_Resource_Rules TV_Transfer TV_Callable TV_Composition TV_Interface TV_Effects
+    TV_Peano TV_Next
+
+session RustLight_TV_Rel in "tv/rel" = RustLight_TV +
+  options [timeout = 600, quick_and_dirty = false]
+  theories TV_Relational
+
+session RustLight_TV_Direct in "tv/direct" = RustLight_TV_Rel +
+  options [timeout = 600, quick_and_dirty = false]
+  theories TV_Resolve TV_Forward_Match TV_Forward_Method TV_Certificate TV_Box_Ownership
+
+session RustLight_TV_Automation in "tv/automation" = RustLight_TV_Direct +
+  options [timeout = 600, quick_and_dirty = false]
+  directories
+    "representation" "methods" "calls" "expressions" "resources" "recursion"
+  theories
+    TV_Sibling_Calls TV_Cases TV_Preserve TV_Box_Result TV_Derive_Link TV_Fixed
+    TV_Moved_Let TV_Match_Dispatch TV_Inline TV_Shape_Witness TV_Shape_Domain TV_Borrow_Wrapper
+    TV_Resource_Entry TV_Reuse_Peano TV_Heap_Exit
+
+session RustLight_TV_Coverage in "tv/coverage" = RustLight_TV_Automation +
+  options [timeout = 600, quick_and_dirty = false]
+  theories TV_Populate TV_Closed_Trait
+
+session RustLight_TV_RWP in "tv/rwp" = RustLight_TV_Rel +
+  options [timeout = 600, quick_and_dirty = false]
+  theories
+    TV_Rel_WP TV_Rel_VCG TV_Rel_Peano
 
 session RustLight_Export_Common in "frontend/export" = RustLight_Syntax +
   options [timeout = 600, quick_and_dirty = false]
@@ -37,4 +66,53 @@ session RustLight_Frontend_Split in "frontend/export_split" = RustLight_Export_C
 
 session RustLight_Subtraction_Check in "frontend/parser_correctness" = RustLight_Syntax +
   options [quick_and_dirty = false]
+  directories
+    "tokens" "types" "generics" "patterns" "expressions" "operators"
+    "calls" "control" "statements" "items" "modules" "subtraction"
   theories Subtraction_Correctness Subtraction_Roundtrip
+
+session RustLight_TV_Numeric in "tv/numeric" = RustLight_TV_Direct +
+  options [timeout = 600, quick_and_dirty = false]
+  theories TV_Numeric_Expr
+
+session RustLight_Syntax_Tests (RustLight_Tests) in "../tests/isabelle/syntax" = RustLight_Syntax +
+  options [timeout = 600, quick_and_dirty = false]
+  theories RL_Syntax_Test Frontend_Test
+
+session RustLight_Semantics_Tests (RustLight_Tests) in "../tests/isabelle/semantics" = RustLight_Semantics +
+  options [timeout = 600, quick_and_dirty = false]
+  theories RL_Elab_Test RL_Memory_Test RL_Generated_Test
+
+session RustLight_TV_Tests (RustLight_Tests) in "../tests/isabelle/tv" = RustLight_TV +
+  options [timeout = 600, quick_and_dirty = false]
+  theories TV_Audit
+
+session RustLight_TV_Automation_Tests (RustLight_Tests) in "../tests/isabelle/automation" = RustLight_TV_Coverage +
+  options [timeout = 600, quick_and_dirty = false]
+  theories TV_Coverage_Test
+
+session RustLight_TV_RWP_Tests (RustLight_Tests) in "../tests/isabelle/rwp" = RustLight_TV_RWP +
+  options [timeout = 600, quick_and_dirty = false]
+  theories TV_Rel_VCG_Test
+
+session RustLight_TV_Numeric_Tests (RustLight_Tests) in "../tests/isabelle/numeric" = RustLight_TV_Numeric +
+  options [timeout = 600, quick_and_dirty = false]
+  theories TV_Numeric_Test
+
+session RustLight_TV_Library in "tv/library" = RustLight_TV_Numeric +
+  options [timeout = 600, quick_and_dirty = false]
+  directories "../../../tools/tv/goals"
+  theories TV_Library
+
+session RustLight_TV_Library_Tests (RustLight_Tests) in "../tests/isabelle/library" = RustLight_TV_Library +
+  options [timeout = 600, quick_and_dirty = false]
+  theories TV_Library_Test
+
+session RustLight_TV_Engine in "tv/engine" = RustLight_TV_Library +
+  options [timeout = 600, quick_and_dirty = false]
+  sessions RustLight_TV_Automation
+  theories TV_Engine
+
+session RustLight_TV_Engine_Tests (RustLight_Tests) in "../tests/isabelle/engine" = RustLight_TV_Engine +
+  options [timeout = 600, quick_and_dirty = false]
+  theories TV_Engine_Test

@@ -4,8 +4,14 @@ begin
 
 type_synonym 'a path_table = "(path_id \<times> 'a) list"
 
+text \<open>Evidence from the signature is scoped to definition checking.
+  A program environment built for evaluation has no assumed bounds.\<close>
+datatype given_bound = GivenClone ty | GivenCopy ty | GivenTrait path_id ty
+
 record genv =
+  given_bounds :: "given_bound list"
   symbols :: symtab
+  bigint_module :: "path_id option"
   adt_table :: "item path_table"
   ctor_table :: "(path_id \<times> fields) path_table"
   fn_table :: "fn_decl path_table"
@@ -19,6 +25,7 @@ record genv =
   trait_table :: "item path_table"
   alias_params :: "gparam list path_table"
   late_types :: bool
+  bodies_elaborated :: bool
   module_paths :: "path_id list"
   loaded_modules :: "path_id list"
 
@@ -32,6 +39,7 @@ primrec flatten_item :: "item \<Rightarrow> path_id \<Rightarrow> (path_id \<tim
 | "flatten_item (IConst v n t e) m = [(m, IConst v n t e)]"
 | "flatten_item (IEnum a v n g w vs) m = [(m, IEnum a v n g w vs)]"
 | "flatten_item (IStruct a v n g w fs) m = [(m, IStruct a v n g w fs)]"
+| "flatten_item (IMacro mac) m = [(m, IMacro mac)]"
 | "flatten_item (IUse v u) m = [(m, IUse v u)]"
 | "flatten_item (IAlias v n g w t) m = [(m, IAlias v n g w t)]"
 | "flatten_item (IImpl a g tr t w fs) m = [(m, IImpl a g tr t w fs)]"
@@ -80,6 +88,7 @@ primrec inline_module_paths :: "item \<Rightarrow> path_id \<Rightarrow> path_id
 | "inline_module_paths (IImpl _ _ _ _ _ _) m = []"
 | "inline_module_paths (IAlias _ _ _ _ _) m = []"
 | "inline_module_paths (IConst _ _ _ _) m = []"
+| "inline_module_paths (IMacro _) m = []"
 | "inline_module_paths (IUse _ _) m = []"
 
 text \<open>A path qualifier fixes the starting module. Imports without a
@@ -177,8 +186,10 @@ definition standard_new :: "genv \<Rightarrow> path_id \<Rightarrow> path_id opt
      q \<noteq> [] \<and> path_names (symbols ge) [last q] = [''new''] \<and> standard_container ge m (butlast q) k)"
 
 fun register_impl :: "(path_id \<times> item) \<Rightarrow> genv \<Rightarrow> genv" where
-  "register_impl (m, IImpl _ [] None (TyAdt p []) [] fs) ge = (case adt_owner (Suc (length (alias_table ge))) ge m (written_path p) of
-     None \<Rightarrow> ge | Some owner \<Rightarrow> (let entries = map (\<lambda>f. (owner @ [function_name f],f)) fs in
+  "register_impl (m, IImpl a [] None (TyAdt p []) [] fs) ge = (
+     if \<not> list_all is_method fs then ge\<lparr>impl_table := (m,IImpl a [] None (TyAdt p []) [] fs) # impl_table ge\<rparr>
+     else case adt_owner (Suc (length (alias_table ge))) ge m (written_path p) of
+     None \<Rightarrow> ge | Some owner \<Rightarrow> (let entries = map (\<lambda>f. (owner @ [function_name f],f)) (impl_functions fs) in
        ge\<lparr>fn_table := entries @ fn_table ge, fn_modules := map (\<lambda>(q,f). (q,m)) entries @ fn_modules ge\<rparr>))"
 | "register_impl (m, ITrait a v tr gs bs ws fs) ge =
     ge\<lparr>trait_table := (m @ tr,ITrait a v tr gs bs ws fs) # trait_table ge\<rparr>"
@@ -186,14 +197,110 @@ fun register_impl :: "(path_id \<times> item) \<Rightarrow> genv \<Rightarrow> g
     ge\<lparr>impl_table := (m,IImpl a gs (Some tr) t ws fs) # impl_table ge\<rparr>"
 | "register_impl _ ge = ge"
 
+text \<open>Use an unspellable path outside the source symbol table for the
+  prelude Option used by checked division. Actual constructors are resolved
+  after local declarations and imports. This table is not a source module.\<close>
+
+definition checked_option :: "symtab \<Rightarrow> (path_id \<times> sym_id \<times> sym_id) option" where
+  "checked_option tab = do {
+    _ \<leftarrow> symbol tab ''checked_div'';
+    none \<leftarrow> symbol tab ''None'';
+    some \<leftarrow> symbol tab ''Some'';
+    marker \<leftarrow> (case tab of SymTab ns \<Rightarrow> checked_index (Suc (length ns)));
+    Some ([marker,none],none,some) }"
+
+definition register_checked_option :: "genv \<Rightarrow> genv" where
+  "register_checked_option ge = (case checked_option (symbols ge) of None \<Rightarrow> ge
+   | Some (p,none,some) \<Rightarrow> register_item (butlast p,
+       IEnum [] Pub (last p) [GPType none []] []
+         [(none,FUnit),(some,FTuple [(Pub,TyVar none)])]) ge)"
+
+definition pattern_env :: "genv \<Rightarrow> path_id \<Rightarrow> genv" where
+  "pattern_env ge p = (case symbols ge of SymTab ns \<Rightarrow>
+     if length p = 3 \<and> Some (hd p) = checked_index (Suc (length ns))
+     then register_checked_option ge else ge)"
+
+section \<open>A closed external interface for the wrapped number library\<close>
+
+text \<open>Check the declarations, macro token trees and invocations, including
+  the two external trait implementations, in the crate's own symbol table.
+  Ordinary functions are deliberately absent from the contract. Their bodies
+  and both explicit impl bodies go through the instance checker.\<close>
+
+external_file "contracts/wrapped.rs"
+local_setup \<open>fn lthy =>
+  let
+    val dir = Resources.master_directory (Proof_Context.theory_of lthy)
+    val src = File.read (Path.append dir (Path.explode "contracts/wrapped.rs"))
+  in Local_Theory.define ((Binding.name "wrapper_contract", NoSyn),
+       ((Binding.name "wrapper_contract_def", []), HOLogic.mk_literal src)) lthy |> snd end\<close>
+
+declare wrapper_contract_def[code]
+
+definition wrapper_scope :: "symtab \<Rightarrow> (path_id \<times> item) list \<Rightarrow> path_id option" where
+  "wrapper_scope tab items = do {
+     n \<leftarrow> symbol tab ''Rust_Source_BigInt'';
+     let ms = [i. (p,i) \<leftarrow> items, p = [n], (case i of IFn _ \<Rightarrow> False | _ \<Rightarrow> True)];
+     if ms = [] then None else do {
+       (_,md) \<leftarrow> parse_text tab (String.explode wrapper_contract);
+       if ms = map snd (module_items md) then Some [n] else None } }"
+
+definition wrapped_name :: "genv \<Rightarrow> ty \<Rightarrow> string option" where
+  "wrapped_name ge t = (case t of
+      TyBigInt \<Rightarrow> (if bigint_module ge = None then None else Some ''BigInt'')
+    | TyAdt (PathRef _ (Some p)) [] \<Rightarrow>
+        (if p \<noteq> [] \<and> bigint_module ge = Some (butlast p) then
+          (let s = name_text (symbols ge) (last p) in
+             if s \<in> {''Nat'',''Integer'',''Int''} then Some s else None)
+         else None)
+    | _ \<Rightarrow> None)"
+
+definition wrapper_ty :: "genv \<Rightarrow> string \<Rightarrow> ty option" where
+  "wrapper_ty ge s = do {
+     m \<leftarrow> bigint_module ge; n \<leftarrow> symbol (symbols ge) s;
+     let p = m @ [n]; let t = TyAdt (PathRef p (Some p)) [];
+     if wrapped_name ge t = Some s \<and> map_of (adt_table ge) p \<noteq> None then Some t else None }"
+
+definition associated_number :: "genv \<Rightarrow> path_id \<Rightarrow> path_id \<Rightarrow> ty option" where
+  "associated_number ge m p = (if bigint_module ge = None \<or> p = [] then None
+    else if bigint_module ge = Some m \<and> path_names (symbols ge) p = [''BigInt''] then Some TyBigInt
+    else do {
+       q \<leftarrow> lookup_path ge (type_namespace ge) m p;
+       let t = TyAdt (PathRef q (Some q)) [];
+       if wrapped_name ge t \<noteq> None then Some t else None })"
+
+definition num_external :: "genv \<Rightarrow> path_id \<Rightarrow> path_id \<Rightarrow> string list \<Rightarrow> bool" where
+  "num_external ge m p names = (bigint_module ge \<noteq> None \<and>
+     path_names (symbols ge) p = ''num_bigint'' # names \<and>
+     external_crate_is_visible ge m ''num_bigint'')"
+
+definition number_factory :: "genv \<Rightarrow> path_id \<Rightarrow> path_id \<Rightarrow> bool" where
+  "number_factory ge m p = (bigint_module ge \<noteq> None \<and> p \<noteq> [] \<and>
+     ((name_text (symbols ge) (last p) = ''from_bigint'' \<and>
+         associated_number ge m (butlast p) \<noteq> None) \<or>
+       num_external ge m p [''BigInt'',''from_bytes_be'']))"
+
+definition number_constant :: "genv \<Rightarrow> path_id \<Rightarrow> path_id \<Rightarrow> bool" where
+  "number_constant ge m p = (bigint_module ge \<noteq> None \<and> p \<noteq> [] \<and>
+     ((name_text (symbols ge) (last p) = ''ZERO'' \<and>
+       (associated_number ge m (butlast p) \<noteq> None \<or>
+         (bigint_module ge = Some m \<and> path_names (symbols ge) (butlast p) = [''Self'']))) \<or>
+       list_ex (\<lambda>s. num_external ge m p [''Sign'',s]) [''Plus'',''Minus'',''NoSign'']))"
+
 fun build_genv :: "crate \<Rightarrow> genv" where
   "build_genv (Crate tab ms) = (let items = concat (map module_items ms);
        loaded = concat (map (\<lambda>md. case md of Module m xs \<Rightarrow>
          m # concat (map (\<lambda>i. inline_module_paths i m) xs)) ms)
      in foldr register_impl items (foldr register_item items
-     \<lparr>symbols = tab, adt_table = [], ctor_table = [], fn_table = [], fn_modules = [], block_functions = [], const_table = [],
-      alias_table = [], use_table = [], glob_imports = [], impl_table = [], trait_table = [], alias_params = [], late_types = False,
+     \<lparr>given_bounds = [], symbols = tab, bigint_module = wrapper_scope tab items, adt_table = [], ctor_table = [], fn_table = [], fn_modules = [], block_functions = [], const_table = [],
+      alias_table = [], use_table = [], glob_imports = [], impl_table = [], trait_table = [], alias_params = [], late_types = False, bodies_elaborated = False,
       module_paths = map (\<lambda>md. case md of Module p _ \<Rightarrow> p) ms, loaded_modules = loaded\<rparr>))"
+
+text \<open>Use this constructor only for the output of whole-crate elaboration
+  or for explicitly supplied, already linked monomorphic declarations.
+  The parser always uses build_genv. Raw declarations require instance checking.\<close>
+definition linked_genv :: "crate \<Rightarrow> genv" where
+  "linked_genv c = (build_genv c)\<lparr>bodies_elaborated := True\<rparr>"
 
 fun fn_module :: "genv \<Rightarrow> path_id \<Rightarrow> path_id" where
   "fn_module ge p = case_option (butlast p) id (map_of (fn_modules ge) p)"
@@ -224,6 +331,18 @@ definition function_context :: "genv \<Rightarrow> path_id \<Rightarrow> (genv \
       (case drop (index_value (p ! 1)) (block_functions ge) of [] \<Rightarrow> None | (m,fs) # rest \<Rightarrow>
          map_option (\<lambda>f. (ge\<lparr>block_functions := (m,fs) # rest\<rparr>,m,f)) (map_of fs (last p)))
      else map_option (\<lambda>f. (ge\<lparr>block_functions := []\<rparr>,fn_module ge p,f)) (map_of (fn_table ge) p))"
+
+text \<open>Only the non-generic inherent implementations registered above
+  have entries in fn_modules. A trait method gets Self from dispatch instead.\<close>
+definition inherent_self :: "genv \<Rightarrow> path_id \<Rightarrow> ty option" where
+  "inherent_self ge p = (if map_of (fn_modules ge) p = None then None else
+      Some (TyAdt (PathRef (butlast p) (Some (butlast p))) []))"
+
+definition standard_value :: "genv \<Rightarrow> path_id \<Rightarrow> (sym_id \<times> ast_index) list \<Rightarrow> path_id \<Rightarrow> string list \<Rightarrow> bool" where
+  "standard_value ge m env p names = (standard_path ge m p names False \<and>
+    (case p of [n] \<Rightarrow> map_of env n = None \<and> local_fn_path ge n = None \<and>
+      map_of (fn_table ge) (m@[n]) = None \<and> map_of (const_table ge) (m@[n]) = None
+    | _ \<Rightarrow> True))"
 
 text \<open>Select the monomorphic verification input before elaboration. The full crate
   remains available to the frontend. Subsequent lookup is restricted to selected

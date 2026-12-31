@@ -41,6 +41,17 @@ text \<open>A macro can inspect the spelling of a literal token before decoding.
 datatype macro_string_literal =
   MacroStringLiteral (macro_literal_spelling: "byte list") (macro_literal_bytes: "byte list")
 
+text \<open>Rust declarative macros match and emit token trees. Keep the three
+  delimiters distinct and retain the spelling of each token. No macro
+  expansion or type-checking of the expansion is implied by this syntax.\<close>
+datatype delim = Round | Square | Curly
+datatype lex_kind = NameTok | LiteralTok | PunctTok | CommentTok
+datatype lexeme = Atom lex_kind string | Group delim "lexeme list"
+
+datatype macro_item =
+    MacroRules string "lexeme list" "lexeme list"
+  | MacroInvocation string "lexeme list"
+
 datatype expr =
     Expr ekind "ty option"
 and ekind =
@@ -86,6 +97,7 @@ and stmt =
   | SBreak
   | SContinue
   | SLocalFn fn_decl
+  | SMacro macro_item
 and fn_decl =
     FnDecl "attr list" vis fn_sig blk
 
@@ -101,10 +113,11 @@ datatype item =
   | IStruct "attr list" vis sym_id "gparam list" "wpred list" fields
   | IEnum "attr list" vis sym_id "gparam list" "wpred list" "(sym_id \<times> fields) list"
   | ITrait "attr list" vis trait_id "gparam list" "bound list" "wpred list" "fn_sig list"
-  | IImpl "attr list" "gparam list" "trait_id option" ty "wpred list" "fn_decl list"
+  | IImpl "attr list" "gparam list" "ty option" ty "wpred list" "item list"
   | IAlias vis sym_id "gparam list" "wpred list" ty
   | IConst vis sym_id ty expr
   | IUse vis use_tree
+  | IMacro macro_item
   | IMod vis sym_id "item list option"
   | IAttributed "attr list" item
   | IModuleLints "lint_settings list" "item list"

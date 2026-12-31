@@ -45,14 +45,29 @@ definition resolve_ident :: "genv \<Rightarrow> path_id \<Rightarrow> scope \<Ri
       | None \<Rightarrow> map_option (Global s) (case local_fn_path ge s of Some p \<Rightarrow> Some p | None \<Rightarrow> lookup_path ge (value_paths ge) m [s]))
     in lift_f (case x of Raw s \<Rightarrow> get s | Local s _ \<Rightarrow> get s | Global s _ \<Rightarrow> get s | Gen _ \<Rightarrow> None))"
 
+definition option_pattern :: "genv \<Rightarrow> path_id \<Rightarrow> path_id \<Rightarrow> path_id option" where
+  "option_pattern ge m path = (case (path, checked_option (symbols ge)) of
+    ([n], Some (p,none,some)) \<Rightarrow>
+      (if late_types ge \<and> (n = none \<or> n = some) \<and>
+          lookup_path_hits ge (value_paths ge) m [n] = [] \<and>
+          external_crate_is_visible ge m (name_text (symbols ge) n)
+       then Some (p @ [n]) else None)
+    | _ \<Rightarrow> None)"
+
+definition pattern_constructor :: "genv \<Rightarrow> path_id \<Rightarrow> path_ref \<Rightarrow> path_ref fresh" where
+  "pattern_constructor ge m path = (case option_pattern ge m (written_path path) of
+       Some q \<Rightarrow> pure_f (PathRef (written_path path) (Some q))
+     | None \<Rightarrow> resolve_ref ge (ctor_table ge) m path)"
+
 definition bare_pattern_ctor :: "genv \<Rightarrow> path_id \<Rightarrow> sym_id \<Rightarrow> path_id option" where
-  "bare_pattern_ctor ge m s = do { p \<leftarrow> lookup_path ge (value_paths ge) m [s];
+  "bare_pattern_ctor ge m s = (case option_pattern ge m [s] of Some q \<Rightarrow> Some q | None \<Rightarrow> do { p \<leftarrow> lookup_path ge (value_paths ge) m [s];
      (_,fs) \<leftarrow> map_of (ctor_table ge) p;
-     case fs of FNamed _ \<Rightarrow> None | _ \<Rightarrow> Some p }"
+     case fs of FNamed _ \<Rightarrow> None | _ \<Rightarrow> Some p })"
 
 primrec mark_pattern :: "genv \<Rightarrow> path_id \<Rightarrow> pat \<Rightarrow> pat" where
   "mark_pattern ge m PWild = PWild"
-| "mark_pattern ge m (PRawIdent s) = (case bare_pattern_ctor ge m s of None \<Rightarrow> PVar Shared (Raw s)
+| "mark_pattern ge m (PRawIdent s) = (if late_types ge \<and> standard_container ge m [s] CPhantom
+     then PCtor (PathRef [s] (Some [])) None else case bare_pattern_ctor ge m s of None \<Rightarrow> PVar Shared (Raw s)
      | Some p \<Rightarrow> PCtor (PathRef [s] (Some p)) None)"
 | "mark_pattern ge m (PVar k x) = PVar k x"
 | "mark_pattern ge m (PAt k x p) = PAt k x (mark_pattern ge m p)"
@@ -84,15 +99,17 @@ fun ctor_pat_shape :: "fields \<Rightarrow> pat list option \<Rightarrow> bool" 
 fun bind_pat :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> scope \<Rightarrow> pat \<Rightarrow> pat fresh" where
   "bind_pat 0 ge m env p = lift_f None"
 | "bind_pat (Suc k) ge m env p = (let sub = bind_pat k ge m env;
-      ctor = resolve_ref ge (ctor_table ge) m
+      ctor = pattern_constructor ge m
     in case p of
       PVar u x \<Rightarrow> do { require_f (can_bind_name ge m x); y \<leftarrow> bound_ident env x; pure_f (PVar u y) }
     | PAt u x q \<Rightarrow> do { require_f (can_bind_name ge m x); y \<leftarrow> bound_ident env x; r \<leftarrow> sub q; pure_f (PAt u y r) }
     | PRef u q \<Rightarrow> do { r \<leftarrow> sub q; pure_f (PRef u r) }
     | PTuple ps \<Rightarrow> do { qs \<leftarrow> list_f sub ps; pure_f (PTuple qs) }
-    | PCtor path ps \<Rightarrow> do { target \<leftarrow> ctor path;
-        (_,shape) \<leftarrow> lift_f (Option.bind (resolved_path target) (map_of (ctor_table ge)));
-        require_f (ctor_pat_shape shape ps); qs \<leftarrow> opt_f (list_f sub) ps; pure_f (PCtor target qs) }
+    | PCtor path ps \<Rightarrow> (if late_types ge \<and> standard_container ge m (written_path path) CPhantom
+         then do { require_f (ps = None); pure_f (PCtor (PathRef (written_path path) (Some [])) None) }
+         else do { target \<leftarrow> ctor path;
+        (_,shape) \<leftarrow> lift_f (Option.bind (resolved_path target) (\<lambda>p. map_of (ctor_table (pattern_env ge p)) p));
+        require_f (ctor_pat_shape shape ps); qs \<leftarrow> opt_f (list_f sub) ps; pure_f (PCtor target qs) })
     | PAssocUnit path ts n \<Rightarrow> do {
         target \<leftarrow> ctor (source_path (written_path path @ [n]));
         (_,shape) \<leftarrow> lift_f (Option.bind (resolved_path target) (map_of (ctor_table ge)));
@@ -153,6 +170,49 @@ fun resolve_conditions ::
      (ys,env') \<leftarrow> resolve_conditions visit ge m (case_option [] bindings q @ env) cs;
      pure_f ((q,x)#ys,env') }"
 
+text \<open>Recognize imported standard functions after checking lexical
+  shadowing. The empty resolved path is reserved for built-in values. It
+  cannot be the path of a declared item, including a block function.\<close>
+fun written_callee :: "expr \<Rightarrow> (path_id \<times> ty list) option" where
+  "written_callee (Expr (EVar (Raw n)) _) = Some ([n],[])"
+| "written_callee (Expr (EPath p ts) _) = Some (written_path p,ts)"
+| "written_callee _ = None"
+
+definition primitive_qualifier :: "genv \<Rightarrow> path_id \<Rightarrow> path_id \<Rightarrow> int_ty option" where
+  "primitive_qualifier ge m p = (case path_names (symbols ge) p of
+      [s,n] \<Rightarrow> if external_crate_is_visible ge m s then
+        (if s = ''u128'' then Some U128 else if s = ''i128'' then Some I128
+         else if s = ''u32'' then Some U32 else None) else None
+    | _ \<Rightarrow> None)"
+
+definition primitive_checked_op :: "genv \<Rightarrow> path_id \<Rightarrow> path_id \<Rightarrow> bool" where
+  "primitive_checked_op ge m p = (primitive_qualifier ge m p \<in> {Some U128,Some I128} \<and>
+    last (path_names (symbols ge) p) \<in> {''checked_add'',''checked_sub'',''checked_mul'',
+      ''checked_neg'',''checked_abs'',''checked_div'',''saturating_sub''})"
+
+definition primitive_max :: "genv \<Rightarrow> path_id \<Rightarrow> path_id \<Rightarrow> bool" where
+  "primitive_max ge m p = (primitive_qualifier ge m p = Some U32 \<and>
+     last (path_names (symbols ge) p) = ''MAX'')"
+
+definition standard_call :: "genv \<Rightarrow> path_id \<Rightarrow> scope \<Rightarrow> expr \<Rightarrow> expr list \<Rightarrow> ekind option" where
+  "standard_call ge m env f xs = do {
+      (p,ts) \<leftarrow> written_callee f;
+      let std = standard_value ge m env p;
+      if std [''std'',''convert'',''identity''] then
+         (case xs of [x] \<Rightarrow> Some (EIdentity p ts x) | _ \<Rightarrow> None)
+      else if late_types ge \<and> ts = [] then
+        (if std [''std'',''ops'',''Not'',''not''] then
+           (case xs of [x] \<Rightarrow> Some (EUnOp OpNot x) | _ \<Rightarrow> None)
+         else if number_factory ge m p \<or> primitive_checked_op ge m p \<or> std [''std'',''string'',''String'',''from''] \<or>
+             std [''std'',''string'',''String'',''new''] \<or> std [''std'',''panic'',''panic_any''] \<or>
+             (path_names (symbols ge) p = [''char'',''from''] \<and> external_crate_is_visible ge m ''char'')
+         then Some (ECall (Expr (EPath (PathRef p (Some [])) []) None) [] xs)
+         else None) else None }"
+
+definition builtin_value :: "genv \<Rightarrow> path_id \<Rightarrow> scope \<Rightarrow> path_id \<Rightarrow> bool" where
+  "builtin_value ge m env p = (late_types ge \<and>
+     (number_constant ge m p \<or> primitive_max ge m p \<or> path_names (symbols ge) p = [''Self''] \<or> standard_value ge m env p [''std'',''marker'',''PhantomData'']))"
+
 fun resolve_expr :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> scope \<Rightarrow> expr \<Rightarrow> expr fresh"
 and resolve_block :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> scope \<Rightarrow> blk \<Rightarrow> blk fresh" where
   "resolve_expr 0 ge m env e = lift_f None"
@@ -160,8 +220,17 @@ and resolve_block :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow>
     typ = resolved_ty ge m; ctor = resolve_ref ge (ctor_table ge) m in do {
     node' \<leftarrow> (case node of
        ELit l \<Rightarrow> pure_f (ELit l)
-     | EVar x \<Rightarrow> do { y \<leftarrow> resolve_ident ge m env x; pure_f (EVar y) }
-     | EPath p ts \<Rightarrow> do { q \<leftarrow> resolve_ref ge (value_paths ge) m p; pure_f (EPath q ts) }
+     | EVar x \<Rightarrow> (case x of Raw n \<Rightarrow>
+         (if builtin_value ge m env [n] then pure_f (EPath (PathRef [n] (Some [])) [])
+          else do { y \<leftarrow> resolve_ident ge m env x; pure_f (EVar y) })
+         | _ \<Rightarrow> do { y \<leftarrow> resolve_ident ge m env x; pure_f (EVar y) })
+     | EPath p ts \<Rightarrow> (if builtin_value ge m env (written_path p) then
+           pure_f (EPath (PathRef (written_path p) (Some [])) ts)
+         else do {
+           q \<leftarrow> (case written_path p of [n] \<Rightarrow> (case local_fn_path ge n of
+             Some r \<Rightarrow> pure_f (PathRef [n] (Some r)) | None \<Rightarrow> resolve_ref ge (value_paths ge) m p)
+             | _ \<Rightarrow> resolve_ref ge (value_paths ge) m p);
+           pure_f (EPath q ts) })
      | EAssocPath p ts n \<Rightarrow> do { q \<leftarrow> resolve_ref ge (value_paths ge) m (source_path (written_path p @ [n])); pure_f (EPath q ts) }
      | EArray es \<Rightarrow> do { xs \<leftarrow> list_f sub es; pure_f (EArray xs) }
      | EIndex a i \<Rightarrow> do { x \<leftarrow> sub a; y \<leftarrow> sub i; pure_f (EIndex x y) }
@@ -183,7 +252,9 @@ and resolve_block :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow>
      | EBinOp op l r \<Rightarrow> do { a \<leftarrow> sub l; b \<leftarrow> sub r; pure_f (EBinOp op a b) }
      | ECast e t \<Rightarrow> do { x \<leftarrow> sub e; u \<leftarrow> typ t; pure_f (ECast x u) }
      | EBorrow u e \<Rightarrow> do { x \<leftarrow> sub e; pure_f (EBorrow u x) }
-     | ECall f ts es \<Rightarrow> do { g \<leftarrow> sub f; xs \<leftarrow> list_f sub es; pure_f (ECall g ts xs) }
+     | ECall f ts es \<Rightarrow> do { xs \<leftarrow> list_f sub es;
+          case (if ts = [] then standard_call ge m env f xs else None) of Some k \<Rightarrow> pure_f k
+          | None \<Rightarrow> do { g \<leftarrow> sub f; pure_f (ECall g ts xs) } }
      | EMethod e n ts es target \<Rightarrow> do { x \<leftarrow> sub e; xs \<leftarrow> list_f sub es; pure_f (EMethod x n ts xs None) }
      | EIdentity p ts e \<Rightarrow> (if standard_path ge m p [''std'', ''convert'', ''identity''] False
          then do { us \<leftarrow> list_f typ ts; x \<leftarrow> sub e; pure_f (EIdentity p us x) }
@@ -219,6 +290,7 @@ and resolve_block :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow>
       | SExpr e semi \<Rightarrow> do { x \<leftarrow> sub e; pure_f (SExpr x semi,env) }
       | SReturn e \<Rightarrow> do { x \<leftarrow> opt_f sub e; pure_f (SReturn x,env) }
       | SBreak \<Rightarrow> pure_f (SBreak,env) | SContinue \<Rightarrow> pure_f (SContinue,env)
+      | SMacro _ \<Rightarrow> lift_f None
       | SLocalFn f \<Rightarrow> do {
           require_f (list_all (\<lambda>g. function_name f \<noteq> function_name g) [g. SLocalFn g \<leftarrow> ss]);
           g \<leftarrow> resolve_decl_with (resolve_block k) ge m f; pure_f (SLocalFn g,env) });
@@ -244,8 +316,8 @@ fun resolve_leaf :: "genv \<Rightarrow> path_id \<Rightarrow> item \<Rightarrow>
 | "resolve_leaf ge m (IAlias v n g w t) = do { u \<leftarrow> resolved_ty ge m t; pure_f (IAlias v n g w u) }"
 | "resolve_leaf ge m (IUse v u) = pure_f (IUse v u)"
 | "resolve_leaf ge m (IMod v n None) = pure_f (IMod v n None)"
-| "resolve_leaf ge m (IImpl a [] None t [] fs) = do { u \<leftarrow> resolved_ty ge m t;
-     gs \<leftarrow> list_f (resolve_function ge m) fs; pure_f (IImpl a [] None u [] gs) }"
+| "resolve_leaf ge m (IImpl a [] None t [] fs) = (if list_all is_method fs then do { u \<leftarrow> resolved_ty ge m t;
+     gs \<leftarrow> list_f (resolve_function ge m) (impl_functions fs); pure_f (IImpl a [] None u [] (map IFn gs)) } else lift_f None)"
 | "resolve_leaf ge m _ = lift_f None"
 
 fun resolve_nested :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> item \<Rightarrow> item fresh" where
@@ -310,8 +382,8 @@ fun select_item :: "nat \<Rightarrow> genv \<Rightarrow> path_id list \<Rightarr
      | IAttributed attrs x \<Rightarrow> map_option (IAttributed attrs) (select_item k ge ps m x)
      | IModuleLints lints xs \<Rightarrow> Some (IModuleLints lints (List.map_filter (select_item k ge ps m) xs))
      | IImpl a [] None (TyAdt p []) [] fs \<Rightarrow> (case lookup_path ge (adt_table ge) m (written_path p) of
-         None \<Rightarrow> None | Some owner \<Rightarrow> (let gs = filter (\<lambda>f. owner @ [function_name f] \<in> set ps) fs in
-            if gs = [] then None else Some (IImpl a [] None (TyAdt p []) [] gs)))
+         None \<Rightarrow> None | Some owner \<Rightarrow> (let gs = filter (\<lambda>f. owner @ [function_name f] \<in> set ps) (impl_functions fs) in
+            if gs = [] then None else Some (IImpl a [] None (TyAdt p []) [] (map IFn gs))))
      | _ \<Rightarrow> if keep_selected ps m i then Some i else None)"
 
 fun select_entries :: "path_id list \<Rightarrow> crate \<Rightarrow> crate option" where

@@ -47,7 +47,7 @@ code_printing
 | constant "0 :: ast_index" \<rightharpoonup> (Rust) "0u64"
 | constant "1 :: ast_index" \<rightharpoonup> (Rust) "1u64"
 | constant "(+) :: ast_index \<Rightarrow> _ \<Rightarrow> ast_index" \<rightharpoonup> (Rust) "u64::wrapping'_add"
-| constant index_value \<rightharpoonup> (Rust) "BigInt::from"
+| constant index_value \<rightharpoonup> (Rust) "num'_bigint::BigInt::from"
 
 code_printing code_module RustLight_Index \<rightharpoonup> (Rust) \<open>
 use crate::Bytes::List;

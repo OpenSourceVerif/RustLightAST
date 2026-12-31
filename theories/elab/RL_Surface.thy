@@ -114,6 +114,7 @@ and surface_fn_decl :: "fn_decl \<Rightarrow> fn_decl" where
 | "surface_stmt (SReturn e) = SReturn (map_option (surface_expr) e)"
 | "surface_stmt SBreak = SBreak"
 | "surface_stmt SContinue = SContinue"
+| "surface_stmt (SMacro m) = SMacro m"
 | "surface_stmt (SLocalFn decl) = SLocalFn (surface_fn_decl decl)"
 | "surface_fn_decl (FnDecl attrs v sig b) = FnDecl attrs v (surface_sig sig) (surface_blk b)"
 
@@ -126,7 +127,7 @@ fun surface_item :: "item \<Rightarrow> item" where
 | "surface_item (IMod v n xs) = IMod v n (map_option (map surface_item) xs)"
 | "surface_item (IAttributed attrs i) = IAttributed attrs (surface_item i)"
 | "surface_item (IModuleLints lints xs) = IModuleLints lints (map surface_item xs)"
-| "surface_item (IImpl a g tr t w fs) = IImpl a g tr (surface_ty t) w (map surface_fn_decl fs)"
+| "surface_item (IImpl a g tr t w fs) = IImpl a g (map_option surface_ty tr) (surface_ty t) w (map surface_item fs)"
 | "surface_item i = i"
 
 fun surface_module :: "module \<Rightarrow> module" where

@@ -97,11 +97,12 @@ fun instantiated_type :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightar
      | TyBox u \<Rightarrow> map_option TyBox (sub u)
      | TyRc u \<Rightarrow> map_option TyRc (sub u)
      | TyContainer p kind u \<Rightarrow> (if standard_container ge m p kind then
-           map_option (container_type kind) (sub u) else None)
+           map_option (container_type kind) (sub u)
+         else instantiated_type k ge m theta self (TyAdt (source_path p) [u]))
      | TyPhantom u \<Rightarrow> map_option TyPhantom (sub u)
      | TyArray u n \<Rightarrow> map_option (\<lambda>a. TyArray a n) (sub u)
      | TySlice u \<Rightarrow> map_option TySlice (sub u)
-     | TyInfer \<Rightarrow> None | TyBigInt \<Rightarrow> None
+     | TyInfer \<Rightarrow> None | TyBigInt \<Rightarrow> (if bigint_module ge = Some m then Some t else None)
      | _ \<Rightarrow> Some t })"
 
 definition type_at :: "genv \<Rightarrow> path_id \<Rightarrow> ty_context \<Rightarrow> ty option \<Rightarrow> ty \<Rightarrow> ty option" where
@@ -110,7 +111,7 @@ definition type_at :: "genv \<Rightarrow> path_id \<Rightarrow> ty_context \<Rig
 
 fun ground_type :: "ty \<Rightarrow> bool" where
   "ground_type (TyVar _) = False" | "ground_type TyInfer = False"
-| "ground_type TySelf = False" | "ground_type TyBigInt = False"
+| "ground_type TySelf = False"
 | "ground_type (TyContainer _ _ _) = False"
 | "ground_type (TyAdt p ts) = (resolved_path p \<noteq> None \<and> list_all ground_type ts)"
 | "ground_type (TyTuple ts) = list_all ground_type ts"
@@ -166,7 +167,8 @@ definition applied_ctor :: "genv \<Rightarrow> path_id \<Rightarrow> ty list \<R
      Some (fs,ts,TyAdt (PathRef adt (Some adt)) us) }"
 
 definition ctor_for :: "genv \<Rightarrow> path_id \<Rightarrow> ty \<Rightarrow> (fields \<times> ty list \<times> ty) option" where
-  "ctor_for ge p t = (case t of TyAdt _ [] \<Rightarrow> ctor_sig ge p | TyAdt _ us \<Rightarrow> applied_ctor ge p us | _ \<Rightarrow> None)"
+  "ctor_for ge p t = (case t of TyAdt _ [] \<Rightarrow> ctor_sig ge p | TyAdt _ us \<Rightarrow> applied_ctor (pattern_env ge p) p us
+     | TyPhantom _ \<Rightarrow> if p = [] then Some (FUnit,[],t) else None | _ \<Rightarrow> None)"
 
 definition global_type :: "genv \<Rightarrow> path_id \<Rightarrow> ty option" where
   "global_type ge p = (case function_context ge p of Some (defining_env,m,f) \<Rightarrow> signature_type defining_env m f
@@ -268,12 +270,38 @@ fun comparison :: "bop \<Rightarrow> bool" where
 
 fun integer_ty :: "ty \<Rightarrow> bool" where "integer_ty (TyInt _) = True" | "integer_ty _ = False"
 
+text \<open>Only structural equality of Copy data is primitive here. Overloaded
+  equality on user types must dispatch to its actual implementation.\<close>
+fun structural_eq_ty :: "ty \<Rightarrow> bool" where
+  "structural_eq_ty TyUnit = True"
+| "structural_eq_ty TyBool = True"
+| "structural_eq_ty (TyInt _) = True"
+| "structural_eq_ty (TyArray t _) = structural_eq_ty t"
+| "structural_eq_ty (TyTuple ts) = (length ts \<le> 12 \<and> list_all structural_eq_ty ts)"
+| "structural_eq_ty _ = False"
+
 definition binary_type :: "bop \<Rightarrow> ty \<Rightarrow> ty \<Rightarrow> ty option" where
   "binary_type op a b = (if op \<in> {OpShl,OpShr} then (if integer_ty a \<and> integer_ty b then Some a else None)
     else if a \<noteq> b then None
     else if op \<in> {OpAnd,OpOr} then (if a = TyBool then Some TyBool else None)
+    else if op \<in> {OpEq,OpNe} then (if structural_eq_ty a then Some TyBool else None)
     else if comparison op then (if a = TyBool \<or> integer_ty a then Some TyBool else None)
     else if integer_ty a \<or> (a = TyBool \<and> op \<in> {OpBitAnd,OpBitOr,OpBitXor}) then Some a else None)"
+
+definition wrapped_binary :: "genv \<Rightarrow> bop \<Rightarrow> ty \<Rightarrow> ty \<Rightarrow> ty option" where
+  "wrapped_binary ge op a b = (if bigint_module ge = None then None
+    else if a = TyRef None Shared TyBigInt \<and> a = b \<and> op = OpDiv then Some TyBigInt
+    else if a = TyBigInt \<and> b = TyInt Usize \<and> op = OpShl then Some a
+    else if a \<noteq> b then None else do {
+       s \<leftarrow> wrapped_name ge a;
+       if comparison op then Some TyBool
+       else if op \<in> {OpAdd,OpSub,OpMul} \<or>
+            (s \<noteq> ''Nat'' \<and> op \<in> {OpBitAnd,OpBitOr,OpBitXor}) \<or>
+            (a = TyBigInt \<and> op \<in> {OpDiv,OpRem}) then Some a else None })"
+
+definition wrapped_unary :: "genv \<Rightarrow> uop \<Rightarrow> ty \<Rightarrow> bool" where
+  "wrapped_unary ge op t = (op \<in> {OpNeg,OpNot} \<and>
+     (case wrapped_name ge t of None \<Rightarrow> False | Some s \<Rightarrow> s \<noteq> ''Nat''))"
 
 fun deref_type :: "ty \<Rightarrow> ty option" where
   "deref_type (TyBox t) = Some t" | "deref_type (TyRc t) = Some t"
@@ -290,10 +318,11 @@ fun cloneable :: "genv \<Rightarrow> ty \<Rightarrow> bool" where
 | "cloneable ge (TyBox t) = cloneable ge t"
 | "cloneable ge (TyTuple ts) = list_all (cloneable ge) ts"
 | "cloneable ge (TyAdt p args) = (case Option.bind (resolved_path p) (map_of (adt_table ge)) of
-      None \<Rightarrow> False | Some i \<Rightarrow> derives DClone i \<and> list_all (cloneable ge) args)"
+      None \<Rightarrow> GivenClone (TyAdt p args) \<in> set (given_bounds ge) | Some i \<Rightarrow> derives DClone i \<and> list_all (cloneable ge) args)"
 | "cloneable ge (TyArray u _) = cloneable ge u"
 | "cloneable ge (TyPhantom _) = True"
 | "cloneable ge (TyDynFn _ _) = True"
+| "cloneable ge TyBigInt = (bigint_module ge \<noteq> None)"
 | "cloneable ge _ = False"
 
 fun has_inherent_clone :: "genv \<Rightarrow> ty \<Rightarrow> bool" where
@@ -370,10 +399,11 @@ record istate =
   ivar_kinds :: "(nat \<times> ivar_kind) list"
   ivar_subst :: "(nat \<times> ty) list"
   obligations :: "obligation list"
+  instance_checks :: "(genv \<times> expr) list"
   write_checks :: "(bool \<times> local_types \<times> expr) list"
 
 definition empty_istate :: istate where
-  "empty_istate = \<lparr>next_ivar = 0, ivar_kinds = [], ivar_subst = [], obligations = [], write_checks = []\<rparr>"
+  "empty_istate = \<lparr>next_ivar = 0, ivar_kinds = [], ivar_subst = [], obligations = [], instance_checks = [], write_checks = []\<rparr>"
 
 datatype 'a infer = Infer (run_infer: "istate \<Rightarrow> ('a \<times> istate) option")
 
@@ -528,10 +558,11 @@ fun obligation_step :: "genv \<Rightarrow> istate \<Rightarrow> obligation \<Rig
       else type_equation (clone_candidate ge s t) out)"
 | "obligation_step ge s (ObUnOp op a) = (let t = resolve_ivar s a in
       if pending_ty t then Pending else
-      if (case t of TyInt i \<Rightarrow> op = OpNot \<or> (op = OpNeg \<and> signed_int_ty i)
+      if wrapped_unary ge op t \<or> (case t of TyInt i \<Rightarrow> op = OpNot \<or> (op = OpNeg \<and> signed_int_ty i)
            | TyBool \<Rightarrow> op = OpNot | _ \<Rightarrow> False) then Solved (pure_i ()) else Invalid)"
 | "obligation_step ge s (ObBinOp op a b out) = (let t = resolve_ivar s a; u = resolve_ivar s b in
-      if pending_ty t \<or> pending_ty u then Pending else type_equation (binary_type op t u) out)"
+      if pending_ty t \<or> pending_ty u then Pending else type_equation (case wrapped_binary ge op t u of
+          Some r \<Rightarrow> Some r | None \<Rightarrow> binary_type op t u) out)"
 | "obligation_step ge s (ObCast a b) = (let t = resolve_ivar s a in
       if pending_ty t then Pending
       else if (integer_ty t \<or> t = TyBool) \<and> integer_ty b then Solved (pure_i ()) else Invalid)"
@@ -696,7 +727,8 @@ fun infer_node :: "inference \<Rightarrow> genv \<Rightarrow> path_id \<Rightarr
           expected = (if logic then Some TyBool else None)
         in do { x \<leftarrow> visit l expected; a \<leftarrow> typ x; y \<leftarrow> visit r expected; b \<leftarrow> typ y;
                 (if shift \<or> logic then pure_i () else unify_ty a b);
-                let t = (if logic \<or> comparison op then TyBool else a);
+                t \<leftarrow> (if op = OpDiv \<and> bigint_module ge \<noteq> None then fresh_ivar IKGeneral
+                  else pure_i (if logic \<or> comparison op then TyBool else a));
                 defer_i (ObBinOp op a b t); finish (EBinOp op x y) t })
     | EUnOp OpNeg (Expr (ELit (LInt n suffix)) _) \<Rightarrow> do { t \<leftarrow> infer_int True n suffix;
          defer_i (ObUnOp OpNeg t); finish (EUnOp OpNeg (Expr (ELit (LInt n suffix)) (Some t))) t }
@@ -737,25 +769,29 @@ fun infer_node :: "inference \<Rightarrow> genv \<Rightarrow> path_id \<Rightarr
          defer_i (ObBinOp op t u t); defer_write True env x; finish (EAssignOp op x y) TyUnit }
     | _ \<Rightarrow> lift_i None)"
 
-fun infer_body_with :: "(genv \<Rightarrow> path_id \<Rightarrow> ty \<Rightarrow> ty option) \<Rightarrow> inference \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> local_types \<Rightarrow> ty \<Rightarrow> blk \<Rightarrow> ty option \<Rightarrow> (blk \<times> ty) infer" where
-  "infer_body_with norm prev ge m env ret (Body [] tail) want = (case tail of None \<Rightarrow> pure_i (Body [] None, TyUnit)
+text \<open>The printing frontend preserves source annotations. The execution
+  frontend records the resolved local type while Self is still in scope.\<close>
+fun infer_body_with :: "bool \<Rightarrow> (inference \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> fn_decl \<Rightarrow> fn_decl option) \<Rightarrow>
+  (genv \<Rightarrow> path_id \<Rightarrow> ty \<Rightarrow> ty option) \<Rightarrow> inference \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> local_types \<Rightarrow> ty \<Rightarrow> blk \<Rightarrow> ty option \<Rightarrow> (blk \<times> ty) infer" where
+  "infer_body_with typed check_local norm prev ge m env ret (Body [] tail) want = (case tail of None \<Rightarrow> pure_i (Body [] None, TyUnit)
     | Some e \<Rightarrow> do { x \<leftarrow> infer_node_at prev ge m env ret e want; t \<leftarrow> lift_i (typeof_expr x); pure_i (Body [] (Some x),t) })"
-| "infer_body_with norm prev ge m env ret (Body (s # ss) tail) want = (let visit = infer_node_at prev ge m env ret in do {
+| "infer_body_with typed check_local norm prev ge m env ret (Body (s # ss) tail) want = (let visit = infer_node_at prev ge m env ret in do {
     (s',env',abrupt) \<leftarrow> (case s of SLet p ann init \<Rightarrow> do {
        expected \<leftarrow> opt_i (lift_i \<circ> norm ge m) ann;
        x \<leftarrow> opt_i (\<lambda>e. visit e expected) init;
        t \<leftarrow> lift_i (case expected of Some t \<Rightarrow> Some t | None \<Rightarrow> Option.bind x typeof_expr);
-       bs \<leftarrow> infer_pattern ge p t; pure_i (SLet p ann x,uninitialized_bindings x bs @ env,False) }
+       bs \<leftarrow> infer_pattern ge p t; pure_i (SLet p (if typed then expected else ann) x,uninitialized_bindings x bs @ env,False) }
      | SExpr e semi \<Rightarrow> do { x \<leftarrow> visit e None; pure_i (SExpr x semi,after_assignment x env,typeof_expr x = Some TyNever) }
      | SReturn e \<Rightarrow> do { guard_i (e \<noteq> None \<or> ret = TyUnit);
          x \<leftarrow> opt_i (\<lambda>e. visit e (Some ret)) e; pure_i (SReturn x,env,True) }
-     | SLocalFn f \<Rightarrow> do { g \<leftarrow> lift_i (infer_decl_with prev ge m f); pure_i (SLocalFn g,env,False) }
+     | SMacro _ \<Rightarrow> lift_i None
+     | SLocalFn f \<Rightarrow> do { g \<leftarrow> lift_i (check_local prev ge m f); pure_i (SLocalFn g,env,False) }
      | SBreak \<Rightarrow> pure_i (SBreak,env,True)
      | SContinue \<Rightarrow> pure_i (SContinue,env,True));
     (b,u) \<leftarrow> infer_body_at prev ge m env' ret (Body ss tail) want;
     pure_i (case b of Body stmts e \<Rightarrow> (Body (s' # stmts) e, if abrupt then TyNever else u)) })"
 
-abbreviation infer_body where "infer_body \<equiv> infer_body_with decl_type"
+abbreviation infer_body where "infer_body \<equiv> infer_body_with False infer_decl_with decl_type"
 
 definition inference_step :: "inference \<Rightarrow> inference" where
   "inference_step prev = \<lparr>infer_node_at = infer_node prev, infer_body_at = infer_body prev\<rparr>"
@@ -775,7 +811,7 @@ fun infer_leaf :: "genv \<Rightarrow> path_id \<Rightarrow> item \<Rightarrow> i
      final \<leftarrow> finish_inference ge s;
      let typed = map_expr (fill_annotation final) x;
      if fold_expr concrete_slot typed then Some (IConst v n t typed) else None }"
-| "infer_leaf ge m (IImpl a [] None t [] fs) = map_option (IImpl a [] None t []) (ty_map_options (infer_fn ge m) fs)"
+| "infer_leaf ge m (IImpl a [] None t [] fs) = (if list_all is_method fs then map_option (IImpl a [] None t [] \<circ> map IFn) (ty_map_options (infer_fn ge m) (impl_functions fs)) else None)"
 | "infer_leaf ge m i = (if wf_mono_item i then Some i else None)"
 
 fun infer_nested :: "nat \<Rightarrow> genv \<Rightarrow> path_id \<Rightarrow> item \<Rightarrow> item option" where
@@ -921,7 +957,7 @@ fun check_item :: "genv \<Rightarrow> path_id \<Rightarrow> item \<Rightarrow> b
 | "check_item ge m (IConst v n t e) = (case decl_type ge m t of None \<Rightarrow> False | Some u \<Rightarrow>
      check_expr (Suc (2 * size e + 2)) ge m [] u e \<and> call_types [e] [u])"
 | "check_item ge m (IMod _ _ (Some _)) = False"
-| "check_item ge m (IImpl a gs tr t ws fs) = (gs = [] \<and> tr = None \<and> wf_mono_ty t \<and> ws = [] \<and> list_all (check_fn ge m) fs)"
+| "check_item ge m (IImpl a gs tr t ws fs) = (gs = [] \<and> tr = None \<and> wf_mono_ty t \<and> ws = [] \<and> list_all is_method fs \<and> list_all (check_fn ge m) (impl_functions fs))"
 | "check_item ge m i = wf_mono_item i"
 
 fun check_module :: "genv \<Rightarrow> module \<Rightarrow> bool" where

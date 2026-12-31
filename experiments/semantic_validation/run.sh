@@ -29,12 +29,12 @@ cd "$out"
         fi
     done
 } > versions.txt
-(cd "$repo" && find theories experiments/semantic_validation -type f \( -name '*.thy' -o -name '*.rs' -o -name '*.py' -o -name '*.ML' -o -name 'ROOT' -o -name '*.sh' \) -print0 |
+(cd "$repo" && find theories tests/isabelle tests/fixtures experiments/semantic_validation -type f \( -name '*.thy' -o -name '*.rs' -o -name '*.py' -o -name '*.ML' -o -name 'ROOT' -o -name '*.sh' \) -print0 |
   sort -z | xargs -0 sha256sum) > sources.sha256
 python3 "$here/prepare.py" "$out/suite" "${corpus[@]}"
 python3 "$here/native.py" "$out/suite"
 dirs=(-d "$base/Isabelle2Rust" -d "$repo/theories" -o quick_and_dirty=false -o threads=6)
-isabelle build -b "${dirs[@]}" RustLight_TV > build.log 2>&1 || { tail -30 build.log; exit 1; }
+isabelle build -b "${dirs[@]}" RustLight_TV_Tests > build.log 2>&1 || { tail -30 build.log; exit 1; }
 function run_theory {
     cp "$here/$1.thy" .
     isabelle process -l RustLight_Semantics "${dirs[@]}" -T "$1" > "$1.log" 2>&1 || { tail -24 "$1.log"; exit 1; }

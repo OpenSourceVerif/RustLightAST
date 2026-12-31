@@ -1,0 +1,1 @@
+../../tools/tv/verify.py

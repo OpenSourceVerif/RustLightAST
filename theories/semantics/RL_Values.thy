@@ -11,7 +11,7 @@ text \<open>A closure stores its checked body, lexical module, instantiation, bo
   parameters. Environment fields are indexed by resolved binder IDs.\<close>
 datatype closure_code = ClosureCode path_id ty_context "ast_index list" bool "(pat \<times> ty) list" expr
 
-datatype rval = VUnit | VBool bool | VInt int_ty int | VStr "byte list"
+datatype rval = VUnit | VBool bool | VInt int_ty int | VBigInt int | VStr "byte list"
   | VTuple "rval list" | VCtor path_id sym_id "rval list"
   | VStruct path_id "(sym_id \<times> rval) list"
   | VRef mut place | VBox heap_id | VRc heap_id | VFunction path_id
@@ -23,6 +23,7 @@ text \<open>VHole marks a moved field inside a partially initialized aggregate.
 
 primrec intact :: "rval \<Rightarrow> bool" where
   "intact VUnit = True" | "intact (VBool _) = True" | "intact (VInt _ _) = True"
+| "intact (VBigInt _) = True"
 | "intact (VStr _) = True" | "intact (VTuple xs) = list_all id (map intact xs)"
 | "intact (VCtor _ _ xs) = list_all id (map intact xs)"
 | "intact (VStruct _ fs) = list_all snd (map (map_prod id intact) fs)"

@@ -43,10 +43,10 @@ datatype mut = Shared | Mut
 datatype vis = Priv | Pub | PubCrate
 datatype lt = LtStatic | LtAnon | LtNamed sym_id
 datatype member = NamedField sym_id | TupleIdx ast_index
-datatype derive = DClone | DCopy | DPartialEq | DEq | DDebug
+datatype derive = DClone | DCopy | DPartialEq | DEq | DDebug | DPartialOrd | DOrd
 datatype lint_path = LintPath "string list"
 datatype lint_settings = LintSettings "lint_path list" "byte list option"
-datatype attr = Derive "derive list" | Inline | Allow lint_settings
+datatype attr = Derive "derive list" | Inline | Allow lint_settings | ReprTransparent | CfgTest | TestAttr
 
 text \<open>A symbol is the zero-based position of its spelling. Appending a fresh
   spelling preserves every previously allocated ID. Start with initial_symtab
