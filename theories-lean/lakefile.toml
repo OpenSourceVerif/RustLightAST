@@ -2,8 +2,16 @@ name = "rustlight"
 version = "0.1.0"
 defaultTargets = ["RustLight", "rustlight"]
 
+# The standard library in Rust, which `RustLight/Library/Prelude.lean` includes.
+[[input_dir]]
+name = "prelude"
+path = "RustLight/Library/rust"
+text = true
+filter.extension = ["rs"]
+
 [[lean_lib]]
 name = "RustLight"
+needs = ["prelude"]
 
 [[lean_exe]]
 name = "rustlight"

@@ -107,7 +107,7 @@ def enum_error (ge : Genv) (p : PathId) : Option String := do
   else match ds.find? fun (_, d) => d.isNone with
     | some (n, _) => some s!"the discriminant of `{symbol_name ge.symbols n}` is not supported"
     | none =>
-      if ds.any fun (_, d) => !d.any (int_in_range (discriminant_type ge p)) then some "E0370: a discriminant overflows"
+      if ds.any fun (_, d) => !d.any (in_range (discriminant_type ge p)) then some "E0370: a discriminant overflows"
       else if !distinct (ds.map (·.2)) then some "E0081: two variants have the same discriminant"
       else none
 

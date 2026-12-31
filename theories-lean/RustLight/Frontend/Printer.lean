@@ -3,7 +3,7 @@ import RustLight.Frontend.ExprPrecedence
 /-!
 # Printer
 
-`theories/frontend/Printer.thy`: the surface syntax as Rust source. What is
+`theories/frontend/Printer.thy`: the syntax tree as Rust source. What is
 printed is read back as the same tree.
 -/
 

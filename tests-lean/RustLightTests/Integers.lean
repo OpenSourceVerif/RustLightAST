@@ -1,4 +1,4 @@
-import RustLight.Semantics.Run
+import RustLight.Run
 
 /-! Every operator on every integer type, on values around the limits. The Rust
 program that `check.py` compares with is generated from the same lists. -/

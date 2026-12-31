@@ -13,23 +13,10 @@ namespace RustLight
 
 /-! ## Integers -/
 
-def int_ty_bits : IntTy → Nat
-  | .U8 | .I8 => 8
-  | .U16 | .I16 => 16
-  | .U32 | .I32 => 32
-  | .U64 | .I64 | .Usize | .Isize => 64
-  | .U128 | .I128 => 128
-
-def signed_int_ty (i : IntTy) : Bool := [.I8, .I16, .I32, .I64, .I128, .Isize].contains i
-
-def int_in_range (i : IntTy) (n : Int) : Bool :=
-  let low : Int := if signed_int_ty i then -(2 ^ (int_ty_bits i - 1)) else 0
-  low ≤ n && n < low + 2 ^ int_ty_bits i
-
 /-- The literal has the type; `neg`: it is the operand of a minus. -/
 def lit_in_range (neg : Bool) : Ty → Lit → Bool
   | .TyInt i, .LInt n suffix => (suffix == none || suffix == some i) &&
-      if neg then signed_int_ty i && int_in_range i (-n) else int_in_range i n
+      if neg then signed_ty i && in_range i (-n) else in_range i n
   | _, _ => false
 
 def lit_type (hint : Option Ty) : Lit → Option Ty
@@ -47,16 +34,12 @@ def lit_type (hint : Option Ty) : Lit → Option Ty
 
 def is_shift (op : Bop) : Bool := op == .OpShl || op == .OpShr
 
-/-- The number of type `i` with the low bits of `n`. -/
-def wrap_int (i : IntTy) (n : Int) : Int :=
-  if signed_int_ty i then n.bmod (2 ^ int_ty_bits i) else n % 2 ^ int_ty_bits i
-
 /-- An operator on numbers of type `i`; `none` if it overflows. -/
 def const_binop (i : IntTy) (op : Bop) (x y : Int) : Option Int :=
   let bits := fun (f : Nat → Nat → Nat) =>
-    let low := fun (n : Int) => (n % 2 ^ int_ty_bits i).toNat
-    some (wrap_int i (f (low x) (low y)))
-  let checked := fun n => if int_in_range i n then some n else none
+    let low := fun (n : Int) => (n % 2 ^ width i).toNat
+    some (cast_int i (f (low x) (low y)))
+  let checked := fun n => if in_range i n then some n else none
   match op with
   | .OpAdd => checked (x + y)
   | .OpSub => checked (x - y)
@@ -66,8 +49,8 @@ def const_binop (i : IntTy) (op : Bop) (x y : Int) : Option Int :=
   | .OpBitAnd => bits (· &&& ·)
   | .OpBitOr => bits (· ||| ·)
   | .OpBitXor => bits (· ^^^ ·)
-  | .OpShl => if 0 ≤ y && y < int_ty_bits i then some (wrap_int i (x * 2 ^ y.toNat)) else none
-  | .OpShr => if 0 ≤ y && y < int_ty_bits i then some (x / 2 ^ y.toNat) else none
+  | .OpShl => if 0 ≤ y && y < width i then some (cast_int i (x * 2 ^ y.toNat)) else none
+  | .OpShr => if 0 ≤ y && y < width i then some (x / 2 ^ y.toNat) else none
   | _ => none
 
 /-- The type of the discriminants of the enum `p`. -/
@@ -104,7 +87,7 @@ def CONST_CYCLE : String := "E0391: a constant or the size of a type depends on 
 /-- The value where one of type `want` is asked for. -/
 def typed_value (want : Option IntTy) : ConstVal → Const ConstVal
   | .Num none n => match want with
-    | some i => if int_in_range i n then .ok (.Num want n) else .error "a literal is out of range for its type"
+    | some i => if in_range i n then .ok (.Num want n) else .error "a literal is out of range for its type"
     | none => .ok (.Num none n)
   | .Num (some i) n => if want.any (· != i) then .error CONST_TYPES else .ok (.Num (some i) n)
   | .Truth b => if want.isSome then .error CONST_TYPES else .ok (.Truth b)
@@ -135,7 +118,7 @@ def const_binary (want : Option IntTy) (op : Bop) : ConstVal → ConstVal → Co
 
 /-- The methods of integers that are `const fn`, as far as they are known here. -/
 def const_method (name : String) (i : Option IntTy) (x : Int) (ys : List Int) : Const ConstVal :=
-  let checked := fun (n : Int) => if int_in_range (i.getD .I32) n then Except.ok (ConstVal.Num i n) else .error CONST_FAILS
+  let checked := fun (n : Int) => if in_range (i.getD .I32) n then Except.ok (ConstVal.Num i n) else .error CONST_FAILS
   let up := fun (y : Int) => (x + y - 1) / y
   match name, ys with
   | "pow", [y] => if 128 < y && 1 < x then .error CONST_FAILS else checked (x ^ y.toNat)
@@ -150,10 +133,10 @@ def integer_limit (tab : Symtab) (p : PathId) : Option ConstVal :=
   match path_names tab p with
   | [t, name] => do
     let i ← int_types.lookup t
-    let bits := int_ty_bits i
+    let bits := width i
     match name with
-    | "MAX" => some (.Num (some i) (2 ^ (if signed_int_ty i then bits - 1 else bits) - 1))
-    | "MIN" => some (.Num (some i) (if signed_int_ty i then -(2 ^ (bits - 1)) else 0))
+    | "MAX" => some (.Num (some i) (2 ^ (if signed_ty i then bits - 1 else bits) - 1))
+    | "MIN" => some (.Num (some i) (if signed_ty i then -(2 ^ (bits - 1)) else 0))
     | "BITS" => some (.Num (some .U32) bits)
     | _ => none
   | _ => none
@@ -285,14 +268,14 @@ def const_value : Nat → Genv → PathId → List (SymId × ConstVal) → Optio
       | .EUnOp .OpNeg a => match a.kind with
         | .ELit (.LInt n i) => do
           let i := i.orElse fun _ => want
-          if i.all signed_int_ty then typed_value i (.Num none (-n)) else throw CONST_UNSUPPORTED
+          if i.all signed_ty then typed_value i (.Num none (-n)) else throw CONST_UNSUPPORTED
         | _ => do
           let (i, n) ← number want a
-          if i.all signed_int_ty then const_binary want .OpSub (.Num i 0) (.Num i n) else throw CONST_UNSUPPORTED
+          if i.all signed_ty then const_binary want .OpSub (.Num i 0) (.Num i n) else throw CONST_UNSUPPORTED
       | .EUnOp .OpNot a => do
         match ← sub want a with
         | .Truth b => return .Truth (!b)
-        | .Num i n => return .Num i (wrap_int ((i.orElse fun _ => want).getD .I32) (-1 - n))
+        | .Num i n => return .Num i (cast_int ((i.orElse fun _ => want).getD .I32) (-1 - n))
       | .EBinOp op a b => do
         let compares := [.OpEq, .OpNe, .OpLt, .OpLe, .OpGt, .OpGe].contains op
         let x ← sub (if compares then none else want) a
@@ -313,7 +296,7 @@ def const_value : Nat → Genv → PathId → List (SymId × ConstVal) → Optio
             match ← sub none a with
             | .Num j n => pure (j, n)
             | .Truth b => pure (some .U8, if b then 1 else 0)
-        if j.isNone then typed_value (some i) (.Num none n) else return .Num (some i) (wrap_int i n)
+        if j.isNone then typed_value (some i) (.Num none n) else return .Num (some i) (cast_int i n)
       | .EIf c a (some b) => do
         match ← sub none c with
         | .Truth true => sub want (.mk (.EBlock a) none)

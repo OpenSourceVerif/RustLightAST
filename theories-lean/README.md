@@ -6,37 +6,79 @@
 
 ## 流程
 
-| 阶段 | 做什么 | 拒绝时的输出 |
+```
+Rust 源码
+  → 解析                        得到语法树
+  → 建环境                      函数表、类型表、常量表，加上标准库
+  → 从入口函数开始，逐个函数实例循环：
+        名字解析 → 类型检查 → 找出它用到的其他函数实例 ↺
+  → Program                     所有用到的函数实例，函数体仍是同一种语法树
+  → 借用检查
+  → 求值器 ⇄ 内存模型
+  → 返回值 / panic / ub
+```
+
+每一步不接受程序时的输出：
+
+| 阶段 | 做什么 | 输出 |
 | --- | --- | --- |
 | `parse` | 源码变成语法树 | `* refused (parse)`，整个文件都不能运行 |
 | `resolve` | 名字换成完整路径，局部变量编号 | `refused (resolve in 函数): 原因` |
 | `type` | 推断类型，写出隐式的转换、再借用和方法的接收者；检查 `unsafe` | `refused (type in 函数): E0308 ...` |
-| `instance` | 从入口函数开始，收集要用到的函数实例、常量、静态变量和 `Drop` 实现 | `refused (instance ...)` |
+| `instance` | 收集要用到的函数实例、常量、静态变量和 `Drop` 实现 | `refused (instance ...)` |
 | `borrow` | 逐个实例检查初始化、移动、可变性和借用 | `refused (borrow in 函数): E0499 ...` |
 | 运行 | 带 fuel 的求值器 | 返回值、`panic 原因`、`ub 种类`、`stuck`、`out of fuel` |
 
-前五步都在运行之前，相当于 rustc 的编译期；最后一步相当于 Miri。
+前五步都在运行之前，相当于 rustc 的编译期；最后一步相当于 Miri。没有用到的函数不检查。
 
 ## 目录
 
+按依赖的顺序排列，后面的文件夹只用到前面的，所以也可以按这个顺序读。每个文件的开头说明它做什么、和 Isabelle 有什么不同。
+
 | 位置 | 内容 | 对应的 Isabelle 理论 |
 | --- | --- | --- |
-| `RustLight/Surface/` | 语法树、标准库里已知的类型和函数的列表 | `theories/base`、`theories/syntax` |
-| `RustLight/Frontend/` | 词法分析、解析、打印 | `theories/frontend` |
-| `RustLight/Elab/` | 名字解析、类型推断、实例检查 | `theories/elab` |
-| `RustLight/Elab/Library.lean`、`Prelude.lean` | 标准库函数的签名；用 Rust 写的部分标准库 | 无 |
-| `RustLight/Borrow/` | 借用检查 | 无 |
-| `RustLight/Semantics/Values.lean`、`Events.lean` | 值、运行结果、整数运算 | `RL_Values`、`RL_Events` |
-| `RustLight/Semantics/Memory.lean` | 内存、读写、clone、drop、作用域结束 | `RL_Store`、`RL_Cleanup` |
-| `RustLight/Semantics/Store.lean`、`Layout.lean`、`Bytes.lean` | 存储的状态；类型的布局；字节、偏移和数值地址 | `RL_Store` 的状态部分 |
-| `RustLight/Semantics/Lengths.lean`、`Passing.lean` | 用类型的大小算数组长度；通过转换过的函数指针调用时，参数能不能这样传 | 无 |
-| `RustLight/Semantics/Borrows.lean` | 别名规则（Tree Borrows） | 无 |
-| `RustLight/Semantics/Pattern.lean`、`Capture.lean` | 按类型读写和取引用，模式，闭包的捕获 | `RL_Semantics`、`RL_Execute` 的前半 |
-| `RustLight/Semantics/Program.lean` | 收集函数实例 | `RL_Execute.prepare_call` |
-| `RustLight/Semantics/Builtin.lean` | 标准库函数的行为 | 无 |
-| `RustLight/Semantics/Execute.lean`、`Run.lean` | 求值器、从源码到结果 | `RL_Execute`、`RL_Semantics` |
-| `RustLight/Proofs/` | 内存的性质，见下 | `RL_Stack_Props`、`RL_Cleanup_Props` 的一部分 |
-| `Main.lean` | 命令行程序 `rustlight` | `Rust_Import` |
+| **`Syntax/`** | **唯一的语法树** | `theories/base`、`theories/syntax` |
+| `IntTy`、`Ident`、`Builtins` | 整数类型；名字和符号表；语义直接认识的标准库类型和函数 | `RL_Types`、`RL_Ident` |
+| `AST` | 类型、模式、表达式、语句、项 | `RL_Ops`、`RL_Types`、`RL_Syntax` |
+| `Traversal` | 遍历和改写语法树的工具 | `RL_Syntax_Util` |
+| **`Frontend/`** | **源码到语法树** | `theories/frontend` |
+| `Lexer`、`ParseTypes`、`ParseItems`、`ParseExpr`、`Attributes`、`Parser` | 词法分析和解析 | 同名的理论 |
+| `ExprPrecedence`、`Printer` | 运算符的优先级；语法树变回源码 | 同名的理论 |
+| **`Library/`** | **标准库** | 无 |
+| `Signatures` | 语义直接认识的函数的签名 | 无 |
+| `Prelude`、`rust/*.rs` | 用 Rust 写的部分，每个 `.rs` 文件是一个模块；`rust/templates/` 是整数和原子类型的模板 | 无 |
+| `Derive` | `derive` 生成的实现 | 无 |
+| **`Elab/`** | **名字解析和类型检查** | `theories/elab` |
+| `Blocks`、`Env` | 块里的项；环境里的表和路径的查找 | `RL_Env` |
+| `Constants`、`Discriminants` | 运行前就要知道的值：数组长度、枚举的编号 | 无 |
+| `Resolve` | 名字解析 | `RL_Resolve` |
+| `Types`、`Unify`、`Infer` | 不需要推断的类型规则；类型变量和合一；基本表达式的推断 | `RL_Typing` |
+| `Instances` | 泛型函数和 trait 的实现 | `RL_Instances` |
+| `Coerce`、`Methods`、`Capture` | 隐式转换；方法的查找；闭包捕获什么 | 无；`Capture` 对应 `RL_Execute` 的一部分 |
+| `InferInstance`、`Declarations`、`Unsafe`、`CheckInstance` | 其余表达式的推断；声明和 `unsafe` 的检查；检查一个函数实例 | `RL_Check_Instance` |
+| **`Memory/`** | **内存模型** | `theories/semantics` |
+| `Values`、`Outcome` | 指针和值；一次求值怎样结束 | `RL_Values`、`RL_Events` |
+| `Layout` | 类型的大小、对齐、字段的偏移 | 无 |
+| `TreeBorrows` | 别名规则 | 无 |
+| `Store` | 内存的状态 | `RL_Store` 的状态部分 |
+| `Encode`、`Bytes` | 值和字节互相转换；路径、偏移和数值地址互相换算 | 无 |
+| `Access`、`Cleanup` | 分配、读、写、移动、取引用；clone、drop、作用域结束 | `RL_Store`、`RL_Cleanup` |
+| **`Program/`** | **要运行的程序** | |
+| `Lengths`、`Collect` | 用类型的大小算数组长度；收集函数实例 | `RL_Execute.prepare_call` |
+| `Places` | 借用检查和求值器共用的判断：哪些表达式是位置，哪些借用指向常量 | `RL_Execute` 的一部分 |
+| **`BorrowCheck/`** | **借用检查** | 无 |
+| `Types`、`Signature` | 带区域的类型和函数签名 | 无 |
+| `Graph`、`Build`、`Lower` | 控制流图；造图的工具；从表达式到图 | 无 |
+| `Moves`、`Loans`、`Packed`、`Check` | 初始化、移动和可变性；借用；`repr(packed)`；合起来 | 无 |
+| **`Eval/`** | **求值器** | `theories/semantics` |
+| `Operators`、`Pattern` | 运算；按类型读写、取引用和匹配模式 | `RL_Events`、`RL_Semantics` |
+| `Builtin`、`Passing` | 标准库函数的行为；通过转换过的函数指针调用时，参数能不能这样传 | 无 |
+| `Execute` | 表达式、语句和函数调用 | `RL_Execute`、`RL_Semantics` |
+| **`Run`** | 从源码到结果，把上面的步骤连起来 | |
+| **`WholeCrate/`** | **一次检查整个 crate**，只支持没有泛型的部分。运行程序不用它，只用来和 Isabelle 的用例比较 | `RL_Surface`，`RL_Resolve` 和 `RL_Typing` 的最后部分 |
+| **`Proofs/`** | **证明**，见[已证明的性质](#已证明的性质) | `RL_Stack_Props`、`RL_Cleanup_Props` 的一部分 |
+
+命令行程序 `rustlight` 在 `Main.lean`，对应 `Rust_Import`。
 
 ## 编译和运行
 
@@ -82,7 +124,7 @@ lake build
 
 ### 字节：需要时才算出来
 
-程序按另一种类型看内存时，才从树算出字节，用完就丢掉。这一层在 `Layout.lean` 和 `Bytes.lean`：
+程序按另一种类型看内存时，才从树算出字节，用完就丢掉。这一层在 `Memory/` 的 `Layout.lean`、`Encode.lean` 和 `Bytes.lean`：
 
 | 定义 | 作用 |
 | --- | --- |
@@ -108,7 +150,7 @@ lake build
 
 ### 别名规则
 
-单独的一层，照 Miri 1.94 的 Tree Borrows，在 `Borrows.lean`。每个存储记着从它借出的引用，每个引用对值的每一部分有一个权限；一次访问会改变其他引用的权限，不允许的访问是 `ub alias`。Miri 对每个字节记权限，这里对路径记，只有拆开一个数或指针时才细到字节，判断的结果相同。写字节让枚举换了变体时，每个字节的权限不变，只是换到新变体的路径上。
+单独的一层，照 Miri 1.94 的 Tree Borrows，在 `Memory/TreeBorrows.lean`。每个存储记着从它借出的引用，每个引用对值的每一部分有一个权限；一次访问会改变其他引用的权限，不允许的访问是 `ub alias`。Miri 对每个字节记权限，这里对路径记，只有拆开一个数或指针时才细到字节，判断的结果相同。写字节让枚举换了变体时，每个字节的权限不变，只是换到新变体的路径上。
 
 共享引用后面只有 `Cell` 一类类型的内容可以写，旁边的字段和填充不能写。没有字节的访问不检查别名规则。
 
@@ -118,9 +160,9 @@ lake build
 
 ### 闭包和函数指针
 
-闭包捕获的是位置，不是整个变量，规则和 rustc 1.94 相同：按字段分开，经过引用和 `Box` 时捕获后面的内容，`move` 闭包停在第一次解引用，有 `Drop` 实现的类型不拆开。所以闭包的大小、析构的顺序、借用冲突都和 rustc 一致，闭包也可以按字节复制（`Capture.lean`）。
+闭包捕获的是位置，不是整个变量，规则和 rustc 1.94 相同：按字段分开，经过引用和 `Box` 时捕获后面的内容，`move` 闭包停在第一次解引用，有 `Drop` 实现的类型不拆开。所以闭包的大小、析构的顺序、借用冲突都和 rustc 一致，闭包也可以按字节复制（`Elab/Capture.lean`）。
 
-函数指针只要不是空就是合法的值，可以存放和复制；转换和调用时才检查它是不是指向函数。通过转换过类型的函数指针调用时，每个参数和返回值必须以相同的方式传递（`Passing.lean`），否则是 `ub other`。
+函数指针只要不是空就是合法的值，可以存放和复制；转换和调用时才检查它是不是指向函数。通过转换过类型的函数指针调用时，每个参数和返回值必须以相同的方式传递（`Eval/Passing.lean`），否则是 `ub other`。
 
 ### 支持的 unsafe Rust
 
@@ -137,7 +179,7 @@ lake build
 | 原子类型 | `AtomicUsize` 一类、`AtomicBool`、`AtomicPtr`。只有一个线程，所以就是普通的读写 |
 | 函数指针 | `fn`、`unsafe fn`、`extern "C" fn`，和裸指针、整数互相转换，转换成参数类型不同的函数指针 |
 | 类型擦除 | `*mut ()` 加上知道类型的函数，`*mut dyn Fn(..)`，按字节保存任意类型的值和闭包 |
-| 标准库的容器 | `Vec` 的 `drain`、`retain`、`extract_if`、`split_off`、`into_iter`，切片的 `chunks`、`windows`、`rotate_left`、`get_disjoint_mut`，`String` 和 `str` 的方法，数组的 `map`、`from_fn` 等，都照标准库用裸指针写在 `Prelude.lean`，和用户的代码一样检查 |
+| 标准库的容器 | `Vec` 的 `drain`、`retain`、`extract_if`、`split_off`、`into_iter`，切片的 `chunks`、`windows`、`rotate_left`、`get_disjoint_mut`，`String` 和 `str` 的方法，数组的 `map`、`from_fn` 等，都照标准库用裸指针写在 `Library/rust/`，和用户的代码一样检查 |
 | 静态内存 | `static mut`，取它的裸指针 |
 
 测试里有用这些写成的 `Vec`、`Rc`、`Cell`、双向链表、小数组优化的向量、哈希表、对象池、间隙缓冲区、类型擦除的回调等。

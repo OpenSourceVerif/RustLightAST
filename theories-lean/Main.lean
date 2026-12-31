@@ -1,4 +1,4 @@
-import RustLight.Semantics.Run
+import RustLight.Run
 
 /-!
     rustlight [--no-borrow-check] FILE.rs|DIRECTORY [FUNCTION...]

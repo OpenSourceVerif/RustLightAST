@@ -54,7 +54,7 @@ def substs_ty (theta : TyContext) : List Ty → List Ty
 
 end
 
-/-- A function of `Elab/Library.lean`. -/
+/-- A function of `Library/Signatures.lean`. -/
 def library_target (g : LibFn) (own : List Ty) (owner : Option Ty := none) : Infer Target := do
   let name := "::".intercalate g.path
   -- `p.cast::<U>()` names the second parameter only.

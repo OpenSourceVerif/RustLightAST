@@ -1,4 +1,4 @@
-import RustLight.Elab.Typing
+import RustLight.Elab.Infer
 
 /-!
 # Discriminants

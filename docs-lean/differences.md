@@ -2,7 +2,7 @@
 
 供讨论用。Lean 版本在 `theories-lean/`，测试在 `tests-lean/`；Isabelle 版本指 `theories/` 里的 frontend、elab 和 semantics。
 
-两边的结构现在相同：一棵语法树，检查之后直接在上面求值。Lean 原来还有第二棵树（core AST）和翻译到它的一层，已经去掉。
+两边的结构相同：一棵语法树，检查之后直接在上面求值。
 
 第 1 部分是需要决定的，其余各部分是说明。编号固定，讨论时可以直接引用；A3、A6、A7、B1、B2、B3、B4、B7、B8、B9 在 Lean 里已经解决，保留编号，说明是怎么解决的。
 
@@ -81,7 +81,7 @@ match b { .. }         // rustc 接受：g 只借用了 b
 
 Isabelle 的 `capture_uses`（`RL_Execute.thy:54`）没有单独处理 `match`，`b` 作为不可复制的变量被当成移走，之后再用 `b` 会卡住。Lean 看模式绑定了什么：没有按值绑定就只借用。
 
-捕获的范围也不同。Isabelle 的 `capture_paths` 按字段分开，但不经过解引用：用到 `(*r).x` 就捕获整个 `r`。Lean 照 rustc 1.94 的规则（`Semantics/Capture.lean`），引用和 `Box` 后面的位置也分开捕获，`move` 闭包停在第一次解引用，有 `Drop` 实现的类型不拆开。没有别名检查时两种做法结果相同，但闭包的大小和析构的时间可能不同。
+捕获的范围也不同。Isabelle 的 `capture_paths` 按字段分开，但不经过解引用：用到 `(*r).x` 就捕获整个 `r`。Lean 照 rustc 1.94 的规则（`Elab/Capture.lean`），引用和 `Box` 后面的位置也分开捕获，`move` 闭包停在第一次解引用，有 `Drop` 实现的类型不拆开。没有别名检查时两种做法结果相同，但闭包的大小和析构的时间可能不同。
 
 另外，写入 `*r`（`r: &mut i32`）时，Isabelle 对 `r` 记的是共享捕获，Lean 记的是可变捕获。没有别名检查时结果相同；Lean 有别名检查，要求这样记。
 
@@ -140,14 +140,14 @@ rustc 把 `add(r)` 当作 `add(&mut *r)`。Lean 的检查器在需要 `&mut T` �
 
 ### 2.2 前端和检查器
 
-`RustLight/Surface`、`Frontend`、`Elab` 逐个定义对应 `theories/syntax`、`theories/frontend` 和 `theories/elab`。除了第 3 部分的新特性，只有这些不同：
+`RustLight/Syntax`、`Frontend`、`Elab`、`WholeCrate` 逐个定义对应 `theories/syntax`、`theories/frontend` 和 `theories/elab`。除了第 3 部分的新特性，只有这些不同：
 
 1. **失败时有说明。** Isabelle 返回 `None`；Lean 的名字解析和类型检查返回一句原因。
 2. **编号。** Isabelle 用 64 位字；Lean 用自然数。
 3. **记号的拼写**存成 Lean 的 `String`；注释的文字不保留。
 4. **fuel** 用自己写的大小函数计算，不用 Isabelle 自动生成的 `size`。
-5. **`certify_surface`** 是返回布尔值的测试，不是定理。
-6. **没有移植**的证明和工具：解析和打印的往返定理、`elaborate_sound`、类型规则的归纳定义、`RL_Elab_Print`、`Rust_Import` 命令。读入目录的规则和 `Rust_Import` 相同，由命令行程序 `rustlight` 实现。
+5. **`certify_surface`** 是返回布尔值的测试（`same_source`），不是定理。
+6. **没有移植**的证明和工具：解析和打印的往返定理、`elaborate_sound`、类型规则的归纳定义、`RL_Elab_Print`、`Rust_Import` 命令、`select_entries`（由 `Program/Collect.lean` 收集函数实例代替）。读入目录的规则和 `Rust_Import` 相同，由命令行程序 `rustlight` 实现。
 
 检查方法：解析和打印与导出的 Isabelle 版本比较过 34,070 个输入，没有差别。类型检查和名字解析用 `experiments/elab_diff_test` 的 94 + 45 个用例，判断全部相同。
 
@@ -163,22 +163,22 @@ Isabelle 没有这些。语法树里新增的构造子都标了 *Lean only*。
 4. **未初始化的内存**：`MaybeUninit`、`alloc`，用原有的 `VHole` 表示，可以按字段或按字节逐个写入。值移走以后的位置也一样，但写进去的值不属于原来的变量，不会被 drop。
 5. **`Drop`**：先调用用户的实现，再按顺序 drop 各个部分；panic 时继续清理。
 6. **标准库的类型**：`Cell`、`UnsafeCell`、`RefCell`（运行时的借用计数；`Ref` 和 `RefMut` 可以只指向其中一部分）、`OnceCell`、`ManuallyDrop`、`NonNull`、`Weak`、`Vec`。
-7. **别名规则**：Tree Borrows，是单独的一层（`Borrows.lean`），可以关掉。引用和 `Box` 每次移动都换标签，作为参数时受保护，和 Miri 相同。给 Isabelle 加上时，要给指针加标签，内存里加一张表，每次访问前查表。
-8. **布局**（`Layout.lean`）：大小、对齐、字段的偏移、枚举的标记和 niche，和 rustc 1.94 的 64 位目标相同。`size_of`、`offset_of!`、`Layout` 由它得出。
-9. **字节**（`Bytes.lean`）：内存里仍然存树。程序换一种类型看内存时，才从树算出字节，读完或写完就变回树。`transmute`、换类型读写、`union`、按字节复制都用它。值以外的字节另记在一张表里（`Mem.padding`）。
+7. **别名规则**：Tree Borrows，是单独的一层（`Memory/TreeBorrows.lean`），可以关掉。引用和 `Box` 每次移动都换标签，作为参数时受保护，和 Miri 相同。给 Isabelle 加上时，要给指针加标签，内存里加一张表，每次访问前查表。
+8. **布局**（`Memory/Layout.lean`）：大小、对齐、字段的偏移、枚举的标记和 niche，和 rustc 1.94 的 64 位目标相同。`size_of`、`offset_of!`、`Layout` 由它得出。
+9. **字节**（`Memory/Encode.lean`、`Memory/Bytes.lean`）：内存里仍然存树。程序换一种类型看内存时，才从树算出字节，读完或写完就变回树。`transmute`、换类型读写、`union`、按字节复制都用它。值以外的字节另记在一张表里（`Mem.padding`）。
 10. **数值地址**：指针转成整数时，存储才得到地址。从整数转回来的指针可以用任何一个公开过的标签，由它得到的引用也一样，和 Miri 相同。
 11. **原子类型**：`std::sync::atomic`。只有一个线程，原子操作就是普通的读写。
 12. **对齐**：地址没有对齐的访问和引用是 `ub align`；`alloc` 和 `dealloc` 检查大小和对齐。
-13. **函数指针**：值可以是任何非空的地址，转换和调用时才检查是不是函数。通过转换过类型的函数指针调用时，按 Rust 的 ABI 规则检查参数和返回值能不能这样传（`Semantics/Passing.lean`）。
+13. **函数指针**：值可以是任何非空的地址，转换和调用时才检查是不是函数。通过转换过类型的函数指针调用时，按 Rust 的 ABI 规则检查参数和返回值能不能这样传（`Eval/Passing.lean`）。
 14. **标准库函数的前提**：例如 `from_raw_parts` 的长度、`copy_nonoverlapping` 不重叠、`unreachable_unchecked`，不满足时是 `ub other`。
 
-Isabelle 如果要支持 unsafe Rust，可以按同样的办法做：树和原有的证明不动，在旁边加布局、`encode`、`decode` 和“路径与偏移互相换算”这几个函数。第 8 到 10 条在 Lean 里约 1,350 行。
+Isabelle 如果要支持 unsafe Rust，可以按同样的办法做：树和原有的证明不动，在旁边加布局、`encode`、`decode` 和“路径与偏移互相换算”这几个函数。第 8 到 10 条在 Lean 里约 1,450 行。
 
 ### 3.2 前端
 
 1. **`unsafe`**：块、函数、`unsafe trait` 和 `unsafe impl`（E0199、E0200）；需要 `unsafe` 的操作写在外面时报 E0133。
 2. **方法**：`self`、`&self`、`&mut self`，固有实现、trait 的实现、默认方法。检查之后是普通的函数调用，接收者写成第一个参数。
-3. **标准库**：一部分是解释器知道的函数（`Elab/Library.lean` 里的签名），其余用 Rust 写成（`Elab/Prelude.lean`），例如 `Option`、`Result`、`Vec::push`，和用户的代码一样检查和运行。
+3. **标准库**：一部分是解释器知道的函数（`Library/Signatures.lean` 里的签名），其余用 Rust 写成（`Library/rust/`），例如 `Option`、`Result`、`Vec::push`，和用户的代码一样检查和运行。
 4. **循环和跳转**：`for`（范围、数组、切片、`Vec`）、`while let`、`let else`、标签、`break` 带值。
 5. **数组、切片、结构体**：`[v; N]`、范围作下标、切片模式、`..e` 更新、解构赋值。
 6. **`char`、`String`、`str`**：创建、长度、取字节、切片、追加、复制。
@@ -192,13 +192,13 @@ Isabelle 如果要支持 unsafe Rust，可以按同样的办法做：树和原�
 14. **宏**：`addr_of!`、`addr_of_mut!`、`offset_of!`，标准库的宏也可以写路径。
 15. **函数体里的项**：结构体、枚举、`union`、实现、trait、`type`、`use`、常量、静态变量和模块。`Elab/Blocks.lean` 把一个块的项移到一个没有名字的模块里，查找名字时先看块，再看外面，和 rustc 相同。
 16. **模式里的 `ref`、`ref mut`**：和默认绑定模式得到的引用走同一条路。`let` 的值是临时量时，它活到块的末尾。在隐式穿过引用的模式里写 `ref`、`mut`、`&` 是错误（edition 2024）。
-17. **`Iterator`**：切片的 `Iter` 和 `IterMut`、`vec::IntoIter`、整数和 `char` 的范围，以及用户写的 `impl Iterator`（和 `impl DoubleEndedIterator`）。和 `Deref` 一样，`next` 当作类型自己的函数；`type Item` 只用来替换签名里的 `Self::Item`，没有一般的关联类型。由 trait 提供的方法写在 `Elab/Prelude.lean` 的 `Iterator` 里：`fold`、`sum`、`product`、`count`、`for_each`、`enumerate`、`rev`、`map`、`filter`、`filter_map`、`copied`、`cloned`、`collect`（只收集成 `Vec`）、`last`、`nth`、`all`、`any`、`position`、`find`、`find_map`、`by_ref`。对 `&mut I` 按值调用的（例如 `it.by_ref().map(f)`），接收者先变成 `iter::ByMut`，Rust 里没有这个类型。其他的会被拒绝，按值对 `Box<I>` 或 `&mut &mut I` 调用的，和写在程序里的 `Rev<I>`、`Map<I, F>` 等类型也会被拒绝。`v.into_iter().map(f).collect()` 总是分配新的 `Vec`，rustc 可能重用 `v` 的内存，所以 `capacity()` 和地址可以不同。
-18. **数组长度**：`[u8; size_of::<S>()]`、`[u8; N * 2]`、`const N: usize = size_of::<S>();`、常量参数 `{ N + 1 }`。`Elab/Constants.lean` 在运行前算出整数和真值：运算、`if`、类型转换、简单的 `const fn`、数组常量的 `len()`、`size_of` 和 `align_of`；`Semantics/Lengths.lean` 提供类型的大小，大小依赖自己时报 E0391。枚举的判别值用同一段代码计算。
+17. **`Iterator`**：切片的 `Iter` 和 `IterMut`、`vec::IntoIter`、整数和 `char` 的范围，以及用户写的 `impl Iterator`（和 `impl DoubleEndedIterator`）。和 `Deref` 一样，`next` 当作类型自己的函数；`type Item` 只用来替换签名里的 `Self::Item`，没有一般的关联类型。由 trait 提供的方法写在 `Library/rust/iter.rs` 的 `Iterator` 里：`fold`、`sum`、`product`、`count`、`for_each`、`enumerate`、`rev`、`map`、`filter`、`filter_map`、`copied`、`cloned`、`collect`（只收集成 `Vec`）、`last`、`nth`、`all`、`any`、`position`、`find`、`find_map`、`by_ref`。对 `&mut I` 按值调用的（例如 `it.by_ref().map(f)`），接收者先变成 `iter::ByMut`，Rust 里没有这个类型。其他的会被拒绝，按值对 `Box<I>` 或 `&mut &mut I` 调用的，和写在程序里的 `Rev<I>`、`Map<I, F>` 等类型也会被拒绝。`v.into_iter().map(f).collect()` 总是分配新的 `Vec`，rustc 可能重用 `v` 的内存，所以 `capacity()` 和地址可以不同。
+18. **数组长度**：`[u8; size_of::<S>()]`、`[u8; N * 2]`、`const N: usize = size_of::<S>();`、常量参数 `{ N + 1 }`。`Elab/Constants.lean` 在运行前算出整数和真值：运算、`if`、类型转换、简单的 `const fn`、数组常量的 `len()`、`size_of` 和 `align_of`；`Program/Lengths.lean` 提供类型的大小，大小依赖自己时报 E0391。枚举的判别值用同一段代码计算。
 19. **范围**：`a..b`、`a..=b`、`a..`、`..b`、`..=b`、`..` 是 `std::ops` 里结构体的值。它们可以作切片的 `get`、`get_mut`、`get_unchecked`、`get_unchecked_mut`、`copy_within` 的参数；变量里的范围可以作下标，例如 `&s[r]`，只有 `RangeInclusive` 的变量不行。
 
 20. **`dyn FnMut` 和 `dyn FnOnce`**：和 `dyn Fn` 一样是 `TyDynFn`，第一个参数 `TyCalls` 说明怎样调用；可以带 `+ 'a`、`+ Send`、`+ Sync`。闭包、函数和 `dyn Fn` 在 `Box`、`Rc`、引用和裸指针后面可以转换成它们。按值调用（`FnOnce`）时，捕获的变量在调用结束时析构。
 21. **`?Sized`**：函数、结构体、实现、`where` 和 `impl` 类型的参数上都可以写（`Bound.BMaybeSized`）。没有它的类型参数，以及 `Vec<T>`、数组、元组等里面，不能用没有大小的类型（E0277）。
-22. **`From` 和 `into`**：标准库里 `T::from(x)` 和 `x.into()` 的实现写成 `Elab/Prelude.lean` 的 `convert` 模块里的函数，按两边的类型选出唯一的一个：`Rc`、`Box`、`Vec`、`String` 之间，整数、`bool` 和 `char`，`Option`、`Cell`、`RefCell`、`NonNull`、`Pin`。用户不能写 `impl From<A> for B`。
+22. **`From` 和 `into`**：标准库里 `T::from(x)` 和 `x.into()` 的实现写成 `Library/rust/convert.rs` 里的函数，按两边的类型选出唯一的一个：`Rc`、`Box`、`Vec`、`String` 之间，整数、`bool` 和 `char`，`Option`、`Cell`、`RefCell`、`NonNull`、`Pin`。用户不能写 `impl From<A> for B`。
 23. **`Pin`**：结构体，`*p` 是 `Deref::deref(&p)`。只有目标是 `Unpin` 时才能写；含有 `PhantomPinned` 的类型不是 `Unpin`，除非有 `impl Unpin`。
 24. **`std::sync::Arc`**：只有一个线程，所以 `Arc` 和它的 `Weak` 就是 `Rc` 和 `rc::Weak`。
 25. **`Cell<[T]>`**：指向它的指针和指向 `[Cell<T>]` 的相同，所以 `as_slice_of_cells` 不改变指针。
@@ -206,7 +206,7 @@ Isabelle 如果要支持 unsafe Rust，可以按同样的办法做：树和原�
 27. **闭包的类型**：每个闭包表达式和每个函数有自己的类型，写成 `TyDynFn` 的第一个参数 `TyCode`：闭包是它的编号和外面函数的类型参数，函数是它的路径。两个闭包的类型不同（E0308）；放进数组或 `if`、`match` 的分支时，没有捕获的闭包和函数转换成函数指针。`Genv.codes` 记下每个闭包捕获的位置、方式和类型，所以 `size_of::<F>()`、`needs_drop::<F>()`、按字节复制闭包和约束 `F: Copy` 都和 rustc 相同；函数的大小是 0。没有 `TyCode` 的 `TyDynFn` 是 `dyn Fn`。
 28. **`?`**：用于 `Option` 和 `Result`，变成 `match` 和 `return`；`Result` 的错误按第 22 项的 `From` 转换。
 29. **数组的方法**：`array::from_fn`、`map`、`each_ref`、`each_mut`，中途 panic 时已经得到的元素会被 drop。
-30. **比较**：`==`、`!=` 用于元组、数组、切片、`Vec`、字符串、`Option`、`Box` 等和有 `PartialEq` 的类型，两边的类型可以不同的情况和 rustc 一样（例如 `Vec<T>` 和 `[T; N]`）。`derive(PartialEq, Eq, PartialOrd, Ord, Default)` 在 `Elab/Derive.lean` 里写成普通的 `impl`；标准库类型的实现在 `Elab/Prelude.lean` 的 `cmp` 模块里。所以比较就是函数调用，语义和借用检查都没有为它加规则。整数、`bool`、`char` 的切片整个读完才比较，和 `memcmp` 一样。
+30. **比较**：`==`、`!=` 用于元组、数组、切片、`Vec`、字符串、`Option`、`Box` 等和有 `PartialEq` 的类型，两边的类型可以不同的情况和 rustc 一样（例如 `Vec<T>` 和 `[T; N]`）。`derive(PartialEq, Eq, PartialOrd, Ord, Default)` 在 `Library/Derive.lean` 里写成普通的 `impl`；标准库类型的实现在 `Library/rust/cmp.rs` 和 `Library/Prelude.lean` 里。所以比较就是函数调用，语义和借用检查都没有为它加规则。整数、`bool`、`char` 的切片整个读完才比较，和 `memcmp` 一样。
 31. **关联常量**：trait 和类型的 `const N: T = e;`（trait 里可以没有值，或者给默认值）是没有参数的函数，`FnSig.is_value` 标记它；`T::N`、`Self::N`、`S::<U>::N`、`<T as Tr>::N` 是对它的调用，每次使用重新求值。求值时临时变量和 `const` 条目里的一样一直存在；`&T::N` 在 rustc 提升它的情况下是 `'static`。没有类型参数的类型的关联常量可以用在数组长度里。同时 `<T as Tr>::f` 不带调用时可以作为值（`ETraitPath`）。
 32. **排序和查找**：`sort`、`sort_by`、`sort_by_key`、`sort_unstable` 等是归并排序，不超过 20 个元素时和 rustc 一样是插入排序；中途 panic 时每个元素仍然只有一份。对全序，结果和 rustc 相同，但有两点可以不同：超过 20 个元素时比较的次数和顺序；`sort_unstable` 对超过 20 个元素里相等而又可以区分的，排出的先后。`binary_search` 等和 rustc 的算法相同，所以有几个相等的元素时找到的是同一个。
 33. **`try_into`、`try_from`**：整数之间、切片到数组和数组的引用、`Vec` 到数组、`Box<[T]>` 到 `Box<[T; N]>`。目标类型要由上下文给出（类型标注、参数、`unwrap()`、`ok()`、`?` 的结果），使用之后才知道的会被拒绝。
@@ -214,7 +214,7 @@ Isabelle 如果要支持 unsafe Rust，可以按同样的办法做：树和原�
 
 ### 3.3 借用检查
 
-在 `RustLight/Borrow/`，按函数实例检查，方法和 rustc 的 NLL 相同：把函数体变成控制流图，算出初始化和移动、每个引用的生命周期（区域）、每一点上有效的借用。能不能写（E0594、E0596）也在这里判断。原则是宁可漏报也不误报。用随机生成的安全程序和 rustc 比较（`random_borrow.py`，一万多个程序），接受与否和返回值都相同；第一个错误的错误码大约千分之一不同，都是一个函数里有多个错误、先后不一样。已知的漏报列在 `Borrow/Check.lean` 的开头。
+在 `RustLight/BorrowCheck/`，按函数实例检查，方法和 rustc 的 NLL 相同：把函数体变成控制流图，算出初始化和移动、每个引用的生命周期（区域）、每一点上有效的借用。能不能写（E0594、E0596）也在这里判断。原则是宁可漏报也不误报。用随机生成的安全程序和 rustc 比较（`random_borrow.py`，一万多个程序），接受与否和返回值都相同；第一个错误的错误码大约千分之一不同，都是一个函数里有多个错误、先后不一样。已知的漏报列在 `BorrowCheck/Check.lean` 的开头。
 
 它和运行时的检查互相独立。用 `--no-borrow-check` 跳过它，不合法的程序多半会在运行时出错：
 

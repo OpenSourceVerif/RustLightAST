@@ -1,5 +1,5 @@
 import RustLight.Proofs.Memory
-import RustLight.Semantics.Run
+import RustLight.Run
 
 /-!
 # The order of memories

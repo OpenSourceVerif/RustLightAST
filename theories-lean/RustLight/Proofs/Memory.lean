@@ -1,4 +1,4 @@
-import RustLight.Semantics.Memory
+import RustLight.Memory.Cleanup
 
 /-!
 # Properties of memory

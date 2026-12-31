@@ -1,5 +1,4 @@
 import RustLight.Elab.Constants
-import RustLight.Surface.Mono
 
 /-!
 # Name resolution
@@ -722,122 +721,9 @@ termination_by structural fuel
 
 end
 
-/-! ## Items of the monomorphic fragment -/
+/-! ## Functions -/
 
 def resolve_function (ge : Genv) (m : PathId) (f : FnDecl) : Fresh FnDecl :=
   resolve_decl_with (resolve_block (body_fuel (blk_size f.body))) ge m f
-
-def resolve_fields (ge : Genv) (m : PathId) : Fields → Fresh Fields
-  | .FUnit => return .FUnit
-  | .FTuple fs => return .FTuple (← fs.mapM fun (v, t) => return (v, ← resolved_ty ge m t))
-  | .FNamed fs => return .FNamed (← fs.mapM fun (v, n, t) => return (v, n, ← resolved_ty ge m t))
-
-def resolve_leaf (ge : Genv) (m : PathId) : Item → Fresh Item
-  | .IFn f => return .IFn (← resolve_function ge m f)
-  | .IConst v n t e => do
-    let u ← resolved_ty ge m t
-    return .IConst v n u (← resolve_expr (body_fuel (expr_size e)) ge m [] e)
-  | .IEnum a v n g w vs => return .IEnum a v n g w (← vs.mapM fun (s, fs) => return (s, ← resolve_fields ge m fs))
-  | .IStruct a v n g w fs => return .IStruct a v n g w (← resolve_fields ge m fs)
-  | .IAlias v n g w t => return .IAlias v n g w (← resolved_ty ge m t)
-  | .IUse v u => return .IUse v u
-  | .IMod v n none => return .IMod v n none
-  | .IImpl a [] none t [] fs => do
-    let u ← resolved_ty ge m t
-    return .IImpl a [] none u [] (← fs.mapM (resolve_function ge m))
-  | _ => throw "the item is not in the monomorphic fragment"
-
-mutual
-
-def resolve_item (ge : Genv) (m : PathId) : Item → Fresh Item
-  | .IMod v n (some xs) => return .IMod v n (some (← resolve_items ge (m ++ [n]) xs))
-  | .IAttributed attrs x => return .IAttributed attrs (← resolve_item ge m x)
-  | .IModuleLints lints xs => return .IModuleLints lints (← resolve_items ge m xs)
-  | i => resolve_leaf ge m i
-
-def resolve_items (ge : Genv) (m : PathId) : List Item → Fresh (List Item)
-  | [] => return []
-  | i :: is => return (← resolve_item ge m i) :: (← resolve_items ge m is)
-
-end
-
-def resolve_modules (ge : Genv) (c : Crate) : Elab Crate := do
-  if !wf_mono c then throw "the crate is not in the monomorphic fragment"
-  if !distinct ((value_paths ge).map (·.1)) || !distinct (ge.use_table.map (·.1)) then
-    throw "two items have the same name"
-  let (ms, _) ← (c.modules.mapM fun (md : Module) => do
-    let items ← resolve_items ge md.path md.items
-    return ({ md with items := items } : Module)).run 0
-  return { c with modules := ms }
-
-/-- The crate with all its names resolved. -/
-def resolve_crate (ge : Genv) (c : Crate) : Elab Crate := do
-  let c' ← resolve_modules ge c
-  if same_surface c c' then return c' else throw "resolution has changed the source"
-
-/-! ## What a function needs -/
-
-def global_mentions : Expr → List PathId → List PathId
-  | .mk (.EVar (.Global _ p)) _, ps => p :: ps
-  | .mk (.EPath p _) _, ps => p.resolved_path.toList ++ ps
-  | _, ps => ps
-
-def references (e : Expr) (children : List (List PathId)) : List PathId := global_mentions e children.flatten
-
-def resolved_edges : Item → List PathId
-  | .IFn f => (fold_fn_decl references f).flatten
-  | .IConst _ _ _ e => fold_expr references e
-  | _ => []
-
-/-- The functions, constants and constructors that `p` mentions. -/
-def dependencies (ge : Genv) (p : PathId) : Elab (List PathId) :=
-  let decl := match ge.fn_table.lookup p with
-    | some f => some (Item.IFn f)
-    | none => (ge.const_table.lookup p).map fun (t, e) => .IConst .Priv (last_name p) t e
-  match decl with
-  | some i => do
-    if !wf_mono_item i then throw s!"`{show_path ge p}` is not in the monomorphic fragment"
-    let (i, _) ← (resolve_item ge (fn_module ge p) i).run 0
-    return (resolved_edges i).filter (!is_block_path ge ·)
-  | none => if has_key ge.ctor_table p then return [] else throw s!"cannot find `{show_path ge p}`"
-
-def reachable_paths : Nat → Genv → List PathId → List PathId → Elab (List PathId)
-  | _, _, seen, [] => return seen
-  | 0, _, _, _ :: _ => throw "fuel"
-  | k + 1, ge, seen, p :: ps => do
-    let ds ← dependencies ge p
-    let more := ds.eraseDups.filter (!(p :: seen ++ ps).contains ·)
-    reachable_paths k ge (p :: seen) (ps ++ more)
-
-def keep_selected (ps : List PathId) (m : PathId) : Item → Bool
-  | .IFn f => ps.contains (m ++ [function_name f])
-  | .IConst _ n _ _ => ps.contains (m ++ [n])
-  | i => wf_mono_item i
-
-mutual
-
-def select_item (ge : Genv) (ps : List PathId) (m : PathId) : Item → Option Item
-  | .IMod v n (some xs) => some (.IMod v n (some (select_items ge ps (m ++ [n]) xs)))
-  | .IAttributed attrs x => (select_item ge ps m x).map (.IAttributed attrs)
-  | .IModuleLints lints xs => some (.IModuleLints lints (select_items ge ps m xs))
-  | .IImpl a [] none (.TyAdt p []) [] fs => do
-    let owner ← lookup_path ge ge.adt_table m p.written_path
-    let gs := fs.filter fun f => ps.contains (owner ++ [function_name f])
-    if gs.isEmpty then none else some (.IImpl a [] none (.TyAdt p []) [] gs)
-  | i => if keep_selected ps m i then some i else none
-
-def select_items (ge : Genv) (ps : List PathId) (m : PathId) : List Item → List Item
-  | [] => []
-  | i :: is => (select_item ge ps m i).toList ++ select_items ge ps m is
-
-end
-
-/-- The part of the crate that the functions `roots` need. -/
-def select_entries (roots : List PathId) (c : Crate) : Elab Crate := do
-  let ge := build_genv c
-  let fuel := ge.fn_table.length + ge.const_table.length + ge.ctor_table.length
-  if roots.isEmpty || !roots.all (has_key ge.fn_table) then throw "an entry is not a function"
-  let ps ← reachable_paths fuel ge [] roots.eraseDups
-  return { c with modules := c.modules.map fun m => { m with items := select_items ge ps m.path m.items } }
 
 end RustLight

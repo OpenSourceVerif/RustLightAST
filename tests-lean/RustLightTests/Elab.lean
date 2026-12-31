@@ -1,5 +1,5 @@
 import RustLight.Frontend.Parser
-import RustLight.Elab.CheckInstance
+import RustLight.WholeCrate.Check
 
 /-!
 # The verdicts of the resolver and the elaborator

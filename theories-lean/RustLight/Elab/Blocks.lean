@@ -1,4 +1,4 @@
-import RustLight.Surface.Util
+import RustLight.Syntax.Traversal
 
 /-!
 # Items in blocks

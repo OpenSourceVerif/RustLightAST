@@ -250,7 +250,7 @@ def with_lean(source):
 
 
 WORDS = {
-    'parse': '不能解析', 'resolve': '名字找不到', 'type': '类型检查不接受', 'lower': '不能翻译成 core',
+    'parse': '不能解析', 'resolve': '名字找不到', 'type': '类型检查不接受', 'instance': '收集实例时拒绝',
     'stuck': '**运行时卡住**', 'out of fuel': '**步数用完**', 'no outcome': '**没有输出**',
     'differs': '**结果不同**', 'ub': '**误报未定义行为**', 'refused': '**借用检查误拒**',
     'ub not found': '**没有发现未定义行为**', 'other kind': '是未定义行为，但种类不同',

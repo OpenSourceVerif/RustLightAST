@@ -3,7 +3,7 @@ import RustLight.Proofs.Memory
 /-!
 # Values as bytes
 
-What a program sees of a value through a pointer to another type (`Semantics/Bytes.lean`):
+What a program sees of a value through a pointer to another type (`Memory/Encode.lean`, `Memory/Bytes.lean`):
 
 * a number is what its bytes tell, whatever the pointer was that wrote or reads them
   (`read_int_bytes`, `read_bool_bytes`, `decode_encode_int`);

@@ -1,7 +1,6 @@
 import RustLight.Elab.Blocks
-import RustLight.Elab.Library
-import RustLight.Elab.Derive
-import RustLight.Elab.Surface
+import RustLight.Library.Signatures
+import RustLight.Library.Derive
 
 /-!
 # The tables of a crate and the lookup of paths
@@ -47,6 +46,17 @@ def canon_tys : List Ty → List Ty
   | t :: ts => canon_ty t :: canon_tys ts
 
 end
+
+/-- A struct, an enum or a union, by its path and its type arguments. -/
+structure AdtId where
+  path : PathId
+  args : List Ty := []
+  deriving Repr, BEq, Inhabited
+
+/-- The struct, enum or union that a type is. -/
+def adt_of : Ty → Option AdtId
+  | .TyAdt p ts => p.resolved_path.map (⟨·, canon_tys ts⟩)
+  | _ => none
 
 /-- A function: declared, or the method of an implementation. `blocks` are the
 functions of the blocks around a function that is declared in one. The path of
@@ -97,7 +107,7 @@ functions of `impl Deref` and `impl DerefMut`, `iterators` those of `impl Iterat
 `callables` gives for a type with a bound
 like `Fn(A) -> B` the name of the trait, and the type `dyn Fn(A) -> B`; `size_at` is the size
 and the alignment of a type that is written in a module, or why it has none
-(`Semantics/Lengths.lean`); `codes` are the functions and closures of a program that are values, by
+(`Program/Lengths.lean`); `codes` are the functions and closures of a program that are values, by
 the types in a `TyCode`. -/
 structure Genv where
   symbols : Symtab
@@ -254,7 +264,7 @@ def has_key {α} (table : PathTable α) (p : PathId) : Bool := (table.lookup p).
 
 /-! ## The names of the standard library
 
-Lean only: the types and functions of `Elab/Library.lean` and `Elab/Prelude.lean`.
+Lean only: the types and functions of `Library/Signatures.lean` and `Library/Prelude.lean`.
 A name means one of them if the crate has nothing of that name. -/
 
 def std_roots : List String := ["std", "core", "alloc"]
@@ -524,7 +534,7 @@ def lookup_item {α} (ge : Genv) (table : PathTable α) (m p : PathId) : Option 
 def is_container (ge : Genv) (m p : PathId) (k : ContainerKind) : Bool :=
   standard_container ge m p k || std_item ge m p == some (container_names k)
 
-/-- A type of the library that is not an item of `Elab/Prelude.lean`. -/
+/-- A type of the library that is not an item of `Library/Prelude.lean`. -/
 def library_type (names : List String) (ts : List Ty) : Option Ty :=
   let find := fun k => if (library_type_path k).drop 1 == names then some (Ty.TyLib k) else none
   match ts with
@@ -550,7 +560,7 @@ def owner_names : Ty → Option (List String)
   | .TyInt i => (int_types.find? (·.2 == i)).map ([·.1])
   | _ => none
 
-/-- The function `n` of a built-in type in `Elab/Library.lean`. -/
+/-- The function `n` of a built-in type in `Library/Signatures.lean`. -/
 def owner_function (t : Ty) (n : String) : Option LibFn :=
   match t with
   | .TyInt _ => library_function ["int", n]
