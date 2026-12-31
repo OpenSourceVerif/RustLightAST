@@ -327,17 +327,20 @@ theorem use_counters_grows (p : Pointer) : (use_counters p).Grows := by
     obtain ⟨_, rfl⟩ := read_frozen_same h
     exact .trans (.of_eq fun a => by cases a <;> rfl) ((write_counters_grows p).later _)
 
+theorem set_counts_grows (h : Nat) (f : Counts → Counts) : (set_counts h f).Grows :=
+  modify_same fun m a => by cases a <;> rfl
+
+theorem retain_weak_grows (h : Nat) : (retain_weak h).Grows := set_counts_grows _ _
+
 theorem retain_rc_grows (p : Pointer) (weak : Bool) : (retain_rc p weak).Grows := by
-  have more : ∀ h, (modify_mem fun m => { m with rc_extra := h :: m.rc_extra }).Grows := fun h =>
-    modify_same fun m a => by cases a <;> rfl
   unfold retain_rc
   grows
-  all_goals first | exact write_counters_grows _ | exact use_counters_grows _ | exact more _
+  all_goals first | exact write_counters_grows _ | exact use_counters_grows _ | exact set_counts_grows _ _
 
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible first
   | exact write_place_grows _ _ | exact move_place_grows _ | exact follow_grows _
   | exact reborrow_grows _ _ _ _ | exact retain_rc_grows _ _ | exact write_counters_grows _
-  | exact use_counters_grows _)
+  | exact use_counters_grows _ | exact set_counts_grows _ _ | exact retain_weak_grows _)
 
 /-! ## Drop and the end of scopes -/
 
@@ -381,18 +384,11 @@ macro_rules | `(tactic| grows_step) => `(tactic| with_reducible first
   | exact free_cell_grows _ _ | exact free_block_grows _ | apply then_always_grows)
 
 theorem release_weak_grows (h : Nat) (tag : Tag) : (release_weak h tag).Grows := by
-  have weak : (modify_mem fun m => { m with rc_weak := m.rc_weak.erase h }).Grows :=
-    modify_same fun m a => by cases a <;> rfl
-  have dead : (modify_mem fun m => { m with dying := m.dying.erase h }).Grows :=
-    modify_same fun m a => by cases a <;> rfl
-  unfold release_weak
-  grows <;> first | exact weak | exact dead
+  unfold release_weak; grows
 
 theorem release_last_grows (h : Nat) (tag : Tag) {a : Act Unit} (ha : a.Grows) : (release_last h tag a).Grows := by
-  have dying : (modify_mem fun m => { m with dying := h :: m.dying, rc_weak := h :: m.rc_weak }).Grows :=
-    modify_same fun m a => by cases a <;> rfl
   unfold release_last
-  grows <;> first | exact dying | exact ha | exact release_weak_grows _ _
+  grows <;> first | exact ha | exact release_weak_grows _ _
 
 theorem end_guard_grows (m : Mut) (p : Pointer) : (end_guard m p).Grows := by
   unfold end_guard
@@ -404,11 +400,9 @@ theorem drop_at_grows {d : Dropper} (hd : d.Grows) : ∀ k p, (drop_at d k p).Gr
   | 0, _ => emit_grows _
   | k + 1, p => by
     have ih := drop_at_grows hd k
-    have count : ∀ h, (modify_mem fun m => { m with rc_extra := m.rc_extra.erase h }).Grows := fun h =>
-      modify_same fun m a => by cases a <;> rfl
     simp only [drop_at]
     repeat with_reducible first
-      | grows_step | intro _ | exact ih _ | exact count _ | exact release_last_grows _ _ (ih _)
+      | grows_step | intro _ | exact ih _ | exact release_last_grows _ _ (ih _)
       | exact release_weak_grows _ _ | exact end_guard_grows _ _ | exact hd.user _ _ ‹_› _
       | refine hd.lend _ _ fun _ => ?_
 
@@ -533,10 +527,8 @@ theorem clone_at_grows {user : AdtId → Option (Pointer → Act Val)} (hu : ∀
   | 0, _, _ => emit_grows _
   | k + 1, p, v => by
     have ih := clone_at_grows hu k
-    have weak : ∀ h, (modify_mem fun m => { m with rc_weak := h :: m.rc_weak }).Grows := fun h =>
-      modify_same fun m a => by cases a <;> rfl
     simp only [clone_at]
     grows
-    all_goals with_reducible first | exact ih _ _ | exact weak _ | exact copy_cell_grows _ _ _ | exact hu _ _ ‹_› _
+    all_goals with_reducible first | exact ih _ _ | exact copy_cell_grows _ _ _ | exact hu _ _ ‹_› _
 
 end RustLight

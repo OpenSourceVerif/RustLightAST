@@ -3,7 +3,7 @@ import RustLight.Frontend.Lexer
 /-!
 # Types, patterns, generics and signatures
 
-`theories/frontend/Parse_Types.thy`. A reader takes tokens from the front of a
+`theories/frontend/parser/Parse_Types.thy`. A reader takes tokens from the front of a
 list. The recursion is bounded by a fuel computed from the number of tokens.
 
 Lean only: raw pointers, lifetimes as arguments of a type, constants as the
@@ -558,10 +558,14 @@ def read_pattern : Nat → Symtab → List Lexeme → Option Pat
         else if s == "::" then do
           let root ← symbol tab ""
           let rooted := fun (p : PathRef) => source_path (root :: p.written_path)
+          let rooted_ctor := fun p => match p with
+            | .PCtor p ps => some (Pat.PCtor (rooted p) ps)
+            | .PStruct p fs all => some (.PStruct (rooted p) fs all)
+            | _ => none
           match ← parse rest with
-          | .PCtor p ps => some (.PCtor (rooted p) ps)
-          | .PStruct p fs all => some (.PStruct (rooted p) fs all)
-          | _ => none
+          | .PTyped (.TyAdt p us) q => (rooted_ctor q).map (.PTyped (.TyAdt (rooted p) us))
+          | .PAssocUnit p us n => some (.PAssocUnit (rooted p) us n)
+          | q => rooted_ctor q
         else none
       | [t] => (read_lit t).map .PLit
       | _ => match split_plain (ty_sym "@") ts with
@@ -572,11 +576,12 @@ def read_pattern : Nat → Symtab → List Lexeme → Option Pat
           | .PRawIdent n => some (.PAt .Shared (.Raw n) q)
           | .PVar m n => some (.PAt m n q)
           | _ => none
-        | _ => match read_path tab ts with
-          | some (p, []) => some (.PCtor (source_path p) none)
-          | some (p, [Group Round args]) =>
-            ((ty_csv args).mapM parse).map fun ps => .PCtor (source_path p) (some ps)
-          | some (p, [Group Curly args]) =>
+        | _ => do
+          let (p, suffix) ← read_path tab ts
+          let ctor := fun p more => match more with
+          | [] => some (Pat.PCtor (source_path p) none)
+          | [Group Round args] => ((ty_csv args).mapM parse).map fun ps => .PCtor (source_path p) (some ps)
+          | [Group Curly args] =>
             let fields := ty_csv args
             let rest := fields.getLast? == some [ty_sym ".."]
             let field := fun tokens => match read_binding tab tokens with
@@ -588,11 +593,15 @@ def read_pattern : Nat → Symtab → List Lexeme → Option Pat
               else none
             ((if rest then fields.dropLast else fields).mapM field).map fun fs =>
               .PStruct (source_path p) fs rest
-          | some (p, suffix) => do
-            let (us, tail) ← generic_args fuel tab suffix
-            if us.isEmpty || !ty_starts (ty_sym "::") tail then none
-            else (whole (take_name tab) (tail.drop 1)).map (.PAssocUnit (source_path p) us)
-          | none => none
+          | _ => none
+          let (us, tail) ← generic_args fuel tab suffix
+          if us.isEmpty then ctor p suffix
+          else
+            let typed := .PTyped (.TyAdt (source_path p) us)
+            if ty_starts (ty_sym "::") tail then do
+              let (n, more) ← take_name tab (tail.drop 1)
+              if more.isEmpty then some (.PAssocUnit (source_path p) us n) else (ctor (p ++ [n]) more).map typed
+            else (ctor p tail).map typed
 
 /-! ## Generics, `where` and signatures -/
 

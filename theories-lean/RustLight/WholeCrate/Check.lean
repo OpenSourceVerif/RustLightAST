@@ -20,7 +20,7 @@ def inference_fuel : Nat → Inference
   | k + 1 =>
     let prev := inference_fuel k
     let norm := fun ge m t => lift_i (decl_type ge m t) "the type of a `let` is not supported"
-    { infer_node_at := infer_node prev, infer_body_at := infer_body_with norm (fun _ _ _ x => pure x) prev }
+    { norm_at := norm, infer_node_at := infer_node prev, infer_body_at := infer_body_with (fun _ _ _ x => pure x) prev }
 
 def infer_fn (ge : Genv) (m : PathId) (f : FnDecl) : Elab FnDecl :=
   infer_decl_with (inference_fuel (body_fuel (blk_size f.body))) ge m f

@@ -364,7 +364,7 @@ def pat_vars : Pat → List (Name × Mut)
   | .PSlice before rest after => pats_vars before ++ (match rest with
     | some (some x, m) => [(x, m)]
     | _ => []) ++ pats_vars after
-  | .PWild | .PRawIdent _ | .PLit _ | .PCtor _ none | .PAssocUnit _ _ _ | .PRange _ _ _ => []
+  | .PWild | .PRawIdent _ | .PLit _ | .PCtor _ none | .PAssocUnit _ _ _ | .PRange _ _ _ | .PTyped _ _ => []
 
 def pats_vars : List Pat → List (Name × Mut)
   | [] => []
@@ -431,7 +431,7 @@ def pattern_plan (ge : Genv) : Nat → Option Mut → Pat → RTy → Place → 
           (before.zipIdx.map fun (q, i) => sub q u (p.step (.Elem i false (if fixed then 0 else a + b)))) ++ bound ++
           after.zipIdx.map fun (q, j) => sub q u (p.step (last j)))
         (acts, bs, fails || (!fixed && (a + b > 0 || rest.isNone)))
-      | .PWild | .PRawIdent _ | .PRef _ _ | .PAssocUnit _ _ _ | .POr _ => ([], [], false)
+      | .PWild | .PRawIdent _ | .PRef _ _ | .PAssocUnit _ _ _ | .POr _ | .PTyped _ _ => ([], [], false)
 
 /-- New variables for a pattern, which end with the scope `d`. -/
 def declare (pos d : Nat) (xs : List (Name × Mut)) : B (List (Name × Nat)) :=
@@ -518,7 +518,7 @@ def library_sig (cx : Cx) (f : Builtin) (ts : List Ty) (self : Option Ty) : B Si
   return { s with ret, outlives := implied_outlives cx.ge 1 ret }
 
 /-- The call of a function, once the arguments are there. `before` comes with the
-callable. -/
+callable. A function that never returns can only panic, which ends all variables. -/
 def call (cx : Cx) (pos : Nat) (sig : Sig) (before : List Act) (vs : List Val) : B Val := do
   let s ← sig.instantiate fresh
   -- The types of the arguments and of the result exist: in `&'s mut W<'a>`, `'a` outlives `'s`.
@@ -527,6 +527,7 @@ def call (cx : Cx) (pos : Nat) (sig : Sig) (before : List Act) (vs : List Val) :
   let acts := before ++ vs.flatMap (·.take)
   if is_never s.ret then do
     emit pos acts
+    end_scopes cx pos (← depth)
     diverge
   else hold cx pos s.ret acts
 

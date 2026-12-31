@@ -159,7 +159,7 @@ def intact_fields : List (SymId × Val) → Bool
 
 end
 
-/-- `RL_Execute.callable_copy`. -/
+/-- `RL_Ownership.callable_copy`. -/
 def callable_copy : Val → Bool
   | .VFunction _ | .VPtr _ | .VAddr .. | .VRef .Shared _ => true
   | .VClosure code _ => code.copy

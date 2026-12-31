@@ -290,7 +290,7 @@ def ctor_pattern_args : Fields → Option (List Pat) → Option (List Pat)
 /-- A pattern that looks through a reference by itself. A plain variable does
 not. -/
 def structural_pat : Pat → Bool
-  | .PTuple _ | .PCtor _ _ | .PStruct _ _ _ | .PLit _ | .PRange _ _ _ | .PSlice _ _ _ => true
+  | .PTuple _ | .PCtor _ _ | .PStruct _ _ _ | .PLit _ | .PRange _ _ _ | .PSlice _ _ _ | .PTyped _ _ => true
   | _ => false
 
 def is_ref : Ty → Bool

@@ -223,6 +223,7 @@ def erase_item : Item → Item
   | .ITrait a v tr g b w ss ds => .ITrait a v tr g b w ss ds
   | .IStatic a v m n t e => .IStatic a v m n (erase_ty t) (erase_expr e)
   | .IUse v u => .IUse v u
+  | .IMacro m => .IMacro m
 
 def erase_items : List Item → List Item
   | [] => []

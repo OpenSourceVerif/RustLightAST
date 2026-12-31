@@ -1,6 +1,6 @@
 import RustLight.Frontend.ParseTypes
 
-/-! # Operators and their precedence: `theories/frontend/Expr_Precedence.thy` -/
+/-! # Operators and their precedence: `theories/frontend/parser/Expr_Precedence.thy` -/
 
 namespace RustLight
 

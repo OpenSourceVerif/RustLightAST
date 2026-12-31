@@ -245,7 +245,8 @@ def main():
                 print(f'case_{i}: Miri: {miri[0]}  {message}\n    Lean: {lean}')
             undefined_ += bool(miri) and miri[0].startswith('ub')
     print(f'{count} programs, {undefined_} of them undefined, {wrong} differences, {unclear} left out')
-    return 1 if wrong else 0
+    # If Miri ran nothing, nothing was compared.
+    return 1 if wrong or unclear == count else 0
 
 
 if __name__ == '__main__':

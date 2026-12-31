@@ -23,7 +23,7 @@ def wf_mono_pat : Pat → Bool
   | .PAssocUnit _ _ _ => false
   | .PStruct _ fs _ => wf_mono_field_pats fs
   | .PRange lo _ hi => lo.all wf_mono_lit && hi.all wf_mono_lit
-  | .PSlice _ _ _ | .PByRef _ _ => false
+  | .PSlice _ _ _ | .PByRef _ _ | .PTyped _ _ => false
 
 def wf_mono_pats : List Pat → Bool
   | [] => true
@@ -148,7 +148,7 @@ def wf_mono_item : Item → Bool
   | .IUse _ _ | .IMod _ _ none => true
   | .IMod _ _ (some items) => wf_mono_items items
   | .IAttributed attrs i => attrs.all wf_mono_attr && wf_mono_item i
-  | .IDiscriminants _ _ => false
+  | .IDiscriminants _ _ | .IMacro _ => false
   | .IModuleLints lints xs => lints.all wf_mono_lint && wf_mono_items xs
 
 def wf_mono_items : List Item → Bool

@@ -56,13 +56,13 @@ def is_local_fn : Stmt → Bool
   | .SLocalFn _ => true
   | _ => false
 
-/-- There is another item than a function in the block, or in a function in it. The fuel
-is for functions in functions. -/
+/-- There is another item than a function in the block, or in a function in it, or a test. The
+fuel is for functions in functions. -/
 def declares_items : Nat → Blk → Bool
   | 0, _ => false
   | k + 1, b => (all_stmts b).any fun s => match s with
     | .SLocalItem _ => true
-    | .SLocalFn f => declares_items k f.body
+    | .SLocalFn f => for_tests f.attrs || declares_items k f.body
     | _ => false
 
 /-! ## One level of the tree -/
@@ -132,6 +132,16 @@ def stmt_item : Stmt → Option Item
   | .SLocalItem i => some i
   | _ => none
 
+/-- The item is only there for tests. -/
+def is_test : Item → Bool
+  | .IFn f => for_tests f.attrs
+  | .IStruct a _ _ _ _ _ | .IUnion a _ _ _ _ _ | .IEnum a _ _ _ _ _ | .ITrait a _ _ _ _ _ _ _
+  | .IImpl a _ _ _ _ _ | .IStatic a _ _ _ _ _ | .IAttributed a _ => for_tests a
+  | .IDiscriminants _ i => is_test i
+  | _ => false
+
+def without_tests (items : List Item) : List Item := items.filter (!is_test ·)
+
 /-- Items, and after them the modules for the blocks in them. -/
 def with_modules (act : Lift (List Item)) : Lift (List Item) := do
   let (n, around) ← get
@@ -150,7 +160,7 @@ def lift_expr : Nat → Expr → Lift Expr
 def lift_blk : Nat → Blk → Lift Blk
   | 0, b => return b
   | k + 1, b => do
-    let items := b.stmts.filterMap stmt_item
+    let items := without_tests (b.stmts.filterMap stmt_item)
     let rest := do
       let ss ← (b.stmts.filter (stmt_item · |>.isNone)).mapM (visit_stmt (lift_expr k) (lift_blk k))
       return Blk.mk ss (← b.tail.mapM (lift_expr k))
@@ -174,22 +184,22 @@ def lift_item : Nat → Item → Lift Item
     let value := fun e => if declares_items (k + 1) (.mk [] (some e)) then lift_expr k e else pure e
     match i with
     | .IFn f => return .IFn (← lift_decl k f)
-    | .IImpl attrs gs tr t ws fs => return .IImpl attrs gs tr t ws (← fs.mapM (lift_decl k))
+    | .IImpl attrs gs tr t ws fs => return .IImpl attrs gs tr t ws (← (fs.filter (!for_tests ·.attrs)).mapM (lift_decl k))
     | .ITrait attrs v tr gs bs ws sigs fs => return .ITrait attrs v tr gs bs ws sigs (← fs.mapM (lift_decl k))
     | .IConst v n t e => return .IConst v n t (← value e)
     | .IStatic attrs v m n t e => return .IStatic attrs v m n t (← value e)
-    | .IMod v n (some items) => return .IMod v n (some (← with_modules (items.mapM (lift_item k))))
+    | .IMod v n (some items) => return .IMod v n (some (← with_modules ((without_tests items).mapM (lift_item k))))
     | .IAttributed attrs i => return .IAttributed attrs (← lift_item k i)
     | .IDiscriminants values i => return .IDiscriminants (← values.mapM fun (n, e) => return (n, ← value e)) i
-    | .IModuleLints lints items => return .IModuleLints lints (← items.mapM (lift_item k))
+    | .IModuleLints lints items => return .IModuleLints lints (← (without_tests items).mapM (lift_item k))
     | i => return i
 
 end
 
-/-- The modules of a crate, without items in blocks. The numbers from `first` on are free. -/
+/-- The modules of a crate, without tests and without items in blocks. The numbers from `first` on are free. -/
 def lift_items (first : Nat) (modules : List Module) : List Module :=
   let lift := fun (md : Module) => do
-    return { md with items := ← with_modules (md.items.mapM (lift_item 100000)) }
+    return { md with items := ← with_modules ((without_tests md.items).mapM (lift_item 100000)) }
   ((modules.mapM lift : Lift (List Module)).run (first, [])).1
 
 /-! ## The numbers of the closures

@@ -4,7 +4,7 @@ import RustLight.Frontend.ParseItems
 /-!
 # Expressions, blocks and statements
 
-`theories/frontend/Parse_Expr.thy`. Lean only: `&raw`, `&&` as an operand,
+`theories/frontend/parser/Parse_Expr.thy`. Lean only: `&raw`, `&&` as an operand,
 `unsafe`, ranges, `[e; n]`, jumps as expressions, labels, `for`, `while let`,
 `let else`, items in blocks, macros other than `panic!`. A
 macro and `while let` are read as what they expand to.
@@ -51,10 +51,31 @@ def make_path_expr (p : PathId) (tys : List Ty) : Expr :=
   | [n], [] => expr_node (.EVar (.Raw n))
   | _, _ => expr_node (.EPath (source_path p) tys)
 
-def parse_panic : List Lexeme → Option EKind
-  | [] => some (.EPanic none)
-  | [Atom LiteralTok word] => match read_literal_text word with
-    | some (.LStr bytes) => some (.EPanic (some ⟨source_bytes word, bytes⟩))
+/-- The text of a format string that has no arguments: `{{` and `}}` are braces. -/
+def format_text : Bytes → Option Bytes
+  | 123 :: 123 :: rest => (format_text rest).map (123 :: ·)
+  | 125 :: 125 :: rest => (format_text rest).map (125 :: ·)
+  | 123 :: _ | 125 :: _ => none
+  | b :: rest => (format_text rest).map (b :: ·)
+  | [] => some []
+
+/-- A path of the standard library as an expression. -/
+def library_path (tab : Symtab) (names : List String) : Option Expr :=
+  (("" :: names).mapM (symbol tab)).map fun p => expr_node (.EPath (source_path p) [])
+
+/-- `panic!("..")`, and `panic!("{}", e)`, which is `panic_any(e.to_string())`. -/
+def parse_panic (tab : Symtab) (parse : List Lexeme → Option Expr) (inner : List Lexeme) : Option EKind :=
+  let call := fun names e => (library_path tab names).map fun f => EKind.ECall f [] [e]
+  match ty_csv inner with
+  | [] => if inner.isEmpty then some (.EPanic none) else none
+  | [Atom LiteralTok word] :: args => do
+    let .LStr bytes ← read_literal_text word | none
+    match args with
+    | [] => (format_text bytes).map fun text => .EPanic (some ⟨source_bytes word, text⟩)
+    | [arg] => do
+      guard (text_of_bytes bytes == "{}")
+      let text ← call ["std", "string", "ToString", "to_string"] (expr_node (.EBorrow .Shared (← parse arg)))
+      call ["std", "panic", "panic_any"] (expr_node text)
     | _ => none
   | _ => none
 
@@ -78,8 +99,8 @@ def take_label (tab : Symtab) : List Lexeme → Option SymId × List Lexeme
 /-! ## Macros -/
 
 def panic_with (message : String) : Expr :=
-  let bytes := source_bytes message
-  expr_node (.EPanic (some ⟨source_bytes (quoted_string bytes), bytes⟩))
+  let literal := quoted_string (source_bytes ((message.replace "{" "{{").replace "}" "}}"))
+  expr_node (.EPanic (some ⟨source_bytes literal, source_bytes message⟩))
 
 def block_of (e : Expr) : Blk := .mk [] (some e)
 
@@ -87,11 +108,16 @@ def block_of (e : Expr) : Blk := .mk [] (some e)
 def panic_unless (c : Expr) (message : String) : Expr :=
   expr_node (.EIf (expr_node (.EUnOp .OpNot c)) (block_of (panic_with message)) none)
 
+/-- The text `s` of an expression in the parentheses that are around all of its tokens. -/
+def in_parentheses (s : String) : List Lexeme → String
+  | [Group Round inner] => parens (in_parentheses s inner)
+  | _ => s
+
 /-- The expansion of a macro with its arguments as expressions, as in the
-standard library. The values are not in the message of `assert_eq!`. -/
-def expand_macro (tab : Symtab) (name : String) (args : List Expr) : Option Expr :=
+standard library. The values are not in the message of `assert_eq!`. `inner`: the tokens. -/
+def expand_macro (tab : Symtab) (name : String) (inner : List Lexeme) (args : List Expr) : Option Expr :=
   let text := fun (e : Expr) => match e with
-    | .mk (.ELit (.LStr bytes)) _ => some (text_of_bytes bytes)
+    | .mk (.ELit (.LStr bytes)) _ => (format_text bytes).map text_of_bytes
     | _ => none
   let fails := fun (what : String) => match args with
     | [] => some (panic_with what)
@@ -115,15 +141,13 @@ def expand_macro (tab : Symtab) (name : String) (args : List Expr) : Option Expr
   | "unreachable", _ => fails "internal error: entered unreachable code"
   | "todo", _ => fails "not yet implemented"
   | "unimplemented", _ => fails "not implemented"
-  | "assert", [c] | "debug_assert", [c] => some (panic_unless c ("assertion failed: " ++ expression_text tab 0 c))
+  | "assert", [c] | "debug_assert", [c] => 
+    let condition := in_parentheses (expression_text tab 0 c) ((ty_csv inner).headD [])
+    some (panic_unless c ("assertion failed: " ++ condition))
   | "assert", [c, m] | "debug_assert", [c, m] => (text m).map (panic_unless c)
   | "assert_eq", a :: b :: m | "debug_assert_eq", a :: b :: m => do compare .OpEq "==" a b (← note m)
   | "assert_ne", a :: b :: m | "debug_assert_ne", a :: b :: m => do compare .OpNe "!=" a b (← note m)
   | _, _ => none
-
-/-- A path of the standard library as an expression. -/
-def library_path (tab : Symtab) (names : List String) : Option Expr :=
-  (("" :: names).mapM (symbol tab)).map fun p => expr_node (.EPath (source_path p) [])
 
 /-- `vec![a, b]` and `vec![e; n]`, with the functions behind them. -/
 def expand_vec (tab : Symtab) (parse : List Lexeme → Option Expr) (args : List Lexeme → Option (List Expr))
@@ -295,6 +319,7 @@ def starts_item (ts : List Lexeme) : Bool :=
   | Atom PunctTok "#" :: Group Square _ :: _ => true
   | Atom NameTok "unsafe" :: Atom NameTok s :: _ => ["impl", "trait"].contains s
   | Atom NameTok "union" :: Atom NameTok s :: _ => s != "as"
+  | Atom NameTok "macro_rules" :: Atom PunctTok "!" :: _ => true
   | Atom NameTok s :: _ => ["struct", "enum", "impl", "type", "use", "trait", "mod", "pub"].contains s ||
       (["static", "const"].contains s && (read_fn_word ts).isNone && !(ts matches _ :: Group Curly _ :: _))
   | _ => false
@@ -334,10 +359,10 @@ def read_prefix (fuel : Nat) (tab : Symtab) (records : Bool) (ts : List Lexeme) 
     let path_value := fun (tokens : List Lexeme) => do
       let (p, more) ← read_path tab tokens
       let (tys, rest) ← generic_args (ty_fuel ts) tab more
-      if !tys.isEmpty && ty_starts (ty_sym "::") rest then
-        (take_name tab (rest.drop 1)).map fun (n, tail) =>
-          (expr_node (.EAssocPath (source_path p) tys n), tail)
-      else match rest with
+      let assoc := if !tys.isEmpty && ty_starts (ty_sym "::") rest then take_name tab (rest.drop 1) else none
+      let plain := (assoc.elim (make_path_expr p tys) fun (n, _) => expr_node (.EAssocPath (source_path p) tys n))
+      let (p, rest) := assoc.elim (p, rest) fun (n, tail) => (p ++ [n], tail)
+      match rest with
         | Group Curly fields :: tail =>
           if records then do
             let field := fun us => match us with
@@ -346,8 +371,8 @@ def read_prefix (fuel : Nat) (tab : Symtab) (records : Bool) (ts : List Lexeme) 
             let fs ← whole (delimited_list (fields.length + 1) field) fields
             guard (!fs.dropLast.any (·.1 == BASE_FIELD))
             some (expr_node (.EStruct (source_path p) tys fs), tail)
-          else some (make_path_expr p tys, rest)
-        | _ => some (make_path_expr p tys, rest)
+          else some (plain, rest)
+        | _ => some (plain, rest)
     match ts with
     | [] => none
     | t :: rest => match read_lit t with
@@ -432,7 +457,7 @@ def read_prefix (fuel : Nat) (tab : Symtab) (records : Bool) (ts : List Lexeme) 
             else some (expr_node (.EReturn none), rest)
           else if s == "move" then read_closure (ty_fuel ts) tab expression true rest
           else if s == "panic" && ty_starts (ty_sym "!") rest then match rest.drop 1 with
-            | Group Round inner :: after => (parse_panic inner).map fun k => (expr_node k, after)
+            | Group Round inner :: after => (parse_panic tab (whole expression) inner).map fun k => (expr_node k, after)
             | _ => none
           else if ty_starts (ty_sym "!") rest then match rest.drop 1 with
             | Group _ inner :: after =>
@@ -450,7 +475,7 @@ def read_prefix (fuel : Nat) (tab : Symtab) (records : Bool) (ts : List Lexeme) 
                 | _ => none
               else do
                 let es ← args inner
-                (expand_macro tab s es).map (·, after)
+                (expand_macro tab s inner es).map (·, after)
             | _ => none
           else path_value ts
         | Atom PunctTok s =>

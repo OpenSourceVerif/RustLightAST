@@ -3,7 +3,7 @@ import RustLight.Memory.Access
 /-!
 # Clone, drop and the end of scopes
 
-What can be done with the memory, second part: `theories/semantics/RL_Cleanup.thy`.
+What can be done with the memory, second part: `theories/semantics/memory/RL_Cleanup.thy`.
 
 Not in Isabelle: `Drop` implementations, `Weak`, numeric addresses, and that a panic ends the scopes it
 leaves.
@@ -13,9 +13,19 @@ namespace RustLight
 
 /-! ## `Rc` and clone -/
 
+/-- The numbers of the owners of a cell that belongs to `Rc`s. -/
+def Mem.counts (m : Mem) (h : Nat) : Counts :=
+  if m.live (.HeapCell h) then ((m.heap_blocks[h]?).bind (·.counts)).getD ⟨0, 0⟩ else ⟨0, 0⟩
+
 /-- `RL_Store.strong_count`. -/
-def Mem.strong_count (m : Mem) (h : Nat) : Nat :=
-  if m.live (.HeapCell h) && !m.dying.contains h then m.rc_extra.count h + 1 else 0
+def Mem.strong_count (m : Mem) (h : Nat) : Nat := (m.counts h).strong
+
+/-- `RL_Cleanup.dec_rc`, and the other changes of the numbers. -/
+def set_counts (h : Nat) (f : Counts → Counts) : Act Unit :=
+  modify_mem fun m => { m with heap_blocks := m.heap_blocks.modify h fun b => { b with counts := b.counts.map f } }
+
+/-- One more `Weak`. -/
+def retain_weak (h : Nat) : Act Unit := set_counts h fun c => { c with weak := c.weak + 1 }
 
 /-- An `Rc` counts its owners in front of the value. Its pointer has to be one that may write
 there: one that was made from a reference to the value may not. -/
@@ -43,10 +53,10 @@ references to the counters alone. -/
 def retain_rc (p : Pointer) (weak : Bool := false) : Act Val := do
   let .HeapCell h := p.root | stuck .BadFree
   if !(← look (·.live p.root)) then stuck .Dangling
-  else if ← look (·.dying.contains h) then stuck .Contract
+  else if (← look (·.strong_count h)) = 0 then stuck .Contract
   else do
     if weak then write_counters p else use_counters p
-    modify_mem fun m => { m with rc_extra := h :: m.rc_extra }
+    set_counts h fun c => { c with strong := c.strong + 1 }
     return .VRc p
 
 /-- `RL_Store.clone_val`: the derived `clone` of the value `v` at the place `p`.
@@ -63,7 +73,7 @@ def clone_at (user : AdtId → Option (Pointer → Act Val)) : Nat → Pointer �
       return .VBox { root := .HeapCell (← alloc_heap (← target_type q) (.Alive x)) }
     | .VRc q => retain_rc q
     | .VWeak h => do
-      modify_mem fun m => { m with rc_weak := h :: m.rc_weak }
+      retain_weak h
       return v
     | .VVec _ n => do
       let q ← follow v
@@ -168,22 +178,19 @@ dropped ends with the last one. All `Rc`s together count as one `Weak`: if a `We
 was not counted, the block ends, too. -/
 def release_weak (h : Nat) (tag : Tag := 0) : Act Unit := do
   if !(← look (·.live (.HeapCell h))) then stuck .Dangling
-  let counted ← look (·.rc_weak.contains h)
-  modify_mem fun m => { m with rc_weak := m.rc_weak.erase h }
-  if ← look fun m => !counted || m.dying.contains h && !m.rc_weak.contains h then do
-    modify_mem fun m => { m with dying := m.dying.erase h }
-    free_cell h tag
+  set_counts h fun c => { c with weak := c.weak - 1 }
+  if (← look (·.counts h)).weak = 0 then free_cell h tag
 
 /-- The last `Rc` ends: its value is dropped by `a`. All `Rc`s together count as one `Weak`, so
 the block stays until that has been done, and longer if there is a `Weak`. -/
 def release_last (h : Nat) (tag : Tag) (a : Act Unit) : Act Unit := do
-  modify_mem fun m => { m with dying := h :: m.dying, rc_weak := h :: m.rc_weak }
+  set_counts h fun c => { c with strong := 0 }
   then_always a (release_weak h tag)
 
 /-- A pointer to a value of a type leads to all of a block that has the size and the
 alignment of this type, and that is not of an `Rc`. -/
 def Mem.whole_block (m : Mem) (p : Pointer) : Bool :=
-  if (m.block p.root).any (·.counted) then false
+  if (m.block p.root).any (·.counts.isSome) then false
   else if p.from_start && ((m.block p.root).any fun b => b.align.isNone && match p.elems, b.ty with
       | none, _ => true
       | some (_, n), .TyArray _ size => n = size
@@ -233,9 +240,9 @@ def drop_at (d : Dropper) : Nat → Pointer → Act Unit
     | .VRc q => do
       let .HeapCell h := q.root | stuck .BadFree
       if !(← look (·.live q.root)) then stuck .Dangling
-      if ← look (·.dying.contains h) then stuck .BadFree
+      if (← look (·.strong_count h)) = 0 then stuck .BadFree
       use_counters q
-      if ← look (·.rc_extra.contains h) then modify_mem fun m => { m with rc_extra := m.rc_extra.erase h }
+      if 1 < (← look (·.strong_count h)) then set_counts h fun c => { c with strong := c.strong - 1 }
       else release_last h q.tag (drop_at d k q)
     | .VWeak h => release_weak h
     | .VVec p n => do
@@ -508,7 +515,7 @@ def Mem.sweep (m : Mem) (first : Tag) (limit : Nat) : Mem × Nat :=
 /-- Everything a run allocated has ended: what is checked at the end of a run
 that returns. -/
 def memory_clean (m : Mem) : Bool :=
-  m.open_slots.isEmpty && m.rc_extra.isEmpty &&
+  m.open_slots.isEmpty &&
     (m.heap_cells.all (· == .Dead) || m.heap_cells.zipIdx.all fun (s, h) => s == .Dead || m.no_block (.HeapCell h))
 
 end RustLight

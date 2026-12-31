@@ -226,10 +226,7 @@ abbrev Cloner.Grows (user : AdtId → Option (Pointer → Act Val)) : Prop := �
 
 theorem done_grows : done.Grows := pure_grows _
 
-theorem weak_grows (h : Nat) : (modify_mem fun m => { m with rc_weak := h :: m.rc_weak }).Grows :=
-  modify_same fun m a => by cases a <;> rfl
-
-macro_rules | `(tactic| grows_step) => `(tactic| with_reducible first | exact done_grows | exact weak_grows _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact done_grows)
 
 section
 variable (ge : Genv) {d : Dropper} (hd : d.Grows) {user : AdtId → Option (Pointer → Act Val)} (hu : Cloner.Grows user)

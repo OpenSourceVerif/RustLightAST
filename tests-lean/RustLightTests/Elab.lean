@@ -4,7 +4,7 @@ import RustLight.WholeCrate.Check
 /-!
 # The verdicts of the resolver and the elaborator
 
-on the cases of `experiments/elab_diff_test`. A file has many crates; each
+on the cases of `experiments/differential/elaboration`. A file has many crates; each
 starts with a line `=== name | verdict of rustc | verdict of RustLight`.
 -/
 

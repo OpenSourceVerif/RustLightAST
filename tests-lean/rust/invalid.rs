@@ -62,3 +62,13 @@ fn main() { break; }
 //# no_return_value E0308
 fn f() -> u32 { }
 fn main() { let _ = f(); }
+//# only_in_tests E0425
+#[cfg(test)]
+fn f() {}
+fn main() { f(); }
+//# pattern_argument_type E0308
+fn main() { let x: Option<u8> = None; match x { Some::<u16>(_) => {}, None => {} } }
+//# pattern_argument_count E0107
+fn main() { let x: Option<u8> = None; match x { Option::<u8, u8>::Some(_) => {}, None => {} } }
+//# panic_with_borrowed E0597
+fn main() { let s = String::from("a"); std::panic::panic_any(s.as_str()); }

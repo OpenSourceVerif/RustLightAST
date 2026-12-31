@@ -12,8 +12,27 @@ namespace RustLight
 
 /-! ## Crates -/
 
-/-- A crate from its files, each with the path of its module (`[]`: the root). -/
-def load_crate (files : List (List Bytes × Bytes)) : Option Genv := (parse_crate files).map (with_sizes ∘ build_genv)
+mutual
+
+/-- The item is the call of a macro of the crate, or is a module with one. -/
+def calls_macro : Item → Bool
+  | .IMacro (.MacroInvocation _ _) => true
+  | .IMod _ _ (some items) | .IModuleLints _ items => call_macros items
+  | .IAttributed _ i => calls_macro i
+  | _ => false
+
+def call_macros : List Item → Bool
+  | [] => false
+  | i :: is => calls_macro i || call_macros is
+
+end
+
+/-- A crate from its files, each with the path of its module (`[]`: the root). It is refused if
+it calls a macro of its own. -/
+def load_crate (files : List (List Bytes × Bytes)) : Option Genv := do
+  let crate ← parse_crate files
+  guard (!crate.modules.any fun md => call_macros md.items)
+  return with_sizes (build_genv crate)
 
 /-- A crate that consists of one file. -/
 def load_source (text : Bytes) : Option Genv := load_crate [([], text)]

@@ -6,7 +6,7 @@ import RustLight.Elab.Coerce
 
 A closure captures places, not whole variables: a variable, a field, or what a reference or a
 `Box` leads to. What the body does with a place says how it is captured: by value, by `&mut` or by
-`&` (`capture_uses`, `capture_mode` in `RL_Execute.thy`). The rules are those of rustc
+`&` (`capture_uses`, `capture_mode` in `RL_Closure.thy`). The rules are those of rustc
 (`rustc_hir_typeck::upvar`), so a closure that uses `s.x` through a reference `s` borrows what
 `s` leads to, and not `s`.
 
@@ -38,7 +38,7 @@ def has_fields (ge : Genv) : Ty → Bool
   | _ => false
 
 /-- The variable, and the steps from there, each with the type of the place where it starts, if the
-expression is a place that can be captured (`RL_Execute.projection_of`). -/
+expression is a place that can be captured (`RL_Closure.projection_of`). -/
 def projection (ge : Genv) : Expr → Option (Name × List (CaptureStep × Ty))
   | .mk (.EVar x) _ => if is_local x then some (x, []) else none
   | .mk (.EField e f) _ => do
@@ -111,6 +111,7 @@ def pattern_use (ge : Genv) : Nat → Option Mut → Pat → Ty → List Capture
           | _ => []) ++ (before ++ after).flatMap (sub · u)
       | _ => []
     | .POr ps => ps.flatMap (sub · t)
+    | .PTyped _ q => sub q t
     | _ => []
 
 def strongest (us : List CaptureUse) : CaptureUse :=
@@ -318,7 +319,7 @@ def capture_uses (ge : Genv) (body : Expr) : List PlaceUse :=
       { p with use := copied p.ty }
     | _ => children.flatMap (· none)) body none
 
-/-- `RL_Execute.capture_mode`: `none` is by value. -/
+/-- `RL_Closure.capture_mode`: `none` is by value. -/
 def capture_mode (moved : Bool) (uses : List CaptureUse) : Option Mut :=
   match strongest uses with
   | .Take => none
@@ -347,7 +348,7 @@ def first_capture (free : List Name) : Nat :=
     | .Gen i => max n (i + 1)
     | _ => n) 0
 
-/-- `RL_Execute.rename_capture`: the captured places become variables. -/
+/-- `RL_Closure.rename_capture`: the captured places become variables. -/
 def rename_captures (ge : Genv) (names : List (CapturePath × Name)) (body : Expr) : Expr :=
   map_expr (fun e => match (projection ge e).bind fun (x, way) => names.lookup (x, way.map (·.1)) with
     | some x => .mk (.EVar x) (typeof_expr e)
@@ -355,7 +356,7 @@ def rename_captures (ge : Genv) (names : List (CapturePath × Name)) (body : Exp
 
 /-- A closure without its captures: the captured places, each with its type, how it is
 captured, and what the body does with it; and the body with the variables from `first_capture` on
-for them. The places are in the order in which their variables are used first (`RL_Execute.capture_paths`);
+for them. The places are in the order in which their variables are used first (`RL_Closure.capture_paths`);
 one is left out if the whole of it is captured with another one. -/
 def closure_captures (ge : Genv) (moved : Bool) (free : List Name) (body : Expr) :
     List (Nat × CapturePath × Ty × Option Mut × List CaptureUse) × Expr :=

@@ -5,8 +5,8 @@ import RustLight.Program.Places
 /-!
 # The evaluator
 
-`theories/semantics/RL_Execute.thy` and `RL_Semantics.thy`: the elaborated tree
-is run as it is. An expression is an action on the memory that gives a value, or
+`theories/semantics/RL_Semantics.thy`, `RL_Generic.thy` and `RL_Closure.thy`: the elaborated
+tree is run as it is. An expression is an action on the memory that gives a value, or
 a place.
 
 * The fuel bounds the depth of the evaluation and the rounds of a loop.
@@ -93,7 +93,7 @@ def captured_place : List CaptureStep → Pointer → Act Pointer
   | .Field f :: way, p => do captured_place way (← part_place p f)
   | .Deref :: way, p => do captured_place way (← deref_place p)
 
-/-- `RL_Execute.capture_value`: the closure for an expression, with its captures
+/-- `RL_Closure.closure_value`: the closure for an expression, with its captures
 taken from the variables. -/
 def make_closure (cx : Ctx) (moved : Bool) (args : List (Pat × Option Ty)) (rt : Option Ty) (body : Expr) :
     Act Val := do
@@ -115,7 +115,7 @@ def capture_env (code : ClosureCode) (captures : List (SymId × Val)) (p : Point
 
 /-! ## Values made from their parts -/
 
-/-- `RL_Execute.constructor_value`: the constructor `path` of the type `t` with
+/-- `RL_Basic.make_ctor`: the constructor `path` of the type `t` with
 positional fields. -/
 def construct (path : PathId) (t : Ty) (vs : List Val) : Act Val := do
   return .VCtor (← require_v (adt_of t)) (last_name path) vs
@@ -223,8 +223,7 @@ def binary_value (t : Ty) (op : Bop) (v w : Val) : Act Val :=
 
 /-! ## What is called -/
 
-/-- `RL_Execute.callable`: a function, or a closure, as the reference its body
-gets or as a value. -/
+/-- A function, or a closure, as the reference its body gets or as a value. -/
 inductive Callee
   | Function (key : FnKey)
   | Closure (code : ClosureCode) (captures : List (SymId × Val)) (self : Val)
@@ -297,7 +296,7 @@ def library_arguments (ge : Genv) : List Expr → List Val → Act (List Val)
     return v :: (← library_arguments ge es vs)
   | _, vs => return vs
 
-/-- `RL_Execute.bind_args`: the parameters get the arguments. A parameter that is
+/-- `RL_Generic.bind_args`: the parameters get the arguments. A parameter that is
 a pattern has a slot for the argument, too. -/
 def bind_args (ge : Genv) (call : Option Nat) : List (Pat × Ty) → List Val → Act Venv
   | [], [] => return []
@@ -331,7 +330,7 @@ def cloner (fuel : Nat) (prog : Program) (c : AdtId) : Option (Pointer → Act V
   | k + 1 => (prog.clones.lookup c).map fun key p => call_function k prog key [.VRef .Shared p]
 termination_by structural fuel
 
-/-- `RL_Execute.eval_expr`: the value of an expression. -/
+/-- `RL_Semantics.eval_expr`: the value of an expression. -/
 def eval_expr (fuel : Nat) (cx : Ctx) (ext : Bool) (e : Expr) : Act Val :=
   match fuel with
   | 0 => emit .ResTimeout
@@ -475,7 +474,7 @@ def eval_expr (fuel : Nat) (cx : Ctx) (ext : Bool) (e : Expr) : Act Val :=
     | .EOffsetOf t fs => return .VInt .Usize (← require_v (offset_of ge fs t))
 termination_by structural fuel
 
-/-- `RL_Execute.eval_place`: the place an expression stands for, which is used as `m` says. A
+/-- `RL_Semantics.eval_place`: the place an expression stands for, which is used as `m` says. A
 value gets a slot, which with `ext` is kept for the variables of the `let`. -/
 def eval_place (fuel : Nat) (cx : Ctx) (m : Mut) (ext : Bool) (e : Expr) : Act Pointer :=
   match fuel with
@@ -588,7 +587,7 @@ def eval_chain (fuel : Nat) (cx : Ctx) (ext : Bool) (cs : List (Option Pat × Ex
       | some plan => do eval_chain k (cx.bind (← commit_bindings cx.ge plan)) ext cs b
 termination_by structural fuel
 
-/-- `RL_Execute.eval_arms`: the first arm that fits the value of type `t` at `p`. -/
+/-- `RL_Semantics.eval_arms`: the first arm that fits the value of type `t` at `p`. -/
 def eval_arms (fuel : Nat) (cx : Ctx) (ext : Bool) (p : Pointer) (t : Ty) (cases : List (Pat × Option Expr × Expr)) :
     Act Val :=
   match fuel with
@@ -607,7 +606,7 @@ def eval_arms (fuel : Nat) (cx : Ctx) (ext : Bool) (p : Pointer) (t : Ty) (cases
         if ← expect_bool holds then run plan else eval_arms k cx ext p t cases
 termination_by structural fuel
 
-/-- `RL_Execute.eval_block`. -/
+/-- `RL_Semantics.eval_block`. -/
 def eval_block (fuel : Nat) (cx : Ctx) (ext : Bool) (b : Blk) : Act Val :=
   match fuel with
   | 0 => emit .ResTimeout
@@ -720,7 +719,7 @@ def call_function (fuel : Nat) (prog : Program) (key : FnKey) (vs : List Val) : 
       | _ => stuck
 termination_by structural fuel
 
-/-- `RL_Execute.call_value`. The body of a closure finds the captures in the
+/-- `RL_Closure.apply_value`. The body of a closure finds the captures in the
 closure, which is its first argument. -/
 def call_callee (fuel : Nat) (prog : Program) (callee : Callee) (vs : List Val) : Act Val :=
   match fuel with

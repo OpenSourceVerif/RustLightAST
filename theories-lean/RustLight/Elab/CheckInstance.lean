@@ -262,7 +262,7 @@ def prepare_instance (ge : Genv) (p : PathId) (ts : List Ty) : Elab (Genv × Pat
   let body ← check_instance scope m theta none f
   return (scope, m, theta, body)
 
-/-- The value of a constant in the module `m`, elaborated (`RL_Execute.const_expr`). -/
+/-- The value of a constant in the module `m`, elaborated (`RL_Generic.const_expr`). -/
 def const_expr (ge : Genv) (m : PathId) (raw : Ty) (e : Expr) : Elab (Ty × Expr) :=
     Except.mapError (name_types ge.symbols) do
   let ge := { ge with late_types := true }

@@ -214,6 +214,7 @@ def functions : List LibFn :=
    m "rc::Weak::strong_count" .WeakStrongCount [cref (.TyLib .Weak T)] usize,
    f "intrinsics::weak_upgrade" .WeakUpgrade [cref (.TyLib .Weak T)] (.TyRc T),
    f "intrinsics::catch_unwind" .CatchUnwind [.TyDynFn [] T, mref (.TyLib .MaybeUninit T)] .TyBool,
+   f "intrinsics::panic_str" .PanicStr [cref .TyStr] .TyNever,
    ⟨["panic", "AssertUnwindSafe"], .Same, [T], T, false⟩,
    f "vec::Vec::new" .VecNew [] (.TyLib .Vec T),
    f "vec::Vec::with_capacity" .VecWithCapacity [usize] (.TyLib .Vec T),
@@ -237,7 +238,7 @@ def LibFn.arity (g : LibFn) : Nat :=
   match g.call, g.path.getLastD "" with
   | .Cast, "cast" | .Call .MemTransmute, _ | .Call .MemTransmuteCopy, _ => 2
   | .Call c, _ => if [.Alloc, .AllocZeroed, .Realloc, .Dealloc, .LayoutFrom, .LayoutSize, .LayoutAlign,
-      .UnreachableUnchecked].contains c then 0 else 1
+      .UnreachableUnchecked, .PanicStr].contains c then 0 else 1
   | _, _ => 1
 
 end RustLight

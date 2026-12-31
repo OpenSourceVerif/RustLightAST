@@ -1,4 +1,6 @@
 pub trait Drop { fn drop(&mut self); }
+pub trait Not { fn not(self) -> Self; }
+impl Not for bool { fn not(self) -> bool { !self } }
 // Their functions are found by themselves, see `Env.register_impl`.
 pub trait Deref {}
 pub trait DerefMut {}

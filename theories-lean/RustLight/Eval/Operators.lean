@@ -3,7 +3,7 @@ import RustLight.Memory.Outcome
 /-!
 # Operators
 
-The second part of `theories/semantics/RL_Events.thy`: operators, casts and literals.
+The second part of `theories/semantics/memory/RL_Events.thy`: operators, casts and literals.
 -/
 
 namespace RustLight

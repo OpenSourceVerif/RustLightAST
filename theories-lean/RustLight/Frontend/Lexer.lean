@@ -3,24 +3,11 @@ import RustLight.Syntax.Traversal
 /-!
 # Lexer
 
-`theories/frontend/Lexer.thy`. The source is a list of bytes, written as
+`theories/frontend/lexer/Lexer.thy`. The source is a list of bytes, written as
 characters below 256. The tokens are grouped by their brackets.
 -/
 
 namespace RustLight
-
-inductive Delim
-  | Round | Square | Curly
-  deriving Repr, BEq, DecidableEq, Inhabited
-
-inductive LexKind
-  | NameTok | LiteralTok | PunctTok | CommentTok
-  deriving Repr, BEq, DecidableEq, Inhabited
-
-inductive Lexeme
-  | Atom (k : LexKind) (s : String)
-  | Group (d : Delim) (ts : List Lexeme)
-  deriving Repr, BEq, Inhabited
 
 open Lexeme Delim LexKind
 
@@ -267,6 +254,7 @@ end
 (Lean only). -/
 def expansion_names (macro_name : String) : List String :=
   if macro_name == "vec" then ["std", "vec", "Vec", "new", "from", "from_elem"]
+  else if macro_name == "panic" then ["std", "panic_any", "string", "ToString", "to_string"]
   else if ["assert_eq", "assert_ne", "debug_assert_eq", "debug_assert_ne"].contains macro_name
   then ["left_val", "right_val"] else []
 

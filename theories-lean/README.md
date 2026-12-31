@@ -54,29 +54,29 @@ Rust 源码
 | `Resolve` | 名字解析 | `RL_Resolve` |
 | `Types`、`Unify`、`Infer` | 不需要推断的类型规则；类型变量和合一；基本表达式的推断 | `RL_Typing` |
 | `Instances` | 泛型函数和 trait 的实现 | `RL_Instances` |
-| `Coerce`、`Methods`、`Capture` | 隐式转换；方法的查找；闭包捕获什么 | 无；`Capture` 对应 `RL_Execute` 的一部分 |
+| `Coerce`、`Methods`、`Capture` | 隐式转换；方法的查找；闭包捕获什么 | 无；`Capture` 对应 `RL_Closure` |
 | `InferInstance`、`Declarations`、`Unsafe`、`CheckInstance` | 其余表达式的推断；声明和 `unsafe` 的检查；检查一个函数实例 | `RL_Check_Instance` |
-| **`Memory/`** | **内存模型** | `theories/semantics` |
+| **`Memory/`** | **内存模型** | `theories/semantics/memory` |
 | `Values`、`Outcome` | 指针和值；一次求值怎样结束 | `RL_Values`、`RL_Events` |
 | `Layout` | 类型的大小、对齐、字段的偏移 | 无 |
 | `TreeBorrows` | 别名规则 | 无 |
 | `Store` | 内存的状态 | `RL_Store` 的状态部分 |
 | `Encode`、`Bytes` | 值和字节互相转换；路径、偏移和数值地址互相换算 | 无 |
-| `Access`、`Cleanup` | 分配、读、写、移动、取引用；clone、drop、作用域结束 | `RL_Store`、`RL_Cleanup` |
+| `Access`、`Cleanup` | 分配、读、写、移动、取引用；clone、drop、作用域结束 | `RL_Store`、`RL_Ownership`、`RL_Place`、`RL_Cleanup` |
 | **`Program/`** | **要运行的程序** | |
-| `Lengths`、`Collect` | 用类型的大小算数组长度；收集函数实例 | `RL_Execute.prepare_call` |
-| `Places` | 借用检查和求值器共用的判断：哪些表达式是位置，哪些借用指向常量 | `RL_Execute` 的一部分 |
+| `Lengths`、`Collect` | 用类型的大小算数组长度；收集函数实例 | `RL_Generic.prepare_call` |
+| `Places` | 借用检查和求值器共用的判断：哪些表达式是位置，哪些借用指向常量 | `RL_Basic` 的一部分 |
 | **`BorrowCheck/`** | **借用检查** | 无 |
 | `Types`、`Signature` | 带区域的类型和函数签名 | 无 |
 | `Graph`、`Build`、`Lower` | 控制流图；造图的工具；从表达式到图 | 无 |
 | `Moves`、`Loans`、`Packed`、`Check` | 初始化、移动和可变性；借用；`repr(packed)`；合起来 | 无 |
 | **`Eval/`** | **求值器** | `theories/semantics` |
-| `Operators`、`Pattern` | 运算；按类型读写、取引用和匹配模式 | `RL_Events`、`RL_Semantics` |
+| `Operators`、`Pattern` | 运算；按类型读写、取引用和匹配模式 | `RL_Events`、`RL_Place`、`RL_Basic` |
 | `Builtin`、`Passing` | 标准库函数的行为；通过转换过的函数指针调用时，参数能不能这样传 | 无 |
-| `Execute` | 表达式、语句和函数调用 | `RL_Execute`、`RL_Semantics` |
+| `Execute` | 表达式、语句和函数调用 | `RL_Semantics`、`RL_Generic`、`RL_Closure` |
 | **`Run`** | 从源码到结果，把上面的步骤连起来 | |
 | **`WholeCrate/`** | **一次检查整个 crate**，只支持没有泛型的部分。运行程序不用它，只用来和 Isabelle 的用例比较 | `RL_Surface`，`RL_Resolve` 和 `RL_Typing` 的最后部分 |
-| **`Proofs/`** | **证明**，见[已证明的性质](#已证明的性质) | `RL_Stack_Props`、`RL_Cleanup_Props` 的一部分 |
+| **`Proofs/`** | **证明**，见[已证明的性质](#已证明的性质) | `theories/semantics/proofs` 的一部分 |
 
 命令行程序 `rustlight` 在 `Main.lean`，对应 `Rust_Import`。
 
@@ -105,7 +105,7 @@ lake build
 - `Moved`：没有值，可以重新写入；
 - `Dead`：已经结束，任何访问都是错误。
 
-编号不会重复使用，所以指向已结束存储的指针总能被发现。每个存储另有一条 `Block`：分配时的类型、对齐、是不是 `Rc` 的块，以及数值地址（用到时才有）。
+编号不会重复使用，所以指向已结束存储的指针总能被发现。每个存储另有一条 `Block`：分配时的类型、对齐、数值地址（用到时才有），`Rc` 的块还有两个计数。
 
 两种特殊的块：
 
@@ -267,8 +267,8 @@ Lean 更宽松，会漏报：
 `check.py` 检查：
 
 - 从 Rust 源码运行的函数，返回值和 panic 的原因要和 rustc 相同，并且分配的内存全部释放。
-- `experiments/elab_diff_test` 的 139 个用例，检查器的判断要和那里记录的相同。
-- 25 个 rustc 会拒绝的程序，要在运行前拒绝或在运行时发现。
+- `experiments/differential/elaboration` 的 139 个用例，检查器的判断要和那里记录的相同。
+- 29 个 rustc 会拒绝的程序，要在运行前拒绝或在运行时发现。
 - 40,860 条整数运算，覆盖 12 种整数类型在边界附近的值。
 
 `tests-lean/coverage/` 里每个特性至少有一个 Rust 源文件，可以超出目前支持的范围。文件开头的注释写明特性的编号，以及 rustc 应当报的错误或退出码。

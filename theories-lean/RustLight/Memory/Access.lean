@@ -3,7 +3,7 @@ import RustLight.Memory.Bytes
 /-!
 # Accesses
 
-What can be done with the memory, first part: `theories/semantics/RL_Store.thy`. Allocation, reads, writes
+What can be done with the memory, first part: `theories/semantics/memory/RL_Store.thy`. Allocation, reads, writes
 and moves, new references. Every access also keeps the aliasing rules (`Memory/TreeBorrows.lean`).
 
 A pointer that sees storage as another type (`Pointer.view`) goes through the bytes, see
@@ -79,7 +79,7 @@ def alloc_counted (t : Ty) (v : Val) : Act Nat := fun m =>
   let h := m.heap_cells.size
   let s := value_slot v
   (.ResVal h, { m with
-    heap_cells := m.heap_cells.push s, heap_blocks := m.heap_blocks.push { ty := t, counted := true }
+    heap_cells := m.heap_cells.push s, heap_blocks := m.heap_blocks.push { ty := t, counts := some {} }
     }.sorted_out (.HeapCell h) t s)
 
 /-- A cell for a static or a constant, which never ends. `address`: it is for a value without bytes

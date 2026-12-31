@@ -7,6 +7,7 @@ impl<T> Option<T> {
     pub fn unwrap(self) -> T {
         match self { Some(x) => x, None => panic!("called `Option::unwrap()` on a `None` value") }
     }
+    pub fn expect(self, msg: &str) -> T { match self { Some(x) => x, None => ::std::intrinsics::panic_str(msg) } }
     pub fn unwrap_or(self, default: T) -> T { match self { Some(x) => x, None => default } }
     pub fn as_ref(&self) -> Option<&T> { match self { Some(x) => Some(x), None => None } }
     pub fn as_mut(&mut self) -> Option<&mut T> { match self { Some(x) => Some(x), None => None } }

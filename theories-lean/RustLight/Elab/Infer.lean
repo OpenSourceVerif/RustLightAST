@@ -24,10 +24,11 @@ def infer_lit : Lit → Infer Ty
   | .LInt n suffix => infer_int false n suffix
   | l => lift_i (lit_type none l) "a literal of an unsupported type"
 
-def infer_pat : Nat → Genv → Option Mut → Pat → Ty → Infer LocalTypes
+/-- `norm` reads a type that is written in the pattern. -/
+def infer_pat (norm : Ty → Infer Ty) : Nat → Genv → Option Mut → Pat → Ty → Infer LocalTypes
   | 0, _, _, _, _ => throw "fuel"
   | k + 1, ge, mode0, p, t => do
-    let sub := infer_pat k ge mode0
+    let sub := infer_pat norm k ge mode0
     let many := fun (ps : List Pat) (ts : List Ty) => do
       guard_i (ps.length == ts.length) "E0308: wrong number of patterns"
       return ((← (ps.zip ts).mapM fun (q, u) => sub q u).flatten : LocalTypes)
@@ -42,7 +43,7 @@ def infer_pat : Nat → Genv → Option Mut → Pat → Ty → Infer LocalTypes
     guard_i (!ge.late_types || mode0.isNone || plain)
       "binding mode: `mut`, `ref` and `&` may only be written when the default binding mode is `move`"
     if structural_pat p && is_ref actual then match actual with
-      | .TyRef _ m u => infer_pat k ge (adjust_binding mode0 m) p u
+      | .TyRef _ m u => infer_pat norm k ge (adjust_binding mode0 m) p u
       | _ => throw "unreachable"
     else match p with
     | .PWild => return []
@@ -107,11 +108,39 @@ def infer_pat : Nat → Genv → Option Mut → Pat → Ty → Infer LocalTypes
         if let (.TySlice _, none) := (v, mode0) then throw "E0277: the rest of a slice pattern has no size"
         return (.Local s uid, binding_access_of mode, binding_ty mode0 v) :: bs.flatten
       | _ => return bs.flatten
+    | .PTyped u q => do
+      unify_ty (← norm u) t
+      sub q t
     | _ => throw "unsupported pattern"
 
-def infer_pattern (ge : Genv) (p : Pat) (t : Ty) : Infer LocalTypes := do
+mutual
+
+/-- The pattern without the types that are written in it. -/
+def untyped_pat : Pat → Pat
+  | .PTyped _ p => untyped_pat p
+  | .PAt m x p => .PAt m x (untyped_pat p)
+  | .PRef m p => .PRef m (untyped_pat p)
+  | .PTuple ps => .PTuple (untyped_pats ps)
+  | .PCtor path (some ps) => .PCtor path (some (untyped_pats ps))
+  | .PStruct path fs rest => .PStruct path (untyped_fields fs) rest
+  | .POr ps => .POr (untyped_pats ps)
+  | .PSlice before rest after => .PSlice (untyped_pats before) rest (untyped_pats after)
+  | p => p
+
+def untyped_pats : List Pat → List Pat
+  | [] => []
+  | p :: ps => untyped_pat p :: untyped_pats ps
+
+def untyped_fields : List (SymId × Pat) → List (SymId × Pat)
+  | [] => []
+  | (n, p) :: fs => (n, untyped_pat p) :: untyped_fields fs
+
+end
+
+/-- The pattern for a value of type `t`, without types in it, and its variables. -/
+def infer_pattern (norm : Ty → Infer Ty) (ge : Genv) (p : Pat) (t : Ty) : Infer (Pat × LocalTypes) := do
   let u ← current_ty t
-  infer_pat (pat_size p + ty_size u + 1) ge none p u
+  return (untyped_pat p, ← infer_pat norm (pat_size p + ty_size u + 1) ge none p u)
 
 def expect_types {α β} (visit : α → Option Ty → Infer β) (xs : List α) (ts : List Ty) : Infer (List β) := do
   guard_i (xs.length == ts.length) s!"E0061: this function takes {ts.length} arguments but {xs.length} were supplied"
@@ -134,8 +163,10 @@ def cast_literal_hint : Expr → Bool
   | _ => false
 
 /-- The two judgments of inference, one level of fuel below. Lean only: in
-`infer_hint_at` the type is only a hint, which the expression need not have. -/
+`infer_hint_at` the type is only a hint, which the expression need not have. `norm_at`
+reads a written type. -/
 structure Inference where
+  norm_at : Genv → PathId → Ty → Infer Ty
   infer_node_at : Genv → PathId → LocalTypes → Ty → Expr → Option Ty → Infer Expr
   infer_hint_at : Genv → PathId → LocalTypes → Ty → Expr → Option Ty → Infer Expr := infer_node_at
   infer_body_at : Genv → PathId → LocalTypes → Ty → Blk → Option Ty → Infer (Blk × Ty)
@@ -284,7 +315,7 @@ def infer_node (prev : Inference) (ge : Genv) (m : PathId) (env : LocalTypes) (r
     finish (.EIf x b' y) t
   | .EIfLet p e b alt => do
     let x ← visit e none
-    let bs ← infer_pattern ge p (← typ x)
+    let (p, bs) ← infer_pattern (prev.norm_at ge m) ge p (← typ x)
     let (b', y, t) ← branches bs b alt
     finish (.EIfLet p x b' y) t
   | .EMatch e arms => do
@@ -292,7 +323,7 @@ def infer_node (prev : Inference) (ge : Genv) (m : PathId) (env : LocalTypes) (r
     let t ← typ x
     let ys ← arms.mapM fun arm => match arm with
       | .mk p g rhs => do
-        let bs ← infer_pattern ge p t
+        let (p, bs) ← infer_pattern (prev.norm_at ge m) ge p t
         let sub := prev.infer_node_at ge m (bs ++ env) ret
         let guard ← opt_i (sub · (some .TyBool)) g
         let y ← sub rhs none
@@ -329,11 +360,9 @@ def loop_type (env : LocalTypes) (label : Option SymId) (leave : Bool) : Infer (
       else if env.length != inside.length then "E0267: jump inside of a closure"
       else "E0268: jump outside of a loop")
 
-/-- The first statement of a block, then the rest with one level less. `norm`
-reads the written type of a `let`; `scrutinee` is the value of a `let` as the place that
-the pattern needs. -/
-def infer_body_with (norm : Genv → PathId → Ty → Infer Ty)
-    (scrutinee : Genv → LocalTypes → List Pat → Expr → Infer Expr) (prev : Inference) (ge : Genv) (m : PathId)
+/-- The first statement of a block, then the rest with one level less. `scrutinee` is the
+value of a `let` as the place that the pattern needs. -/
+def infer_body_with (scrutinee : Genv → LocalTypes → List Pat → Expr → Infer Expr) (prev : Inference) (ge : Genv) (m : PathId)
     (env : LocalTypes) (ret : Ty) (b : Blk) (want : Option Ty) : Infer (Blk × Ty) :=
   let visit := prev.infer_node_at ge m env ret
   -- A jump, as in `Elab/InferInstance.lean`.
@@ -349,7 +378,7 @@ def infer_body_with (norm : Genv → PathId → Ty → Infer Ty)
   | .mk (s :: ss) tail => do
     let (s', env', abrupt) ← match s with
       | .SLet p ann init => do
-        let expected ← opt_i (norm ge m) ann
+        let expected ← opt_i (prev.norm_at ge m) ann
         let x ← opt_i (visit · expected) init
         let x ← opt_i (scrutinee ge env [p]) x
         let t ← match expected.orElse fun _ => x.bind typeof_expr with
@@ -359,7 +388,7 @@ def infer_body_with (norm : Genv → PathId → Ty → Infer Ty)
             fresh_ivar .IKGeneral
         if let (.PVar _ y, some shared) := (p, x.bind closure_value) then
           modify fun s => { s with closure_vars := (s.closures.take 1).map (fun id => (y, id, shared)) ++ s.closure_vars }
-        let bs ← infer_pattern ge p t
+        let (p, bs) ← infer_pattern (prev.norm_at ge m) ge p t
         let abrupt := ge.late_types && x.any fun x => typeof_expr x == some .TyNever
         pure (Stmt.SLet p ann x, uninitialized_bindings x bs ++ env, abrupt)
       | .SExpr e semi => do
@@ -383,6 +412,7 @@ def infer_body_with (norm : Genv → PathId → Ty → Infer Ty)
     return (.mk (s' :: b.stmts) b.tail, if abrupt then .TyNever else u)
 
 def no_inference : Inference where
+  norm_at := fun _ _ _ => throw "fuel"
   infer_node_at := fun _ _ _ _ _ _ => throw "fuel"
   infer_body_at := fun _ _ _ _ _ _ => throw "fuel"
 

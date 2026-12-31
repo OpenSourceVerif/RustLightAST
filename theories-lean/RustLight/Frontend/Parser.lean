@@ -1,7 +1,7 @@
 import RustLight.Frontend.ParseExpr
 import RustLight.Frontend.Attributes
 
-/-! # Source files and crates: `theories/frontend/Parser.thy` -/
+/-! # Source files and crates: `theories/frontend/parser/Parser.thy` -/
 
 namespace RustLight
 

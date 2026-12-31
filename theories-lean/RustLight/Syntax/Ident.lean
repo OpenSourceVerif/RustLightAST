@@ -79,11 +79,16 @@ inductive ReprHint
 inductive Attr
   | Derive (ds : List Derive)
   | Inline
+  | TestAttr
+  | CfgTest
   | Allow (s : LintSettings)
   | Unsafe
   | Repr (hints : List ReprHint)
   | NoMangle (unsf : Bool)
   deriving Repr, BEq, DecidableEq
+
+/-- `#[test]` and `#[cfg(test)]`: the item is only there when the crate is built for its tests. -/
+def for_tests (attrs : List Attr) : Bool := attrs.any fun a => a matches .TestAttr | .CfgTest
 
 /-! ## The symbol table -/
 

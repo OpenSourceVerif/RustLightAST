@@ -103,16 +103,26 @@ def bare_pattern_ctor (ge : Genv) (m : PathId) (s : SymId) : Option PathId := do
   | (_, .FNamed _) => none
   | _ => some p
 
+/-- The path is `PhantomData` of the library. -/
+def is_phantom (ge : Genv) (m p : PathId) : Bool :=
+  ge.late_types && (find_item ge (value_paths ge) m p).isNone &&
+    (std_item ge m p == some (container_names .CPhantom) || standard_container ge m p .CPhantom)
+
 mutual
 
 def mark_pattern (ge : Genv) (m : PathId) : Pat → Pat
   | .PRawIdent s => match bare_pattern_ctor ge m s with
-    | none => .PVar .Shared (.Raw s)
+    | none => if is_phantom ge m [s] then .PTyped (.TyPhantom .TyInfer) .PWild else .PVar .Shared (.Raw s)
     | some p => .PCtor ⟨[s], some p⟩ none
+  | .PAssocUnit p ts n => .PTyped (.TyAdt p ts) (.PCtor (source_path (p.written_path ++ [n])) none)
+  | .PTyped t p => match t, p with
+    | .TyAdt q [u], .PCtor _ none =>
+      if is_phantom ge m q.written_path then .PTyped (.TyPhantom u) .PWild else .PTyped t p
+    | _, _ => .PTyped t (mark_pattern ge m p)
   | .PAt k x p => .PAt k x (mark_pattern ge m p)
   | .PRef k p => .PRef k (mark_pattern ge m p)
   | .PTuple ps => .PTuple (mark_patterns ge m ps)
-  | .PCtor p none => .PCtor p none
+  | .PCtor p none => if is_phantom ge m p.written_path then .PTyped (.TyPhantom .TyInfer) .PWild else .PCtor p none
   | .PCtor p (some ps) => .PCtor p (some (mark_patterns ge m ps))
   | .PStruct p fs rest => .PStruct p (mark_field_patterns ge m fs) rest
   | .POr ps => .POr (mark_patterns ge m ps)
@@ -176,10 +186,16 @@ def bind_pat : Nat → Genv → PathId → Scope → Pat → Fresh Pat
       let (target, shape) ← ctor path
       require_f (ctor_pat_shape shape ps) "E0023: the pattern does not fit the constructor"
       return .PCtor target (← opt_f (·.mapM sub) ps)
-    | .PAssocUnit path _ n => do
-      let (target, shape) ← ctor (source_path (path.written_path ++ [n]))
-      require_f (shape == .FUnit) "the pattern does not fit the constructor"
-      return .PCtor target none
+    | .PTyped t q => do
+      let q ← sub q
+      -- After a variant are the arguments of its enum.
+      let owner := fun (path target : PathRef) =>
+        if path.written_path != target.written_path || (find_item ge (type_namespace ge) m path.written_path).isSome then none
+        else (target.resolved_path.bind (ge.ctor_table.lookup ·)).map (·.1)
+      match t, q with
+      | .TyAdt path ts, .PCtor target _ | .TyAdt path ts, .PStruct target _ _ =>
+        return .PTyped (.TyAdt ((owner path target).elim path fun p => ⟨p, some p⟩) ts) q
+      | _, _ => return .PTyped t q
     | .PStruct path fs rest => do
       let (target, shape) ← ctor path
       let union := target.resolved_path.any (is_union ge)
@@ -299,9 +315,7 @@ def assoc_call (ge : Genv) (m : PathId) (p : PathId) (ts : List Ty) (n : SymId) 
 
 /-- The value `PhantomData::<T>`, which is written `() as PhantomData<T>`. -/
 def phantom_value (ge : Genv) (m p : PathId) (ts : List Ty) : Option EKind :=
-  if ge.late_types && (find_item ge (value_paths ge) m p).isNone &&
-      (std_item ge m p == some (container_names .CPhantom) || standard_container ge m p .CPhantom)
-  then some (.ECast (.mk (.ELit .LUnit) none) (.TyPhantom (ts.headD .TyInfer))) else none
+  if is_phantom ge m p then some (.ECast (.mk (.ELit .LUnit) none) (.TyPhantom (ts.headD .TyInfer))) else none
 
 /-! ## Forms that are replaced
 
@@ -410,7 +424,7 @@ mutual
 def binds_mutably (x : Name) : Pat → Bool
   | .PVar m y => m == .Mut && x == y
   | .PAt m y p => (m == .Mut && x == y) || binds_mutably x p
-  | .PRef _ p => binds_mutably x p
+  | .PRef _ p | .PTyped _ p => binds_mutably x p
   | .PTuple ps | .PCtor _ (some ps) | .POr ps => some_binds_mutably x ps
   | .PStruct _ fs _ => field_binds_mutably x fs
   | .PSlice before rest after => some_binds_mutably x before || some_binds_mutably x after ||
@@ -631,11 +645,13 @@ def resolve_expr (fuel : Nat) (ge : Genv) (m : PathId) (env : Scope) (e : Expr) 
           (ge.late_types && std_item ge m p == some ["convert", "identity"])) "`identity` is not that of std"
         pure (.EIdentity p (← ts.mapM typ) (← sub e))
       | .EBoxNew p e => do
-        require_f (std_new ge m p .CBox) "`Box` is not that of std"
-        pure (.EBoxNew p (← sub e))
+        if std_new ge m p .CBox then pure (.EBoxNew p (← sub e))
+        else if ge.late_types then path_call ge m (p.getD []) [] [← sub e]
+        else throw "`Box` is not that of std"
       | .ERcNew p e => do
-        require_f (std_new ge m p .CRc) "`Rc` is not that of std"
-        pure (.ERcNew p (← sub e))
+        if std_new ge m p .CRc then pure (.ERcNew p (← sub e))
+        else if ge.late_types then path_call ge m (p.getD []) [] [← sub e]
+        else throw "`Rc` is not that of std"
       | .EPanic msg => do
         require_f (standard_panic_macro ge m) "`panic!` is not that of std"
         pure (.EPanic msg)

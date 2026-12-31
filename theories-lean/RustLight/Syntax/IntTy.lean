@@ -1,7 +1,7 @@
 /-!
 # Integer types
 
-`theories/base/RL_Types.thy`, and the ranges from `theories/semantics/RL_Events.thy`.
+`theories/base/RL_Types.thy`, and the ranges from `theories/semantics/memory/RL_Events.thy`.
 -/
 
 namespace RustLight

@@ -15,12 +15,9 @@ impl<T, E> Result<T, E> {
     pub fn unwrap_err(self) -> E {
         match self { Ok(_) => panic!("called `Result::unwrap_err()` on an `Ok` value"), Err(e) => e }
     }
-    pub fn expect(self, msg: &str) -> T {
-        match self { Ok(x) => x, Err(_) => panic!("called `Result::expect()` on an `Err` value") }
-    }
-    pub fn expect_err(self, msg: &str) -> E {
-        match self { Ok(_) => panic!("called `Result::expect_err()` on an `Ok` value"), Err(e) => e }
-    }
+    // Without the value that the message ends with in Rust.
+    pub fn expect(self, msg: &str) -> T { match self { Ok(x) => x, Err(_) => ::std::intrinsics::panic_str(msg) } }
+    pub fn expect_err(self, msg: &str) -> E { match self { Ok(_) => ::std::intrinsics::panic_str(msg), Err(e) => e } }
     pub fn unwrap_or(self, default: T) -> T { match self { Ok(x) => x, Err(_) => default } }
     pub fn as_ref(&self) -> Result<&T, &E> { match self { Ok(x) => Ok(x), Err(e) => Err(e) } }
     pub fn as_mut(&mut self) -> Result<&mut T, &mut E> { match self { Ok(x) => Ok(x), Err(e) => Err(e) } }

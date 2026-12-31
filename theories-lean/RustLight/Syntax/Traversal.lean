@@ -255,7 +255,7 @@ end
 mutual
 
 def pat_size : Pat → Nat
-  | .PAt _ _ p | .PRef _ p => pat_size p + 1
+  | .PAt _ _ p | .PRef _ p | .PTyped _ p => pat_size p + 1
   | .PTuple ps | .PCtor _ (some ps) | .POr ps => pats_size ps + 1
   | .PStruct _ fs _ => field_pats_size fs + 1
   | .PSlice before _ after => pats_size before + pats_size after + 1
@@ -374,7 +374,7 @@ def pat_bindings : Pat → List Name
   | .PRawIdent s => [.Raw s]
   | .PVar _ x | .PByRef _ x => [x]
   | .PAt _ x p => x :: pat_bindings p
-  | .PRef _ p => pat_bindings p
+  | .PRef _ p | .PTyped _ p => pat_bindings p
   | .PTuple ps | .PCtor _ (some ps) => pats_bindings ps
   | .PStruct _ fs _ => field_bindings fs
   | .POr ps => (pats_bindings ps).eraseDups
@@ -395,7 +395,7 @@ mutual
 /-- The variables that a pattern binds by `ref` and `ref mut`. -/
 def ref_bindings : Pat → List (Name × Mut)
   | .PByRef m x => [(x, m)]
-  | .PAt _ _ p | .PRef _ p => ref_bindings p
+  | .PAt _ _ p | .PRef _ p | .PTyped _ p => ref_bindings p
   | .PTuple ps | .PCtor _ (some ps) | .POr ps => refs_bindings ps
   | .PStruct _ fs _ => field_ref_bindings fs
   | .PSlice before _ after => refs_bindings before ++ refs_bindings after

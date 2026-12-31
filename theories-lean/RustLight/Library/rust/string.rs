@@ -110,3 +110,13 @@ impl ::std::ops::Deref for String {
 }
 impl ::std::ops::DerefMut for String { fn deref_mut(&mut self) -> &mut str { self.as_mut_str() } }
 impl Default for String { fn default() -> String { String::new() } }
+
+pub trait ToString { fn to_string(&self) -> String; }
+impl ToString for str { fn to_string(&self) -> String { String::from(self) } }
+impl ToString for String { fn to_string(&self) -> String { self.clone() } }
+impl ToString for char { fn to_string(&self) -> String { ::std::convert::string_char(*self) } }
+impl ToString for bool { fn to_string(&self) -> String { String::from(if *self { "true" } else { "false" }) } }
+impl<T: ?Sized + ToString> ToString for &T { fn to_string(&self) -> String { (**self).to_string() } }
+impl<T: ?Sized + ToString> ToString for &mut T { fn to_string(&self) -> String { (**self).to_string() } }
+impl<T: ?Sized + ToString> ToString for Box<T> { fn to_string(&self) -> String { (**self).to_string() } }
+impl<T: ?Sized + ToString> ToString for ::std::rc::Rc<T> { fn to_string(&self) -> String { (**self).to_string() } }

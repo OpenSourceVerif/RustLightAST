@@ -3,7 +3,7 @@ import RustLight.Memory.Values
 /-!
 # Outcomes
 
-How an evaluation ends: the first part of `theories/semantics/RL_Events.thy`. A panic
+How an evaluation ends: the first part of `theories/semantics/memory/RL_Events.thy`. A panic
 has a reason, and so has a program that is stuck; Isabelle has neither.
 -/
 

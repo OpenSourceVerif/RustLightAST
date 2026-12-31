@@ -11,7 +11,7 @@ function that is not used is not looked at. rustc collects the same instances
 before it makes code.
 
 Isabelle elaborates the body of a function at every call
-(`RL_Execute.prepare_call`).
+(`RL_Generic.prepare_call`).
 -/
 
 namespace RustLight

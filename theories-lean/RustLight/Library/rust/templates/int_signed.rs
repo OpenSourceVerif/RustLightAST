@@ -21,3 +21,4 @@ pub fn rem_euclid(self, rhs: INT) -> INT {
     let r: INT = self % rhs;
     if r < 0 { r.wrapping_add(rhs.wrapping_abs()) } else { r }
 }
+pub fn checked_abs(self) -> Option<INT> { if self < 0 { self.checked_neg() } else { Some(self) } }

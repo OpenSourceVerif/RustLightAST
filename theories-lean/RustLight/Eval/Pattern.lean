@@ -4,7 +4,7 @@ import RustLight.Eval.Operators
 /-!
 # Reading, borrowing and matching by type
 
-The first part of `theories/semantics/RL_Semantics.thy`: what depends on the type
+`theories/semantics/RL_Basic.thy` and `memory/RL_Place.thy`: what depends on the type
 of a place, and matching a value against a pattern.
 -/
 
@@ -114,7 +114,7 @@ def take_value (ge : Genv) (t : Ty) (p : Pointer) : Act Val :=
   | .TyArray _ 0 => if p.misaligned then stuck .Align else return .VTuple []
   | _ => if builtin_copy ge t then read_place p else move_place p
 
-/-- `RL_Execute.transfer`: the same, with new borrows for the references in it. -/
+/-- `RL_Ownership.transfer`: the same, with new borrows for the references in it. -/
 def transfer (ge : Genv) (t : Ty) (p : Pointer) : Act Val := do retag ge none t (← take_value ge t p)
 
 /-! ## Following pointers -/
@@ -170,7 +170,7 @@ def deref_as (ge : Genv) (m : Mut) (t : Ty) (p : Pointer) : Act Pointer := do
   | _ => return q
 
 /-- Follow the pointers from a place of type `t` until `stop` holds of the type
-(`RL_Execute.callable_place`, `RL_Semantics.auto_field`). -/
+(`RL_Place.callable_place`, `RL_Place.auto_field`). -/
 def follow_until (ge : Genv) (m : Mut) (stop : Ty → Bool) (t : Ty) (p : Pointer) : Act Pointer :=
   if stop t || !is_pointer t then return p else match t with
     | .TyLib .Vec _ => deref_as ge m t p
@@ -200,7 +200,7 @@ def index_value : Val → Act Nat
   | .VInt .Usize i => return i.toNat
   | _ => stuck
 
-/-- `RL_Execute.checked_index_place`: the element `i` of the array or slice at a
+/-- `RL_Place.checked_index_place`: the element `i` of the array or slice at a
 place. -/
 def checked_index_place (p : Pointer) (i : Val) : Act Pointer := do
   let i ← index_value i
@@ -239,7 +239,7 @@ def make_union (t u : Ty) (v : Val) : Act Val := do
 
 /-! ## Patterns -/
 
-/-- `RL_Semantics.binding_plan`: the variables of a pattern, each with its type,
+/-- `RL_Basic.binding_plan`: the variables of a pattern, each with its type,
 the place it is for, and the mode of its binding. -/
 abbrev BindingPlan := List (Name × Ty × Pointer × Option Mut)
 
@@ -255,7 +255,7 @@ def literal (t : Ty) (l : Lit) : Act Val :=
     return .VRef .Shared { root := .StaticCell n, elems }
   | _ => emit (literal_val t l)
 
-/-- `RL_Semantics.literal_matches`. A string is compared by its bytes. -/
+/-- `RL_Basic.literal_matches`. A string is compared by its bytes. -/
 def literal_matches (t : Ty) (p : Pointer) (l : Lit) : Act Bool := do
   let v ← read_place p
   match l with
@@ -269,7 +269,7 @@ def literal_int (t : Ty) (l : Lit) : Option Int :=
   | .ResVal (.VInt _ n) => some n
   | _ => none
 
-/-- `RL_Semantics.first_plan`. -/
+/-- `RL_Basic.first_plan`. -/
 def first_plan {α : Type} (test : α → Act (Option BindingPlan)) : List α → Act (Option BindingPlan)
   | [] => return none
   | p :: ps => do
@@ -291,7 +291,7 @@ def only_ctor (path : PathId) : Ty → Bool
   | .TyAdt p _ => p.resolved_path == some path
   | _ => false
 
-/-- `RL_Semantics.match_pattern_with`: whether the value of type `t` at `p` matches,
+/-- `RL_Basic.match_pattern_with`: whether the value of type `t` at `p` matches,
 and the bindings. It is stuck if the pattern does not fit the value. Finding out
 the variant of an enum does not count as an access. What the type tells is not
 looked at: the value may have been moved. -/
@@ -370,14 +370,14 @@ def match_pattern (ge : Genv) : Nat → Option Mut → Pat → Ty → Pointer �
           | some (some x, _) => [(x, if slice then .TySlice u else .TyArray u (n - least), middle, mode)]
           | _ => []
         return some (first ++ bind ++ last)
-    | .PRawIdent _ | .PAssocUnit _ _ _ => stuck
+    | .PRawIdent _ | .PAssocUnit _ _ _ | .PTyped _ _ => stuck
 
 /-- Enough fuel for `match_pattern`. -/
 def pat_fuel (p : Pat) (t : Ty) : Nat := pat_size p + ty_size t + 1
 
 abbrev Venv := List (Name × Pointer)
 
-/-- `RL_Semantics.guard_env`: what a guard sees of the variables. It runs before
+/-- `RL_Basic.guard_env`: what a guard sees of the variables. It runs before
 anything is moved, and reads the parts of the scrutinee in place, or through a
 reference to them. -/
 def guard_env (ge : Genv) : BindingPlan → Act Venv
@@ -388,7 +388,7 @@ def guard_env (ge : Genv) : BindingPlan → Act Venv
       | some m => do alloc_slot (.TyRef none m t) (.Alive (← make_ref ge m t p))
     return (x, q) :: (← guard_env ge plan)
 
-/-- `RL_Semantics.commit_bindings`: the variables of a pattern get their values. -/
+/-- `RL_Basic.commit_bindings`: the variables of a pattern get their values. -/
 def commit_bindings (ge : Genv) : BindingPlan → Act Venv
   | [] => return []
   | (x, t, p, mode) :: plan => do
@@ -398,7 +398,7 @@ def commit_bindings (ge : Genv) : BindingPlan → Act Venv
     let q ← alloc_slot u (.Alive v)
     return (x, q) :: (← commit_bindings ge plan)
 
-/-- `RL_Semantics.bind_value`: a pattern that always matches. -/
+/-- `RL_Basic.bind_value`: a pattern that always matches. -/
 def bind_value (ge : Genv) (pat : Pat) (t : Ty) (p : Pointer) : Act Venv := do
   match ← match_pattern ge (pat_fuel pat t) none pat t p with
   | some plan => commit_bindings ge plan

@@ -70,25 +70,6 @@ def ctor_i (ge : Genv) (p : PathId) (ts : List Ty) (want : Option Ty := none) : 
     (((field_types fs).findSome? (length_error ge owner.dropLast (env.map (·.1)))).getD "unsupported constructor")
   return (fs, args, t, us)
 
-/-- `x.expect("..")` and `x.expect_err("..")` for an `Option` or a `Result` of type `t`. It
-becomes a `match`, since a `panic!` has a literal for its message. -/
-def expect_i (ge : Genv) (x : Expr) (t : Ty) (n : SymId) : List Expr → Option (EKind × Ty)
-  | [.mk (.ELit (.LStr bytes)) _] => do
-    let .TyAdt ⟨_, some p⟩ us := t | none
-    let ctor := fun s => (symbol ge.symbols s).map fun s => (⟨p ++ [s], some (p ++ [s])⟩ : PathRef)
-    let result := some p == std_path ge ["result", "Result"]
-    let (yes, no, u) ← match symbol_name ge.symbols n, us with
-      | "expect", [u] => if some p == std_path ge ["option", "Option"] then some ("Some", "None", u) else none
-      | "expect", [u, _] => if result then some ("Ok", "Err", u) else none
-      | "expect_err", [_, u] => if result then some ("Err", "Ok", u) else none
-      | _, _ => none
-    let y := Name.Gen 3
-    let x := if result then .mk (.EIdentity [] [t] x) (some t) else x
-    return (.EMatch x [.mk (.PCtor (← ctor yes) (some [.PVar .Shared y])) none (.mk (.EVar y) (some u)),
-      .mk (.PCtor (← ctor no) (if result then some [.PWild] else none)) none
-        (.mk (.EPanic (some ⟨bytes, bytes⟩)) (some .TyNever))], u)
-  | _ => none
-
 /-- The function as a value. An `unsafe fn` is a function pointer, since no other
 callable is `unsafe`; a function of a trait or of the library is a closure that calls it. An
 associated constant is its value. -/
@@ -157,11 +138,11 @@ def struct_update (make : List (SymId × Expr) → Expr) (t : Ty) (missing : Lis
     ((fields.map (·.2)).zip ys).foldr (fun (v, y) body => bind y v body) last
 
 /-- A closure, of the type that `code` says. -/
-def closure_i (prev : Inference) (ge : Genv) (m : PathId) (env : LocalTypes) (norm : Ty → Infer Ty) (code : Ty) (mv : Bool)
+def closure_i (prev : Inference) (ge : Genv) (m : PathId) (env : LocalTypes) (code : Ty) (mv : Bool)
     (args : List (Pat × Option Ty)) (rt : Option Ty) (e : Expr) (want : Option Ty) : Infer Expr := do
   let arg_ty := fun ann => match ann with
     | none => fresh_ivar .IKGeneral
-    | some t => norm t
+    | some t => prev.norm_at ge m t
   let ts ← args.mapM fun (_, ann) => arg_ty ann
   let result ← arg_ty rt
   let t := callable_type code ts result
@@ -171,11 +152,11 @@ def closure_i (prev : Inference) (ge : Genv) (m : PathId) (env : LocalTypes) (no
       if us.length == ts.length then some (callable_type code us u) else none
     | _ => none
   if wanted.isSome then expect_ty t wanted
-  let bindings ← (args.zip ts).mapM fun ((p, _), u) => infer_pattern ge p u
+  let (ps, bindings) := (← (args.zip ts).mapM fun ((p, _), u) => infer_pattern (prev.norm_at ge m) ge p u).unzip
   let mark ← fresh_ivar .IKGeneral
   let x ← prev.infer_node_at ge m (bindings.flatten ++ (CLOSURE_MARK, .AccessShared, mark) :: env) result e (some result)
   if let .TyVar id := mark then modify fun s => { s with closures := id :: s.closures }
-  return .mk (.EClosure mv ((args.map (·.1)).zip (ts.map some)) (some result) x) (some t)
+  return .mk (.EClosure mv (ps.zip (ts.map some)) (some result) x) (some t)
 
 /-- The type of a loop and its body. `valued`: a `break` may have a value. The type is
 `!` if no `break` leaves the loop. -/
@@ -212,9 +193,11 @@ def infer_conditions (prev : Inference) (ge : Genv) (m : PathId) (ret : Ty) :
     let x ← prev.infer_node_at ge m env ret e (if p.isNone then some .TyBool else none)
     let x ← scrutinee_i ge env p.toList x
     let t ← expr_type x
-    let bs ← match p with
-      | none => pure []
-      | some q => infer_pattern ge q t
+    let (p, bs) ← match p with
+      | none => pure (none, [])
+      | some q => do
+        let (q, bs) ← infer_pattern (prev.norm_at ge m) ge q t
+        pure (some q, bs)
     let (ys, env') ← infer_conditions prev ge m ret (bs ++ env) cs
     return ((p, x) :: ys, env')
 
@@ -652,7 +635,6 @@ def instance_node (theta : TyContext) (self : Option Ty) (prev : Inference) (ge 
       | .TyVar _ => false
       | t => has_inherent_clone ge t
     if n == SYM_CLONE && ts.isEmpty && args.isEmpty && !inherent then clone_i ge env x
-    else if let some (node, u) := expect_i ge x (← expr_type x) n args then finish node u
     else if target == some [] then do
       let t ← expr_type x
       let s ← get
@@ -776,7 +758,7 @@ def instance_node (theta : TyContext) (self : Option Ty) (prev : Inference) (ge 
     let code ← match typeof_expr e with
       | some (.TyConst n) => pure (closure_type_code n (theta.map (·.2) ++ self.toList))
       | _ => fresh_ivar .IKGeneral
-    closure_i prev ge m env norm code mv args rt body want
+    closure_i prev ge m env code mv args rt body want
   | .ECast e raw => do
     let t ← norm raw
     match t with
@@ -963,7 +945,7 @@ def instance_node (theta : TyContext) (self : Option Ty) (prev : Inference) (ge 
     joined (.EIf x b' y) t (b'.tail.toList ++ y.toList)
   | .EIfLet p e b alt => do
     let x ← scrutinee_i ge env [p] (← visit e none)
-    let bs ← infer_pattern ge p (← expr_type x)
+    let (p, bs) ← infer_pattern norm ge p (← expr_type x)
     let (b', y, t) ← branches bs b alt
     joined (.EIfLet p x b' y) t (b'.tail.toList ++ y.toList)
   | .EIfLetChain cs b alt => do
@@ -978,7 +960,7 @@ def instance_node (theta : TyContext) (self : Option Ty) (prev : Inference) (ge 
     let mut returns := false
     for arm in arms do
       let .mk p g rhs := arm
-      let bs ← infer_pattern ge p t
+      let (p, bs) ← infer_pattern norm ge p t
       let sub := prev.infer_node_at ge m (bs ++ env) ret
       let guard ← opt_i (sub · (some .TyBool)) g
       let y ← sub rhs want
@@ -1044,12 +1026,13 @@ def instance_inference (theta : TyContext) (self : Option Ty) : Nat → Inferenc
   | k + 1 =>
     let prev := instance_inference theta self k
     let hinted := instance_node theta self prev
-    { infer_hint_at := hinted
+    { norm_at := fun ge m => norm_i ge m theta self
+      infer_hint_at := hinted
       infer_node_at := fun ge m env ret e want => do
         let x ← hinted ge m env ret e want
         match want with
         | none => return x
         | some t => coerce_i ge env x t
-      infer_body_at := infer_body_with (fun ge m => norm_i ge m theta self) scrutinee_i prev }
+      infer_body_at := infer_body_with scrutinee_i prev }
 
 end RustLight

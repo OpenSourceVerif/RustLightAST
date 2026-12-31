@@ -1,5 +1,6 @@
 // The implementations of `From`: `T::from(x)` and `x.into()` call the one that fits both types.
-pub fn same<T>(t: T) -> T { t }
+// `identity` is the one for a value that has the type already.
+pub fn identity<T>(x: T) -> T { x }
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Infallible {}
 

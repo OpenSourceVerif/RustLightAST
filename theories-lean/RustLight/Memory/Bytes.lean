@@ -249,7 +249,7 @@ def Mem.extent (m : Mem) (a : Address) : Nat × Nat :=
   | none => (0, 1)
   | some b =>
     let l := ((shape_at m.ge b.ty (m.root_value a)).map (·.1)).getD { size := 8, align := 8 }
-    (l.size, if b.counted then max 8 l.align else b.align.getD l.align)
+    (l.size, if b.counts.isSome then max 8 l.align else b.align.getD l.align)
 
 /-- The cell of a `Box` or a `Vec` without bytes. They allocate nothing, so for Rust it is no
 storage. (But a callable is always taken for one, as it is known by its value only.) The same
@@ -257,7 +257,7 @@ holds for the cell of something that is only an address. -/
 def Mem.no_block (m : Mem) (a : Address) : Bool :=
   match a with
   | .StackSlot _ => false
-  | .HeapCell _ => (m.block a).any fun b => !b.counted && !(b.ty matches .TyDynFn _ _) && size_of m.ge b.ty == some 0
+  | .HeapCell _ => (m.block a).any fun b => b.counts.isNone && !(b.ty matches .TyDynFn _ _) && size_of m.ge b.ty == some 0
   | .StaticCell _ => (m.block a).any (·.absent)
 
 /-- Give a storage an address, if it has none. It is a multiple of the alignment and of

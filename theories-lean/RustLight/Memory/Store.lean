@@ -5,7 +5,7 @@ import RustLight.Memory.Layout
 /-!
 # Storage
 
-The state of the memory of `theories/semantics/RL_Store.thy`, and the parts of the
+The state of the memory of `theories/semantics/memory/RL_Store.thy`, and the parts of the
 values in it.
 
 The memory is growing sequences of storage: the slots of the stack, the cells of
@@ -23,22 +23,31 @@ namespace RustLight
 
 /-! ## The state of storage -/
 
-/-- `RL_Store.slot_state`. -/
+/-- `RL_Store.stack_slot` and `RL_Store.heap_cell`, which has the number of the `Rc`s in it, too. Here
+it is in the `Block`. -/
 inductive SlotState
   | Alive (v : Val)
   | Moved
   | Dead
   deriving Repr, BEq, Inhabited
 
+/-- The numbers in front of the value of an `Rc`. `strong`: its `Rc`s; without one the value is dropped,
+or is being dropped. `weak`: its `Weak`s, and one more for all `Rc`s together until the value has been
+dropped. The block ends when there is none. -/
+structure Counts where
+  strong : Nat := 1
+  weak : Nat := 1
+  deriving Repr, Inhabited
+
 /-- What is known about a storage: the type it was made for, its alignment if that is
-not the one of the type, and its numeric address, once it has one. `counted`: the block
-belongs to `Rc`s, so the numbers of its owners are in front of the value. `absent`: for Rust
-there is only an address, but something without bytes was found there. -/
+not the one of the type, and its numeric address, once it has one. `counts`: the numbers of
+its owners, if it belongs to `Rc`s. `absent`: for Rust there is only an address, but something
+without bytes was found there. -/
 structure Block where
   ty : Ty
   align : Option Nat := none
   address : Option Nat := none
-  counted : Bool := false
+  counts : Option Counts := none
   absent : Bool := false
   deriving Repr, Inhabited
 
@@ -46,10 +55,6 @@ structure Block where
 
 * `slot_blocks`, `heap_blocks`, `static_blocks`: a `Block` for each storage;
 * `open_slots`: the slots that have not ended, the last one first;
-* `rc_extra`: a live cell owned by `Rc`s has one owner that is not counted, and
-  is in this list once for every further owner;
-* `rc_weak`: a cell once for every `Weak` to it; `dying`: the cells without an owner
-  that go on for a `Weak`, or until their value has been dropped;
 * `statics`: the cells of the statics that are initialised. `readonly`: the
   static cells that may not be written;
 * `literals`, `functions`: the static cells of the literals and of the functions whose
@@ -73,9 +78,6 @@ structure Mem where
   slot_blocks : Array Block := #[]
   heap_cells : Array SlotState := #[]
   heap_blocks : Array Block := #[]
-  rc_extra : List Nat := []
-  rc_weak : List Nat := []
-  dying : List Nat := []
   static_cells : Array SlotState := #[]
   static_blocks : Array Block := #[]
   statics : List (PathId × Nat) := []

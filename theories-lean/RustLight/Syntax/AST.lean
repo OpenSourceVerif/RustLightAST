@@ -14,7 +14,7 @@ statics, the types and functions of the standard library, ranges, slice
 patterns, jumps as expressions, labels, `for`, `let else`, default methods.
 Some of these forms are only written in the source, and elaboration replaces
 them: `ERepeatOf`, `TyArrayOf`, `EFor`, `ETry`, `EAssocPath`, `ETraitPath`,
-`SLetElse`, `TyLifetime`.
+`SLetElse`, `TyLifetime`, `PTyped`.
 Others only appear after elaboration: `EBuiltin`, `TyLib`.
 -/
 
@@ -185,11 +185,34 @@ def container_type : ContainerKind → Ty → Ty
   | .CRc, t => .TyRc t
   | .CPhantom, t => .TyPhantom t
 
+/-! ## Macros -/
+
+inductive Delim
+  | Round | Square | Curly
+  deriving Repr, BEq, DecidableEq, Inhabited
+
+inductive LexKind
+  | NameTok | LiteralTok | PunctTok | CommentTok
+  deriving Repr, BEq, DecidableEq, Inhabited
+
+inductive Lexeme
+  | Atom (k : LexKind) (s : String)
+  | Group (d : Delim) (ts : List Lexeme)
+  deriving Repr, BEq, Inhabited
+
+/-- A macro of the crate as its tokens: `macro_rules!` with one rule, and `name!(..);` as an
+item. It is read and printed, and is not expanded. -/
+inductive MacroItem
+  | MacroRules (name : String) (lhs rhs : List Lexeme)
+  | MacroInvocation (name : String) (args : List Lexeme)
+  deriving Repr, BEq, Inhabited
+
 /-! ## Patterns, bounds and signatures -/
 
 /-- Lean only: `PSlice before rest after` is `[a, b, .., z]`; `rest` is the
 variable of `rest @ ..`, if there is `..`, and if it has one. `PByRef m x` is `ref x`
-or `ref mut x`. -/
+or `ref mut x`. `PTyped t p` is `p` for a value of type `t`: in `E::<u8>::A(x)` that is
+`E<u8>`. It is there until the types are inferred. -/
 inductive Pat
   | PWild
   | PRawIdent (s : SymId)
@@ -205,6 +228,7 @@ inductive Pat
   | PRange (lo : Option Lit) (k : RangeK) (hi : Option Lit)
   | PSlice (before : List Pat) (rest : Option (Option Name × Mut)) (after : List Pat)
   | PByRef (m : Mut) (x : Name)
+  | PTyped (t : Ty) (p : Pat)
   deriving Repr, BEq, Inhabited
 
 /-- Lean only: `BMaybeSized` is `?Sized`. -/
@@ -406,6 +430,7 @@ inductive Item
   | IConst (vis : Vis) (n : SymId) (t : Ty) (e : Expr)
   | IStatic (attrs : List Attr) (vis : Vis) (m : Mut) (n : SymId) (t : Ty) (e : Expr)
   | IUse (vis : Vis) (t : UseTree)
+  | IMacro (m : MacroItem)
   | IMod (vis : Vis) (n : SymId) (items : Option (List Item))
   | IAttributed (attrs : List Attr) (i : Item)
   | IDiscriminants (values : List (SymId × Expr)) (i : Item)

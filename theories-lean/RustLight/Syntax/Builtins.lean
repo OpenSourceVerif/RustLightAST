@@ -83,6 +83,8 @@ inductive Builtin
   | VecNew | VecWithCapacity | VecFrom | VecFromRaw | VecLen | VecCapacity | VecReserve | VecSetLen | VecAsPtr | VecAsMutPtr
   -- `CatchUnwind f place`: runs `f`, and writes its result to the place unless it panics
   | CatchUnwind
+  -- a panic with a text that is not a literal
+  | PanicStr
   deriving Repr, BEq, DecidableEq, Inhabited
 
 /-- The functions that may only be called in an `unsafe` block or function. -/

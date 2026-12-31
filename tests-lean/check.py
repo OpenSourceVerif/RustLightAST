@@ -9,7 +9,7 @@ builds `rustlight` and `rltest` (`theories-lean`), and checks that
   the same value, or a panic with the same message; except the ones in REFUSED,
   which the frontend does not take;
 * the resolver and the elaborator accept and reject the crates of
-  `experiments/elab_diff_test` as RustLight should;
+  `experiments/differential/elaboration` as RustLight should;
 * every program of `rust/invalid.rs` is rejected by rustc, with the error it
   names, and in Lean it is refused, or found out when it runs;
 * what is printed for a source is read again as the same tree;
@@ -30,13 +30,14 @@ import tempfile
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
 LEAN = ROOT / 'theories-lean'
-CRATES = ROOT / 'experiments/elab_diff_test'
+CRATES = ROOT / 'experiments/differential/elaboration'
 FIXTURES = ROOT / 'experiments/semantic_validation/fixtures'
 # suite: (Rust source, whether it must be the root of the crate)
 SOURCES = {
-    'diff_test': (ROOT / 'experiments/diff_test/cases.rs', True),
+    'diff_test': (ROOT / 'experiments/differential/evaluation/cases.rs', True),
     **{name: (FIXTURES / f'{name}.rs', False) for name in ('core', 'data', 'flow', 'scope_cases', 'ownership')},
     'extra': (HERE / 'rust/extra.rs', False),
+    'frontend': (HERE / 'rust/frontend.rs', False),
 }
 # Functions of extra.rs that the frontend refuses.
 REFUSED = {'case_string_pattern'}

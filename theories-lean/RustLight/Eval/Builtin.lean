@@ -319,7 +319,7 @@ def block_at (p : Val) (size align : Nat) : Act Pointer := do
   match p.root, ← look (·.place p) with
   | .HeapCell _, some (_, 0) =>
     if (← look (·.live p.root)) && (← look (·.extent p.root)) == (size, align) &&
-      !(← look (·.block p.root)).any (·.counted) then return p else stuck .BadFree
+      !(← look (·.block p.root)).any (·.counts.isSome) then return p else stuck .BadFree
   | _, _ => stuck .BadFree
 
 /-- The type of a block after it got another size. -/
@@ -567,6 +567,10 @@ def slice_call (ge : Genv) (d : Dropper) (ts : List Ty) (t : Ty) (f : Builtin) (
   | .IsCopy, [] => return .VBool (builtin_copy ge t)
   | .NeedsDrop, [] => return .VBool (type_needs_drop ge (fun c => (d.user c).isSome) (type_fuel ge t) t)
   | .UnreachableUnchecked, [] => stuck .Contract
+  | .PanicStr, [v] => do
+    let (p, start, n) ← slice_of v
+    let bytes ← (List.range n).mapM fun i => do int_arg (← read_place (element p (start + i)))
+    emit (.ResPanic (.Message (bytes.map fun b => UInt8.ofNat b.toNat)))
   | _, _ => other
 
 /-- Integers. -/
@@ -709,7 +713,7 @@ def owner_call (ge : Genv) (t : Ty) (f : Builtin) (vs : List Val) (other : Act V
     | _ => stuck .BadFree
   -- `Rc<T>` and `Weak<T>`
   | .RcStrongCount, [r] | .RcWeakCount, [r] | .WeakStrongCount, [r] => do
-    let count := fun h => return usize (← look fun m => if f == .RcWeakCount then m.rc_weak.count h else m.strong_count h)
+    let count := fun h => return usize (← look fun m => if f == .RcWeakCount then (m.counts h).weak - 1 else m.strong_count h)
     match ← read_place (← target r) with
     | .VRc p => do
       let .HeapCell h := p.root | stuck .BadFree
@@ -746,14 +750,14 @@ def owner_call (ge : Genv) (t : Ty) (f : Builtin) (vs : List Val) (other : Act V
     | .HeapCell _, some (_, 0) =>
       if !(← look (·.live p.root)) then stuck .Dangling
       -- The numbers of the owners would be in front of the block.
-      else if (← look (·.block p.root)).any (·.counted) then return .VRc p else stuck .Bounds
+      else if (← look (·.block p.root)).any (·.counts.isSome) then return .VRc p else stuck .Bounds
     | _, _ => stuck .BadFree
   | .RcDowngrade, [r] => do
     match ← read_place (← target r) with
     | .VRc p => do
       let .HeapCell h := p.root | stuck .BadFree
       use_counters p
-      modify_mem fun m => { m with rc_weak := h :: m.rc_weak }
+      retain_weak h
       return .VWeak h
     | _ => stuck
   | .WeakNew, [] => return .VAddr 0
@@ -763,7 +767,10 @@ def owner_call (ge : Genv) (t : Ty) (f : Builtin) (vs : List Val) (other : Act V
     | _ => return .VAddr (2 ^ 64 - 1)
   | .WeakFromRaw, [.VPtr p] => do
     match p.root, ← look (·.place p) with
-    | .HeapCell h, some (_, 0) => if ← look (·.rc_weak.contains h) then return .VWeak h else stuck .BadFree
+    | .HeapCell h, some (_, 0) => do
+      -- One is for the `Rc`s.
+      let c ← look (·.counts h)
+      if min c.strong 1 < c.weak then return .VWeak h else stuck .BadFree
     | _, _ => stuck .BadFree
   | .WeakFromRaw, [.VAddr n ..] => if n = 2 ^ 64 - 1 then return .VAddr 0 else stuck .BadFree
   | .WeakUpgrade, [r] => do

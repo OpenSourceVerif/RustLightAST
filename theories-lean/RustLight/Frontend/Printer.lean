@@ -3,7 +3,7 @@ import RustLight.Frontend.ExprPrecedence
 /-!
 # Printer
 
-`theories/frontend/Printer.thy`: the syntax tree as Rust source. What is
+`theories/frontend/printer/Printer.thy`: the syntax tree as Rust source. What is
 printed is read back as the same tree.
 -/
 
@@ -176,6 +176,11 @@ def assoc_path_text (tab : Symtab) (p : PathRef) (ts : List Ty) (n : SymId) : St
   (if p.written_path.isEmpty then angles (types_text tab ts) else path_text tab p.written_path ++ turbofish tab ts) ++
     "::" ++ name_text tab n
 
+/-- The path `p` with the type arguments `ts` after `q`, with which it begins. -/
+def typed_path_text (tab : Symtab) (q : PathRef) (ts : List Ty) (p : PathRef) : String :=
+  path_text tab q.written_path ++ turbofish tab ts ++
+    String.join ((p.written_path.drop q.written_path.length).map ("::" ++ name_text tab ·))
+
 /-! ## Patterns -/
 
 mutual
@@ -194,6 +199,12 @@ def pattern_text_in (tab : Symtab) (nested : Bool) : Pat → String
   | .PCtor p (some ps) => path_text tab p.written_path ++ parens (comma_join (patterns_text tab false ps))
   | .PStruct p fs rest => path_text tab p.written_path ++ " " ++
       braces (comma_join (field_patterns_text tab fs ++ if rest then [".."] else []))
+  | .PTyped (.TyAdt q ts) (.PCtor p none) => typed_path_text tab q ts p
+  | .PTyped (.TyAdt q ts) (.PCtor p (some ps)) =>
+    typed_path_text tab q ts p ++ parens (comma_join (patterns_text tab false ps))
+  | .PTyped (.TyAdt q ts) (.PStruct p fs rest) => typed_path_text tab q ts p ++ " " ++
+      braces (comma_join (field_patterns_text tab fs ++ if rest then [".."] else []))
+  | .PTyped _ p => pattern_text_in tab nested p
   | .POr ps =>
     let alternatives := " | ".intercalate (patterns_text tab true ps)
     if nested then parens alternatives else alternatives
@@ -247,6 +258,8 @@ def repr_text : ReprHint → String
 
 def attr_text : Attr → String
   | .Inline => "#[inline]\n"
+  | .TestAttr => "#[test]\n"
+  | .CfgTest => "#[cfg(test)]\n"
   | .Repr hints => "#[repr" ++ parens (comma_join (hints.map repr_text)) ++ "]\n"
   | .Derive ds => "#[derive" ++ parens (comma_join (ds.map derive_text)) ++ "]\n"
   | .Allow spec => "#[" ++ lint_text spec ++ "]\n"
@@ -283,6 +296,27 @@ def signature_text (tab : Symtab) (s : FnSig) : String :=
   (if s.is_const then "const " else "") ++ fn_words ⟨s.is_unsafe, s.abi⟩ ++ " " ++ name_text tab s.name ++ angles (s.gparams.map (gparam_text tab)) ++
     parens (comma_join (s.args.map fun (p, t) => pattern_text_in tab true p ++ ": " ++ type_text tab t)) ++
     optional_text " -> " (type_text tab) s.ret ++ where_text tab s.preds
+
+/-! ## Macros -/
+
+mutual
+
+def token_text : Lexeme → String
+  | .Atom _ s => s ++ " "
+  | .Group .Round ts => "( " ++ tokens_text ts ++ ") "
+  | .Group .Square ts => "[ " ++ tokens_text ts ++ "] "
+  | .Group .Curly ts => "{ " ++ tokens_text ts ++ "} "
+
+def tokens_text : List Lexeme → String
+  | [] => ""
+  | t :: ts => token_text t ++ tokens_text ts
+
+end
+
+def macro_text : MacroItem → String
+  | .MacroRules n lhs rhs => "macro_rules! " ++ n ++ " { " ++ token_text (.Group .Round lhs) ++ "=> " ++
+      token_text (.Group .Curly rhs) ++ "}"
+  | .MacroInvocation n args => n ++ "!" ++ token_text (.Group .Round args) ++ ";"
 
 /-! ## Expressions -/
 
@@ -561,6 +595,7 @@ def item_text (tab : Symtab) : Item → String
   | .IStatic attrs v m n t e => attrs_text attrs ++ vis_text v ++ "static " ++ mut_text m ++ name_text tab n ++
       ": " ++ type_text tab t ++ " = " ++ expression_text tab 0 e ++ ";"
   | .IUse v tree => vis_text v ++ "use " ++ use_text tab tree ++ ";"
+  | .IMacro m => macro_text m
   | .IMod v n none => vis_text v ++ "mod " ++ name_text tab n ++ ";"
   | .IMod v n (some xs) => vis_text v ++ "mod " ++ name_text tab n ++ " " ++
       braces ("\n".intercalate (items_text tab xs))
