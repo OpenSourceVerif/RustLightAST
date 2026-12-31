@@ -72,10 +72,10 @@ definition p4_frame :: "resources \<Rightarrow> memory \<Rightarrow> footprint \
        else heap_root i \<in> H \<or> heap_cells t ! i = HeapDead)"
 
 definition p4_spec :: "p4_args \<Rightarrow> ('a \<Rightarrow> p4_args) \<Rightarrow> shape \<Rightarrow> ('b \<Rightarrow> shape) \<Rightarrow> ('a,'b) fn_spec" where
-  "p4_spec ds ins result out = interface (p4_calls ds)
+  "p4_spec ds ins result out = return_spec (\<lambda>_. True) (p4_calls ds)
     (\<lambda>x vs s. \<exists>W. p4_arguments (ins x) s vs W \<and> resource_ok s W)
-    (\<lambda>y _ _ v t. \<exists>H. out y t H v \<and> result t H v)
-    (\<lambda>_ vs s v t. \<forall>W. p4_arguments ds s vs W \<and> resource_ok s W \<longrightarrow>
+    (\<lambda>y v t. \<exists>H. out y t H v \<and> result t H v)
+    (\<lambda>vs s v t. \<forall>W. p4_arguments ds s vs W \<and> resource_ok s W \<longrightarrow>
       (\<exists>H. result t H v \<and> p4_frame W s H t))"
 
 definition p4_import where

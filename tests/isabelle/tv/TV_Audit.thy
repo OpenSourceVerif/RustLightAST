@@ -27,6 +27,7 @@ local
     wf_rel_fn apply_fn wf_captures closure_repI function_itemI rc_target rc_functionE
     call_shared_fn quiet_frame bool_invoke bool_shared_invoke repeat_shared captured_call
     bool_closureI identity_callback capture_read comp_callback comp_many
+    fn_return_iff return_target_iff return_source_iff return_spec_full refined_call
     interface_iff caller_keeps input_loan update_and_return method_contractD checked_instance_contract
     peano_layout.rep_wf peano_layout.rep_unique peano_layout.rep_step peano_layout.legal_iff
     peano_layout.rep_exact peano_layout.rep_frame peano_layout.member_rank peano_layout.no_cycle

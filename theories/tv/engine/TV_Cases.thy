@@ -57,6 +57,6 @@ lemma tv_unbounded_first:
   apply (rule tv_unbounded_input[where encode="\<lambda>z. int (fst z)" and t=U128
      and x="(Suc (nat (high_int U128)),undefined)" and b=b and ds=ds
      and rs="rs (Suc (nat (high_int U128)),undefined)"])
-  by (auto simp: p4_spec_def interface_def p4_calls_def)
+  by (auto simp: p4_spec_def return_spec_def p4_calls_def)
 
 end

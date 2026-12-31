@@ -16,6 +16,6 @@ lemma tv_machine_failure:
     (p4_spec [(b,p4_machine U128)] (\<lambda>n. [(b,p4_exact (VInt U128 (int n)))]) result out)"
   apply (rule tv_unbounded_input[where encode=int and t=U128 and x="Suc (nat (high_int U128))"
       and ds="[]" and rs="[]" and b=b])
-  by (auto simp: p4_spec_def interface_def p4_calls_def)
+  by (auto simp: p4_spec_def return_spec_def p4_calls_def)
 
 end

@@ -78,6 +78,15 @@ goals directory. The SHA-256 fields cover the uncompressed YXML terms.
 
 ## Contracts
 
+Both profiles use [`return_spec`](../../../theories/tv/specification/TV_Interface.thy).
+Write `q = (vs, s)` for the arguments and initial memory, and `r = (v, t)` for
+the return value and final memory. For each related pair `I(x,q)` in the
+fixed source and target domains, `execution_refinement` requires a normal
+execution to an `r` satisfying both `O(f(x),r)` and `E(q,r)`. Only the effect
+relation compares the two Rust states. The adapters `fn_return_iff` and
+`p4_return_iff` keep the original entry judgments and proof archives usable
+under the matching generator lock. Regenerate the archive after a lock change.
+
 [First-order goals](P4_Contract.thy) keep the full HOL domain. Nullary
 entries take unit. Multiple arguments form a right-nested product. The
 target scope is independent of the HOL argument and execution. The

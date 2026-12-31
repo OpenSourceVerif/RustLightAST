@@ -16,8 +16,8 @@ lemma tv_groundI [tv_refinement_rules]:
       (\<forall>W. p4_arguments ds s vs W \<and> resource_ok s W \<longrightarrow>
         (\<exists>H. result t H v \<and> p4_frame W s H t)))"
   shows "fn_refinement ge p f (p4_spec ds ins result out)"
-  unfolding fn_refinement_def fn_pre_def fn_post_def p4_spec_def interface_def
-  using assms unfolding p4_calls_def by simp
+  unfolding p4_spec_def fn_return_iff execution_refinement_def
+  using assms unfolding p4_calls_def reaches_def by simp
 
 lemma tv_extendedI [tv_refinement_rules]:
   assumes "\<And>x vs s. p4_scope ds vs s \<Longrightarrow> p4_calls (ins x) vs s \<Longrightarrow>
@@ -25,28 +25,28 @@ lemma tv_extendedI [tv_refinement_rules]:
       (\<exists>H. out (f x) t H v \<and> result t H v) \<and>
       p4_clean vs s v t \<and> (\<forall>W. p4_arguments ds s vs W \<longrightarrow> agrees_on (shared W) s t))"
   shows "p4_refine call f (p4_extended ds ins result out)"
-  unfolding p4_refine_def fn_pre_def fn_post_def p4_extended_def interface_def
-  using assms by simp
+  unfolding p4_extended_def p4_return_iff execution_refinement_def
+  using assms unfolding reaches_def by simp
 
 lemma tv_target_ground [tv_target_rules]:
   "(\<And>vs s. p4_calls ds vs s \<Longrightarrow> \<exists>x. p4_calls (ins x) vs s) \<Longrightarrow>
     target_covered (p4_calls ds) (p4_spec ds ins result out)"
-  by (simp add: target_covered_def fn_pre_def p4_spec_def interface_def p4_calls_def)
+  by (simp add: target_covered_def fn_pre_def p4_spec_def return_spec_def p4_calls_def)
 
 lemma tv_target_extended [tv_target_rules]:
   "(\<And>vs s. p4_scope ds vs s \<Longrightarrow> \<exists>x. p4_calls (ins x) vs s) \<Longrightarrow>
     target_covered (p4_scope ds) (p4_extended ds ins result out)"
-  by (simp add: target_covered_def fn_pre_def p4_extended_def interface_def)
+  by (simp add: target_covered_def fn_pre_def p4_extended_def return_spec_def)
 
 lemma tv_source_ground [tv_source_rules]:
   "(\<And>x. \<exists>vs s. p4_calls ds vs s \<and> p4_calls (ins x) vs s) \<Longrightarrow>
     source_covered (p4_calls ds) (p4_spec ds ins result out)"
-  by (simp add: source_covered_def p4_spec_def interface_def p4_calls_def)
+  by (simp add: source_covered_def p4_spec_def return_spec_def p4_calls_def)
 
 lemma tv_source_extended [tv_source_rules]:
   "(\<And>x. \<exists>vs s. p4_scope ds vs s \<and> p4_calls (ins x) vs s) \<Longrightarrow>
     source_covered (p4_scope ds) (p4_extended ds ins result out)"
-  by (simp add: source_covered_def p4_extended_def interface_def)
+  by (simp add: source_covered_def p4_extended_def return_spec_def)
 
 lemma tv_reject_missing_input [tv_coverage_rules]:
   "(\<And>vs s. C vs s \<Longrightarrow> \<not> I x vs s) \<Longrightarrow>
@@ -68,6 +68,22 @@ proof -
   obtain l where two: "\<And>n. n \<ge> l \<Longrightarrow> run (A n) s = (ResVal w,u)"
     using assms(2) unfolding exec_def by blast
   show ?thesis using one[of "max k l"] two[of "max k l"] by simp
+qed
+
+text \<open>Property preservation uses the same execution and a unique
+  interpretation of its output. It requires neither coverage judgment.\<close>
+corollary return_property_preservation:
+  assumes R: "execution_refinement call A C f I Out E"
+    and pre: "A x" "C vs s" "I x vs s" "P x"
+    and source: "\<And>z. A z \<Longrightarrow> P z \<Longrightarrow> Q z (f z)"
+    and run: "exec (\<lambda>k. call k vs) s v t" and obs: "Out y v t"
+    and unique: "\<And>a b. Out a v t \<Longrightarrow> Out b v t \<Longrightarrow> a = b"
+  shows "Q x y \<and> E vs s v t"
+proof -
+  obtain w u where ex: "exec (\<lambda>k. call k vs) s w u" and out: "Out (f x) w u" and eff: "E vs s w u"
+    using R pre unfolding execution_refinement_def by blast
+  from tv_exec_unique[OF run ex] out eff have "Out (f x) v t" "E vs s v t" by simp_all
+  with unique[OF obs] source[OF pre(1,4)] show ?thesis by blast
 qed
 
 lemma tv_all_interpretations [tv_call_rules]:

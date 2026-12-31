@@ -6,6 +6,8 @@
 
 **R、T、S 分别保留执行、目标覆盖和源覆盖的证明义务。** [TV_Entries](TV_Entries.thy) 对一阶接口 `p4_spec` 与扩展接口 `p4_extended` 各有三条入口规则。应用后都要证明剩余前提。类型族还须履行准入、准备、分派、类型类与双向量词义务。同一组表示必须同时满足模型、R、T 和 S。
 
+**两个入口都使用同一条[执行精化定义](../specification/TV_Interface.thy)。** `fn_return_iff` 和 `p4_return_iff` 分别连接普通函数与带类型实参或方法的调用。`tv_groundI` 与 `tv_extendedI` 经等价定理恢复原始入口命题。$O(f(x),r)$ 只看返回值和终态，$E(q,r)$ 只看 Rust 调用与执行结果。`return_property_preservation` 在可达结果的解释唯一时迁移源性质。
+
 | 集合 | 适用条件与保留的义务 |
 |---|---|
 | `tv_refinement_rules` | 任意合法状态与相关输入。须证明正常返回、结果表示和原接口的资源效果 |

@@ -55,10 +55,10 @@ lemma tv_dyn_result_mono [tv_induction_rules]:
 proof -
   let ?S = "\<lambda>r. p4_extended ds ins result r"
   have pre: "fn_pre (?S out') x vs u = fn_pre (?S out) x vs u" for x vs u
-    by (simp add: fn_pre_def p4_extended_def interface_def)
+    by (simp add: fn_pre_def p4_extended_def return_spec_def)
   have post: "fn_post (?S out) x y vs u v t \<Longrightarrow> fn_post (?S out') x y vs u v t"
     for x y vs u v t using le
-    by (fastforce simp: le_fun_def fn_post_def p4_extended_def interface_def)
+    by (fastforce simp: le_fun_def fn_post_def p4_extended_def return_spec_def)
   show ?thesis unfolding le_fun_def p4_dyn_def pre reaches_def
     by (fastforce intro: post)
 qed

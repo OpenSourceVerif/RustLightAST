@@ -4,7 +4,16 @@
 
 ## 阅读入口
 
-**先读[函数规格](specification/TV_Fn_Spec.thy)和[接口](specification/TV_Interface.thy)。** 对选定的调用范围分别检查执行精化、目标覆盖和源覆盖。
+**返回值接口的主定理是[执行精化](specification/TV_Interface.thy)（R）。** 固定 HOL 输入范围 $A$、Rust 合法调用范围 $C$ 及三项关系。把实参与初始内存记为 $q$，返回值与终态内存记为 $r$。每个入口 $p$ 对照源函数 $f$ 单独证明
+
+$$
+\forall x\in A.\ \forall q\in C.\ I(x,q)\Longrightarrow
+\exists r.\ p(q)\Downarrow r\land O(f(x),r)\land E(q,r).
+$$
+
+输入关系 $I$ 解释实参，输出关系 $O$ 只在终态解释返回值。资源关系 $E$ 比较调用前后的 Rust 资源，约束保护、释放和所有权转移。Isabelle 中的 `execution_refinement` 把 $q,r$ 的分量分别传入。`return_spec` 将这三个二元关系接到[通用规格记录](specification/TV_Fn_Spec.thy)。写回和依赖源输入的精确分配量仍可用通用记录描述。
+
+目标覆盖 T 为每个 $q\in C$ 找到相关的 $x\in A$，源覆盖 S 为每个 $x\in A$ 找到相关的 $q\in C$。两者分别验收。`refined_call` 用 R 和 T 得出每个合法调用的保证。[性质保持](library/TV_Entries.thy)在实际结果具有唯一数学解释时由 R 推出。
 
 | 目录 | 主要内容 |
 |---|---|
@@ -49,7 +58,7 @@
 | 1.3 | 带 fuel 的确定性大步语义，可按输入证明终止 | 完整 | [TV_Mem_Props](rules/TV_Mem_Props.thy) 的 `eval_call_mono`，[TV_Recursive_Test](../../tests/isabelle/tv/TV_Recursive_Test.thy) 的 `countdown_correct` | 归纳覆盖全部 u32。单次超时不能判发散，无物理栈空间或运行时长保证。 |
 | 1.4 | 保留单层 AST 与现有 parser/printer 工作 | 完整 | [TV_Entry_Test](../../tests/isabelle/tv/TV_Entry_Test.thy) 经 parse、resolve、elaborate 接入。会话见 [ROOT](../ROOT) | 栈槽失效只涉及存储、求值和相应证明。保留单层 AST、elaboration 和往返证明。 |
 | 1.5 | 明确安全信任边界 | 完整 | rustc 负责借用和生命周期检查。TV 仍需证明数学表示、观察结果、资源变化、实例公理 | 以前提方式信任同一份代码通过 rustc。没有形式化 rustc，也未增加对 rustc 方法选择的默认信任。 |
-| 2.1 | 目标调用范围及输入、输出、效果 | 完整 | [TV_Interface](specification/TV_Interface.thy) 的 `interface_iff` | 旧记录的 `fn_domain` 固定为真。输入限定在独立给定的 C 内。 |
+| 2.1 | 目标调用范围及输入、输出、效果 | 完整 | [TV_Interface](specification/TV_Interface.thy) 的 `fn_return_iff`、`return_target_iff`、`return_source_iff` | `return_spec` 显式给定 A 和 C。全域特例与通用接口的对应见 `return_spec_full`。 |
 | 2.2 | 从目标侧固定合法调用，所有输入解释都必须正确 | 完整 | [TV_Fn_Spec](specification/TV_Fn_Spec.thy) 的 `target_covered`、`validated_all_interpretations`、`uncovered_call` | 在给定范围内先有解释，再由同一次正常执行满足每个合法解释。范围是否完整属于 2.4。 |
 | 2.3 | 单独检查承诺支持的源输入能否构造调用 | 完整 | `source_covered`，以及 [按值与栈槽](../../tests/isabelle/tv/TV_Spec_Test.thy)、[任意位置](../../tests/isabelle/tv/TV_Write_Test.thy)、[Box](../../tests/isabelle/tv/TV_F1_Test.thy) 的覆盖定理 | 它是独立义务，不会改变目标到源的精化方向。 |
 | 2.4 | 封闭世界中的合法实例与方法 | 部分 | [TV_Interface](specification/TV_Interface.thy) 的 `checked_instance_contract` 与 [TV_Effects](rules/TV_Effects.thy) 的 `typed_identity` | 支持显式实例集合上的类公理和被选方法体。具体项目仍须给出目标集合并逐实例证明。 |

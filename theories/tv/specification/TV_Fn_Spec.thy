@@ -4,8 +4,9 @@ begin
 
 section \<open>A HOL function as the specification of a RustLight entry point\<close>
 
-text \<open>The input and result types are HOL types. The postcondition can observe
-  the original arguments and both memories, even when Rust returns unit.\<close>
+text \<open>The general record supports writeback and input-dependent effects.
+  TV_Interface defines return_spec and execution_refinement for generated
+  entries whose mathematical result is carried by the return value.\<close>
 
 record ('a, 'b) fn_spec =
   fn_domain :: "'a \<Rightarrow> bool"

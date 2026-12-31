@@ -141,16 +141,22 @@ definition p4_scope :: "p4_args \<Rightarrow> call_scope" where
   "p4_scope ds vs s \<longleftrightarrow> p4_calls ds vs s \<and> p4_memory_ok vs s \<and> p4_separated vs s"
 
 definition p4_extended :: "p4_args \<Rightarrow> ('a \<Rightarrow> p4_args) \<Rightarrow> shape \<Rightarrow> ('b \<Rightarrow> shape) \<Rightarrow> ('a,'b) fn_spec" where
-  "p4_extended ds ins result out = interface (p4_scope ds)
+  "p4_extended ds ins result out = return_spec (\<lambda>_. True) (p4_scope ds)
     (\<lambda>x vs s. p4_calls (ins x) vs s)
-    (\<lambda>y _ _ v t. \<exists>H. out y t H v \<and> result t H v)
-    (\<lambda>_ vs s v t. p4_clean vs s v t \<and>
+    (\<lambda>y v t. \<exists>H. out y t H v \<and> result t H v)
+    (\<lambda>vs s v t. p4_clean vs s v t \<and>
         (\<forall>W. p4_arguments ds s vs W \<longrightarrow> agrees_on (shared W) s t))"
 
 definition p4_refine :: "(nat \<Rightarrow> rval list \<Rightarrow> rval action) \<Rightarrow>
    ('a \<Rightarrow> 'b) \<Rightarrow> ('a,'b) fn_spec \<Rightarrow> bool" where
   "p4_refine call f S \<longleftrightarrow> (\<forall>x vs s. fn_pre S x vs s \<longrightarrow>
      reaches (\<lambda>k. call k vs) s (fn_post S x (f x) vs s))"
+
+theorem p4_return_iff:
+  "p4_refine call f (return_spec A C I Out E) \<longleftrightarrow>
+   execution_refinement call A C f I Out E"
+  by (simp add: p4_refine_def fn_pre_def fn_post_def return_spec_def
+      execution_refinement_def reaches_def)
 
 definition p4_apply where
   "p4_apply ge p v k = apply_value k (eval_fuel k) ge p v"

@@ -2,6 +2,32 @@ theory P4_Test
   imports "../../tools/tv/goals/P4_Goals"
 begin
 
+section \<open>The two generated contracts preserve their original obligations\<close>
+
+lemma ground_contract_unchanged:
+  "p4_spec ds ins result out = interface (p4_calls ds)
+    (\<lambda>x vs s. \<exists>W. p4_arguments (ins x) s vs W \<and> resource_ok s W)
+    (\<lambda>y _ _ v t. \<exists>H. out y t H v \<and> result t H v)
+    (\<lambda>_ vs s v t. \<forall>W. p4_arguments ds s vs W \<and> resource_ok s W \<longrightarrow>
+      (\<exists>H. result t H v \<and> p4_frame W s H t))"
+  by (simp only: p4_spec_def return_spec_full)
+
+lemma extended_contract_unchanged:
+  "p4_extended ds ins result out = interface (p4_scope ds)
+    (\<lambda>x vs s. p4_calls (ins x) vs s)
+    (\<lambda>y _ _ v t. \<exists>H. out y t H v \<and> result t H v)
+    (\<lambda>_ vs s v t. p4_clean vs s v t \<and>
+        (\<forall>W. p4_arguments ds s vs W \<longrightarrow> agrees_on (shared W) s t))"
+  by (simp only: p4_extended_def return_spec_full)
+
+text \<open>For a related call, neither a correct value alone nor correct
+  resource accounting alone can establish refinement.\<close>
+lemma both_postconditions_required:
+  assumes "A x" "C vs s" "I x vs s"
+  shows "\<not> execution_refinement call A C f I Out (\<lambda>_ _ _ _. False)"
+    and "\<not> execution_refinement call A C f I (\<lambda>_ _ _. False) E"
+  using assms unfolding execution_refinement_def by blast+
+
 text \<open>Reject out-of-range machine payloads without narrowing the HOL domain.\<close>
 lemma machine_overflow:
   "\<not> p4_machine U128 s F (VInt U128 (high_int U128 + 1))"
@@ -9,7 +35,7 @@ lemma machine_overflow:
 
 lemma full_domain:
   "fn_domain (p4_spec ds ins result out) (Suc (2^128) :: nat)"
-  by (simp add: p4_spec_def interface_def)
+  by (simp add: p4_spec_def return_spec_def)
 
 lemma wrapped_nat:
   "\<not> p4_big True s {} (VBigInt (-1))"
@@ -51,7 +77,7 @@ section \<open>Quantification and the extended boundary\<close>
 
 lemma extended_full_domain:
   "fn_domain (p4_extended ds ins result out) x"
-  by (simp add: p4_extended_def interface_def)
+  by (simp add: p4_extended_def return_spec_def)
 
 lemma impossible_admission:
   "map_of (fn_table ge) p = None \<Longrightarrow> \<not> p4_admit ge p ts"

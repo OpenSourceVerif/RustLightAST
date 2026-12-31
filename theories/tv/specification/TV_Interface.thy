@@ -2,15 +2,69 @@ theory TV_Interface
   imports TV_Transfer TV_Callable
 begin
 
-section \<open>Interfaces over a fixed set of target calls\<close>
+section \<open>Execution refinement for functions returning their result\<close>
 
-text \<open>The older specification record is also used by existing entry proofs.
-  An interface has just I, O and E. The predicate C restricts the calls
-  being verified. No independently chosen HOL domain can remove an input.\<close>
+text \<open>Fix the HOL domain A and the Rust call scope C before validation.
+  The two components of q are the arguments vs and initial memory s.
+  The two components of r are the return value v and final memory t.
+  Out reads only r and E relates q to r independently of the HOL input.
+  Target and source coverage are separate obligations.\<close>
+
+definition execution_refinement ::
+  "(nat \<Rightarrow> rval list \<Rightarrow> rval action) \<Rightarrow> ('a \<Rightarrow> bool) \<Rightarrow> call_scope \<Rightarrow>
+   ('a \<Rightarrow> 'b) \<Rightarrow> ('a \<Rightarrow> call_scope) \<Rightarrow> ('b \<Rightarrow> rval \<Rightarrow> memory \<Rightarrow> bool) \<Rightarrow>
+   (rval list \<Rightarrow> memory \<Rightarrow> rval \<Rightarrow> memory \<Rightarrow> bool) \<Rightarrow> bool" where
+  "execution_refinement call A C f I Out E \<longleftrightarrow>
+   (\<forall>x vs s. A x \<and> C vs s \<and> I x vs s \<longrightarrow>
+      (\<exists>v t. exec (\<lambda>k. call k vs) s v t \<and> Out (f x) v t \<and> E vs s v t))"
+
+text \<open>Embed the three relations into the general specification record.
+  Only this adapter adds unused arguments for compatibility.\<close>
+
+definition return_spec ::
+  "('a \<Rightarrow> bool) \<Rightarrow> call_scope \<Rightarrow> ('a \<Rightarrow> call_scope) \<Rightarrow> ('b \<Rightarrow> rval \<Rightarrow> memory \<Rightarrow> bool) \<Rightarrow>
+   (rval list \<Rightarrow> memory \<Rightarrow> rval \<Rightarrow> memory \<Rightarrow> bool) \<Rightarrow> ('a,'b) fn_spec" where
+  "return_spec A C I Out E = \<lparr>fn_domain = A,
+    input_rel = (\<lambda>x vs s. C vs s \<and> I x vs s),
+    output_rel = (\<lambda>y _ _. Out y), effects = (\<lambda>_. E)\<rparr>"
+
+theorem fn_return_iff:
+  "fn_refinement ge p f (return_spec A C I Out E) \<longleftrightarrow>
+   execution_refinement (\<lambda>k. eval_call k ge p) A C f I Out E"
+  by (simp add: fn_refinement_def fn_pre_def fn_post_def return_spec_def
+      execution_refinement_def reaches_def)
+
+lemma return_target_iff:
+  "target_covered C (return_spec A C I Out E) \<longleftrightarrow>
+    (\<forall>vs s. C vs s \<longrightarrow> (\<exists>x. A x \<and> I x vs s))"
+  by (simp add: target_covered_def fn_pre_def return_spec_def)
+
+lemma return_source_iff:
+  "source_covered C (return_spec A C I Out E) \<longleftrightarrow>
+    (\<forall>x. A x \<longrightarrow> (\<exists>vs s. C vs s \<and> I x vs s))"
+  by (simp add: source_covered_def return_spec_def)
+
+theorem refined_call:
+  assumes R: "execution_refinement call A C f I Out E"
+    and T: "target_covered C (return_spec A C I Out E)" and legal: "C vs s"
+  obtains x v t where "A x" "I x vs s" "exec (\<lambda>k. call k vs) s v t"
+    "Out (f x) v t" "E vs s v t"
+  using R T legal unfolding execution_refinement_def return_target_iff by blast
+
+section \<open>General interfaces for writeback and input-dependent effects\<close>
+
+text \<open>This general interface fixes the full HOL domain. It also supports
+  results written through an input reference and effects indexed by a HOL
+  input, such as exact allocation counts.\<close>
 
 definition interface where
   "interface C I Out E = \<lparr>fn_domain = (\<lambda>_. True),
     input_rel = (\<lambda>x vs s. C vs s \<and> I x vs s), output_rel = Out, effects = E\<rparr>"
+
+lemma return_spec_full:
+  "return_spec (\<lambda>_. True) C I Out E =
+   interface C I (\<lambda>y _ _. Out y) (\<lambda>_. E)"
+  by (simp add: return_spec_def interface_def)
 
 theorem interface_iff:
   "validates_entry ge p C f (interface C I Out E) \<longleftrightarrow>

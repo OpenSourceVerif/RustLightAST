@@ -1,8 +1,10 @@
 theory TV_Library_Test
-  imports RustLight_TV_Library.TV_Library
+  imports RustLight_TV_Library.TV_Library RustLight_TV_Rel.TV_Relational
 begin
 
 ML_file "audit.ML"
+
+ML \<open>TV_Library_Audit.check @{thms p4_return_iff rel_return_iff return_property_preservation}\<close>
 
 text \<open>Kernel certification alone does not check every constant
   constraint. The same raw equality has different sort requirements on
@@ -61,7 +63,7 @@ lemma unbounded_machine:
     (p4_spec [(b,p4_machine U128)] (\<lambda>n. [(b,p4_exact (VInt U128 (int n)))]) result out)"
   apply (rule tv_unbounded_input[where encode=int and t=U128 and x="Suc (nat (high_int U128))"
       and ds="[]" and rs="[]" and b=b])
-  by (auto simp: p4_spec_def interface_def p4_calls_def)
+  by (auto simp: p4_spec_def return_spec_def p4_calls_def)
 
 lemma checked_limit:
   "eval_bop OpAdd (VInt U128 (high_int U128)) (VInt U128 1) = ResPanic"
