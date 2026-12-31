@@ -59,3 +59,27 @@ pub fn case_outlives_the_block() -> i32 {
     }
     old + *r
 }
+
+struct Rest<'a, 'b> { left: &'a mut [&'b mut u32] }
+
+fn nothing<'a, 'b>() -> Rest<'a, 'b> { Rest { left: &mut [] } }
+
+// `&mut []` is a constant, too, the only one behind a `&mut`.
+pub fn case_empty_and_mutable() -> usize {
+    let mut x = 1u32;
+    let mut r = nothing();
+    let n = r.left.len();
+    let mut one = [&mut x];
+    r.left = &mut one;
+    *r.left[0] += 1;
+    r.left = &mut [];
+    n + r.left.len() + *one[0] as usize
+}
+
+pub fn case_empty_from_a_function() -> usize {
+    fn rest(v: &mut [u32], n: usize) -> &mut [u32] { if n < v.len() { &mut v[n..] } else { &mut [] } }
+    let mut a = [1u32, 2, 3];
+    rest(&mut a, 1)[0] = 5;
+    let s: &'static mut [u64; 0] = &mut [];
+    rest(&mut a, 7).len() + s.len() + a[1] as usize
+}

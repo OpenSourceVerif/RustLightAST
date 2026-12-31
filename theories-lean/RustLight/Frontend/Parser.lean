@@ -1,4 +1,5 @@
-import RustLight.Frontend.ParseItems
+import RustLight.Frontend.ParseExpr
+import RustLight.Frontend.Attributes
 
 /-! # Source files and crates: `theories/frontend/Parser.thy` -/
 
@@ -6,7 +7,7 @@ namespace RustLight
 
 /-- A module without its path: the items of a source text. -/
 def parse_text (tab : Symtab) (source : List Char) : Option (Symtab × List Item) := do
-  let tokens ← lex_text source
+  let tokens := drop_attributes true true true (← lex_text source)
   let tab' := intern_tokens tab tokens
   let fuel := ty_fuel tokens + 1
   let items ← read_module_items fuel (read_item fuel tab') tokens

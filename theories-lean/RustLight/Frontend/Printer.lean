@@ -58,6 +58,14 @@ def angles (xs : List String) : String := if xs.isEmpty then "" else enclosure "
 
 /-! ## Types -/
 
+/-- The type ends with bounds, so that it is in parentheses after a `&` or a `*`. -/
+def ends_in_bounds (tab : Symtab) : Ty → Bool
+  | .TyAdt p ts => path_names tab p.written_path == ["impl"] && ts.length > 1
+  | .TyDynFn args _ => args.any (· matches .TyLifetime _)
+  | _ => false
+
+def in_pointer (tab : Symtab) (t : Ty) (text : String) : String := if ends_in_bounds tab t then parens text else text
+
 def library_type_text (k : LibTy) : String := "::" ++ "::".intercalate (library_type_path k)
 
 mutual
@@ -73,23 +81,45 @@ def type_text (tab : Symtab) : Ty → String
   | .TyTuple ts => tuple_text (types_text tab ts)
   | .TyRef l m t => "&" ++ (match l with
       | none => ""
-      | some l => lifetime_text tab l ++ " ") ++ mut_text m ++ type_text tab t
+      | some l => lifetime_text tab l ++ " ") ++ mut_text m ++ in_pointer tab t (type_text tab t)
   | .TyBox t => "::std::boxed::Box" ++ angles [type_text tab t]
   | .TyRc t => "::std::rc::Rc" ++ angles [type_text tab t]
-  | .TyDynFn args ret => "dyn Fn" ++ parens (comma_join (types_text tab args)) ++ " -> " ++ type_text tab ret
+  | .TyCalls _ | .TyCode _ => ""
+  | .TyDynFn args ret =>
+    "dyn " ++ callable_trait (callable_mode args) ++
+      parens (comma_join ((types_text tab args).drop (args.length - (callable_args args).length))) ++ " -> " ++ type_text tab ret ++
+      String.join (args.map fun t => match t with
+        | .TyLifetime l => " + " ++ lifetime_text tab l
+        | _ => "")
+  | .TyFn k args ret => fn_words k ++ parens (comma_join (types_text tab args)) ++ " -> " ++
+      type_text tab ret
   | .TyPhantom t => "::std::marker::PhantomData" ++ angles [type_text tab t]
   | .TyContainer p _ t => path_text tab p ++ angles [type_text tab t]
-  | .TyAdt p ts => path_text tab p.written_path ++ angles (types_text tab ts)
+  | .TyAdt p ts => match path_names tab p.written_path, ts with
+    | ["impl"], ts => "impl " ++ " + ".intercalate ((types_text tab ts).map fun s => if s == "_" then "?Sized" else s)
+    | ["Fn"], [.TyDynFn args ret] | ["FnMut"], [.TyDynFn args ret] | ["FnOnce"], [.TyDynFn args ret] =>
+      path_text tab p.written_path ++ parens (comma_join (types_text tab args)) ++ " -> " ++ type_text tab ret
+    | _, ts => path_text tab p.written_path ++ angles (types_text tab ts)
   | .TySlice t => enclosure "[" "]" (type_text tab t)
   | .TyArray t n => enclosure "[" "]" (type_text tab t ++ "; " ++ toString n)
   | .TyVar v => name_text tab v
   | .TySelf => "Self"
   | .TyInfer => "_"
-  | .TyPtr m t => (if m == .Mut then "*mut " else "*const ") ++ type_text tab t
+  | .TyPtr m t => (if m == .Mut then "*mut " else "*const ") ++ in_pointer tab t (type_text tab t)
   | .TyLib .Layout _ => library_type_text .Layout
   | .TyLib k t => library_type_text k ++ angles [type_text tab t]
   | .TyLifetime l => lifetime_text tab l
-  | .TyArrayOf t n => enclosure "[" "]" (type_text tab t ++ "; " ++ path_text tab n.written_path)
+  | .TyArrayOf t n => enclosure "[" "]" (type_text tab t ++ "; " ++ type_text tab n)
+  | .TyConst n => toString n
+  | .TyArrayVar t v => enclosure "[" "]" (type_text tab t ++ "; " ++ name_text tab v)
+  | .TyCalc f ts => "{ " ++ (match f, types_text tab ts with
+      | .Op op, [a, b] => parens a ++ " " ++ (write_operator op).1 ++ " " ++ parens b
+      | .Not, [a] => "!" ++ parens a
+      | .Cast i, [a] => parens a ++ " as " ++ integer_type_text i
+      | .Of p, us => path_text tab p ++ "::" ++ angles us ++ "()"
+      | .Call p, es => path_text tab p ++ parens (comma_join es)
+      | .Method n, a :: es => parens a ++ "." ++ name_text tab n ++ parens (comma_join es)
+      | _, _ => "") ++ " }"
 
 def types_text (tab : Symtab) : List Ty → List String
   | [] => []
@@ -143,7 +173,8 @@ def turbofish (tab : Symtab) (ts : List Ty) : String :=
   if ts.isEmpty then "" else "::" ++ angles (types_text tab ts)
 
 def assoc_path_text (tab : Symtab) (p : PathRef) (ts : List Ty) (n : SymId) : String :=
-  path_text tab p.written_path ++ turbofish tab ts ++ "::" ++ name_text tab n
+  (if p.written_path.isEmpty then angles (types_text tab ts) else path_text tab p.written_path ++ turbofish tab ts) ++
+    "::" ++ name_text tab n
 
 /-! ## Patterns -/
 
@@ -153,6 +184,7 @@ def pattern_text_in (tab : Symtab) (nested : Bool) : Pat → String
   | .PWild => "_"
   | .PRawIdent n => name_text tab n
   | .PVar m x => mut_text m ++ ident_text tab x
+  | .PByRef m x => "ref " ++ mut_text m ++ ident_text tab x
   | .PAt m x p => mut_text m ++ ident_text tab x ++ " @ " ++ parens (pattern_text_in tab false p)
   | .PLit l => literal_text l
   | .PRef m p => "&" ++ mut_text m ++ parens (pattern_text_in tab false p)
@@ -194,6 +226,10 @@ def derive_text : Derive → String
   | .DCopy => "Copy"
   | .DPartialEq => "PartialEq"
   | .DEq => "Eq"
+  | .DPartialOrd => "PartialOrd"
+  | .DOrd => "Ord"
+  | .DHash => "Hash"
+  | .DDefault => "Default"
   | .DDebug => "Debug"
 
 def lint_text (s : LintSettings) : String :=
@@ -201,12 +237,21 @@ def lint_text (s : LintSettings) : String :=
     | none => []
     | some r => ["reason = " ++ quoted_string r]))
 
+def repr_text : ReprHint → String
+  | .ReprRust => "Rust"
+  | .ReprC => "C"
+  | .ReprTransparent => "transparent"
+  | .ReprPacked n => s!"packed({n})"
+  | .ReprAlign n => s!"align({n})"
+  | .ReprInt i => type_text #[] (.TyInt i)
+
 def attr_text : Attr → String
   | .Inline => "#[inline]\n"
-  | .Repr names => "#[repr(" ++ ", ".intercalate names ++ ")]\n"
+  | .Repr hints => "#[repr" ++ parens (comma_join (hints.map repr_text)) ++ "]\n"
   | .Derive ds => "#[derive" ++ parens (comma_join (ds.map derive_text)) ++ "]\n"
   | .Allow spec => "#[" ++ lint_text spec ++ "]\n"
   | .Unsafe => ""
+  | .NoMangle unsf => if unsf then "#[unsafe(no_mangle)]\n" else "#[no_mangle]\n"
 
 def attrs_text (attrs : List Attr) : String := String.join (attrs.map attr_text)
 
@@ -215,12 +260,14 @@ def bound_text (tab : Symtab) : Bound → String
     path_text tab p ++ parens (comma_join (types_text tab args)) ++ " -> " ++ type_text tab ret
   | .BTrait p ts => path_text tab p ++ angles (types_text tab ts)
   | .BLifetime l => lifetime_text tab l
+  | .BMaybeSized => "?Sized"
 
 def bounds_text (tab : Symtab) (bs : List Bound) : String := " + ".intercalate (bs.map (bound_text tab))
 
 def gparam_text (tab : Symtab) : Gparam → String
   | .GPType n bs => name_text tab n ++ if bs.isEmpty then "" else ": " ++ bounds_text tab bs
   | .GPLifetime l => lifetime_text tab l
+  | .GPConst n => "const " ++ name_text tab n ++ ": usize"
 
 def predicate_text (tab : Symtab) : Wpred → String
   | .WType t bs => type_text tab t ++ ": " ++ bounds_text tab bs
@@ -232,7 +279,8 @@ def where_text (tab : Symtab) (ws : List Wpred) : String :=
 def unsafe_text (attrs : List Attr) : String := if attrs.contains .Unsafe then "unsafe " else ""
 
 def signature_text (tab : Symtab) (s : FnSig) : String :=
-  (if s.is_const then "const " else "") ++ (if s.is_unsafe then "unsafe " else "") ++ "fn " ++ name_text tab s.name ++ angles (s.gparams.map (gparam_text tab)) ++
+  if s.is_value then "const " ++ name_text tab s.name ++ optional_text ": " (type_text tab) s.ret else
+  (if s.is_const then "const " else "") ++ fn_words ⟨s.is_unsafe, s.abi⟩ ++ " " ++ name_text tab s.name ++ angles (s.gparams.map (gparam_text tab)) ++
     parens (comma_join (s.args.map fun (p, t) => pattern_text_in tab true p ++ ": " ++ type_text tab t)) ++
     optional_text " -> " (type_text tab) s.ret ++ where_text tab s.preds
 
@@ -272,6 +320,39 @@ def ends_in_cast : Expr → Bool
 def some_text (pre : String) : List String → String
   | [] => ""
   | s :: _ => pre ++ s
+
+/-! ## Items without the expressions in them -/
+
+def fields_text (tab : Symtab) : Fields → String
+  | .FUnit => ""
+  | .FTuple fs => parens (comma_join (fs.map fun (v, t) => vis_text v ++ type_text tab t))
+  | .FNamed fs => " " ++ braces (comma_join (fs.map fun (v, n, t) =>
+      vis_text v ++ name_text tab n ++ ": " ++ type_text tab t))
+
+mutual
+
+def use_text (tab : Symtab) : UseTree → String
+  | .UName n => name_text tab n
+  | .URename n r => name_text tab n ++ " as " ++ name_text tab r
+  | .UGlob => "*"
+  | .UPath n next => name_text tab n ++ "::" ++ use_text tab next
+  | .UGroup xs => braces (comma_join (uses_text tab xs))
+
+def uses_text (tab : Symtab) : List UseTree → List String
+  | [] => []
+  | x :: xs => use_text tab x :: uses_text tab xs
+
+end
+
+/-- An enum with the discriminants that are written. -/
+def enum_text (tab : Symtab) (values : List (SymId × String)) : Item → String
+  | .IEnum attrs v n gs ws variants => attrs_text attrs ++ vis_text v ++ "enum " ++ name_text tab n ++
+      angles (gs.map (gparam_text tab)) ++ where_text tab ws ++ " " ++
+      braces (comma_join (variants.map fun (n, fs) => name_text tab n ++ fields_text tab fs ++
+        some_text " = " (values.lookup n).toList))
+  | _ => ""
+
+/-! ## Expressions, blocks and items -/
 
 mutual
 
@@ -342,7 +423,7 @@ def expression_kind_text (tab : Symtab) (context_prec : Nat) : EKind → String
       ("&" ++ mut_text m ++ expression_text tab (unary_precedence + 1) e)
   | .ECall e ts args => parenthesize context_prec postfix_precedence
       ((match e with
-          | .mk (.EField _ (.NamedField _)) _ => parens (expression_text tab 0 e)
+          | .mk (.EField _ (.NamedField _)) _ | .mk (.ETraitPath _ _ _ _) _ => parens (expression_text tab 0 e)
           | _ => expression_text tab postfix_precedence e) ++ turbofish tab ts ++
         parens (comma_join (expressions_text tab args)))
   | .EMethod e s ts args _ => parenthesize context_prec postfix_precedence
@@ -351,6 +432,9 @@ def expression_kind_text (tab : Symtab) (context_prec : Nat) : EKind → String
   | .ETraitCall tr t s ts args => parenthesize context_prec postfix_precedence
       (enclosure "<" ">" (type_text tab t ++ " as " ++ path_text tab tr) ++ "::" ++ name_text tab s ++
         turbofish tab ts ++ parens (comma_join (expressions_text tab args)))
+  | .ETraitPath tr t s ts => enclosure "<" ">" (type_text tab t ++ " as " ++ path_text tab tr) ++ "::" ++
+      name_text tab s ++ turbofish tab ts
+  | .ETry e => parenthesize context_prec postfix_precedence (expression_text tab postfix_precedence e ++ "?")
   | .EIdentity p ts e => parenthesize context_prec postfix_precedence
       (path_text tab p ++ turbofish tab ts ++ parens (expression_text tab 0 e))
   | .EBoxNew p e => (match p with
@@ -386,17 +470,19 @@ def expression_kind_text (tab : Symtab) (context_prec : Nat) : EKind → String
   | .EAddrOf m e => parenthesize context_prec unary_precedence
       ((if m == .Mut then "&raw mut " else "&raw const ") ++ expression_text tab (unary_precedence + 1) e)
   | .EUnsafe b => parenthesize context_prec 0 ("unsafe " ++ block_text tab b)
+  | .EConst b => parenthesize context_prec 0 ("const " ++ block_text tab b)
   | .ERange lo hi kind => parenthesize context_prec range_precedence
       (some_text "" (bound_expression_text tab lo) ++ (match kind with
         | .HalfOpen => ".."
         | .Closed => "..=") ++ some_text "" (bound_expression_text tab hi))
   | .ERepeat e n => enclosure "[" "]" (expression_text tab 0 e ++ "; " ++ toString n)
-  | .ERepeatOf e n => enclosure "[" "]" (expression_text tab 0 e ++ "; " ++ path_text tab n.written_path)
+  | .ERepeatOf e n => enclosure "[" "]" (expression_text tab 0 e ++ "; " ++ type_text tab n)
   | .EBuiltin f ts args => ((toString (repr f)).splitOn ".").getLastD "" ++ "#" ++ turbofish tab ts ++
       parens (comma_join (expressions_text tab args))
   | .EBreak l e => parenthesize context_prec 0
       ("break" ++ optional_text " '" (name_text tab) l ++ some_text " " (opt_expression_text tab e))
   | .EContinue l => "continue" ++ optional_text " '" (name_text tab) l
+  | .EOffsetOf t fs => "::std::mem::offset_of!" ++ parens (type_text tab t ++ ", " ++ ".".intercalate (fs.map (member_text tab)))
   | .EReturn e => parenthesize context_prec 0 ("return" ++ some_text " " (opt_expression_text tab e))
   | .ELabeled l e => parenthesize context_prec 0 ("'" ++ name_text tab l ++ ": " ++ expression_text tab 0 e)
   | .EFor p e b => parenthesize context_prec 0
@@ -417,6 +503,11 @@ def block_text (tab : Symtab) : Blk → String
   | .mk ss tail => braces (" ".intercalate (statements_text tab ss ++ opt_expression_text tab tail))
 termination_by structural b => b
 
+/-- The value of an associated constant. -/
+def value_text (tab : Symtab) : Blk → String
+  | .mk _ e => some_text " = " (opt_expression_text tab e) ++ ";"
+termination_by structural b => b
+
 def statement_text (tab : Symtab) : Stmt → String
   | .SLet p t init => "let " ++ pattern_text_in tab true p ++ optional_text ": " (type_text tab) t ++
       some_text " = " (opt_expression_text tab init) ++ ";"
@@ -427,10 +518,7 @@ def statement_text (tab : Symtab) : Stmt → String
   | .SLocalFn f => function_text tab f
   | .SLetElse p t init els => "let " ++ pattern_text_in tab true p ++ optional_text ": " (type_text tab) t ++
       " = " ++ parens (expression_text tab 0 init) ++ " else " ++ block_text tab els ++ ";"
-  | .SLocalStatic m n t e => "static " ++ mut_text m ++ name_text tab n ++ ": " ++ type_text tab t ++ " = " ++
-      expression_text tab 0 e ++ ";"
-  | .SLocalConst n t e => "const " ++ name_text tab n ++ ": " ++ type_text tab t ++ " = " ++
-      expression_text tab 0 e ++ ";"
+  | .SLocalItem i => item_text tab i
 termination_by structural s => s
 
 def statements_text (tab : Symtab) : List Stmt → List String
@@ -439,35 +527,9 @@ def statements_text (tab : Symtab) : List Stmt → List String
 termination_by structural ss => ss
 
 def function_text (tab : Symtab) : FnDecl → String
-  | .mk attrs v sig b => attrs_text attrs ++ vis_text v ++ signature_text tab sig ++ " " ++ block_text tab b
+  | .mk attrs v sig b => attrs_text attrs ++ vis_text v ++ signature_text tab sig ++
+      if sig.is_value then value_text tab b else " " ++ block_text tab b
 termination_by structural d => d
-
-end
-
-/-! ## Items -/
-
-def fields_text (tab : Symtab) : Fields → String
-  | .FUnit => ""
-  | .FTuple fs => parens (comma_join (fs.map fun (v, t) => vis_text v ++ type_text tab t))
-  | .FNamed fs => " " ++ braces (comma_join (fs.map fun (v, n, t) =>
-      vis_text v ++ name_text tab n ++ ": " ++ type_text tab t))
-
-mutual
-
-def use_text (tab : Symtab) : UseTree → String
-  | .UName n => name_text tab n
-  | .URename n r => name_text tab n ++ " as " ++ name_text tab r
-  | .UGlob => "*"
-  | .UPath n next => name_text tab n ++ "::" ++ use_text tab next
-  | .UGroup xs => braces (comma_join (uses_text tab xs))
-
-def uses_text (tab : Symtab) : List UseTree → List String
-  | [] => []
-  | x :: xs => use_text tab x :: uses_text tab xs
-
-end
-
-mutual
 
 def item_text (tab : Symtab) : Item → String
   | .IFn f => function_text tab f
@@ -475,16 +537,15 @@ def item_text (tab : Symtab) : Item → String
       angles (gs.map (gparam_text tab)) ++ (match fields with
         | .FNamed _ => where_text tab ws ++ fields_text tab fields
         | _ => fields_text tab fields ++ where_text tab ws ++ ";")
-  | .IEnum attrs v n gs ws variants => attrs_text attrs ++ vis_text v ++ "enum " ++ name_text tab n ++
-      angles (gs.map (gparam_text tab)) ++ where_text tab ws ++ " " ++
-      braces (comma_join (variants.map fun (n, fs) => name_text tab n ++ fields_text tab fs))
+  | .IUnion attrs v n gs ws fields => attrs_text attrs ++ vis_text v ++ "union " ++ name_text tab n ++
+      angles (gs.map (gparam_text tab)) ++ where_text tab ws ++ fields_text tab fields
+  | .IEnum attrs v n gs ws variants => enum_text tab [] (.IEnum attrs v n gs ws variants)
+  | .IDiscriminants values i => enum_text tab (values_text tab values) i
   | .ITrait attrs v tr gs bounds ws sigs defaults => attrs_text attrs ++ vis_text v ++ unsafe_text attrs ++
       "trait " ++ path_text tab tr ++
       angles (gs.map (gparam_text tab)) ++ (if bounds.isEmpty then "" else ": " ++ bounds_text tab bounds) ++
       where_text tab ws ++ " " ++ braces (" ".intercalate (sigs.map fun s =>
-        match defaults.find? (·.sig.name == s.name) with
-          | some f => function_text tab f
-          | none => signature_text tab s ++ ";"))
+        ((functions_text tab defaults).lookup s.name).getD (signature_text tab s ++ ";")))
   | .IImpl attrs gs tr t ws fns =>
       let (types, ws) := split_assoc_types ws
       attrs_text attrs ++ unsafe_text attrs ++ "impl" ++ angles (gs.map (gparam_text tab)) ++ " " ++
@@ -492,7 +553,7 @@ def item_text (tab : Symtab) : Item → String
         | none => ""
         | some p => path_text tab p ++ " for ") ++ type_text tab t ++ where_text tab ws ++ " " ++
       braces ("\n".intercalate (types.map (fun (n, t) => "type " ++ name_text tab n ++ " = " ++ type_text tab t ++ ";") ++
-        fns.map (function_text tab)))
+        (functions_text tab fns).map (·.2)))
   | .IAlias v n gs ws t => vis_text v ++ "type " ++ name_text tab n ++ angles (gs.map (gparam_text tab)) ++
       where_text tab ws ++ " = " ++ type_text tab t ++ ";"
   | .IConst v n t e => vis_text v ++ "const " ++ name_text tab n ++ ": " ++ type_text tab t ++ " = " ++
@@ -506,10 +567,23 @@ def item_text (tab : Symtab) : Item → String
   | .IAttributed attrs i => attrs_text attrs ++ item_text tab i
   | .IModuleLints lints xs =>
     "\n\n".intercalate (lints.map (fun spec => "#![" ++ lint_text spec ++ "]") ++ items_text tab xs)
+termination_by structural i => i
 
 def items_text (tab : Symtab) : List Item → List String
   | [] => []
   | i :: is => item_text tab i :: items_text tab is
+termination_by structural is => is
+
+def values_text (tab : Symtab) : List (SymId × Expr) → List (SymId × String)
+  | [] => []
+  | (n, e) :: xs => (n, expression_text tab 0 e) :: values_text tab xs
+termination_by structural xs => xs
+
+def functions_text (tab : Symtab) : List FnDecl → List (SymId × String)
+  | [] => []
+  | .mk attrs v sig b :: fs =>
+    (sig.name, function_text tab (.mk attrs v sig b)) :: functions_text tab fs
+termination_by structural fs => fs
 
 end
 

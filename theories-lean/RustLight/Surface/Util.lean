@@ -51,6 +51,7 @@ def map_ekind (f : Expr → Expr) : EKind → EKind
   | .EVar x => .EVar x
   | .EPath p ts => .EPath p ts
   | .EAssocPath p ts n => .EAssocPath p ts n
+  | .ETraitPath tr t n ts => .ETraitPath tr t n ts
   | .ETuple es => .ETuple (map_exprs f es)
   | .EArray es => .EArray (map_exprs f es)
   | .ECtor p ts es => .ECtor p ts (map_exprs f es)
@@ -80,15 +81,18 @@ def map_ekind (f : Expr → Expr) : EKind → EKind
   | .EAssignOp op e rhs => .EAssignOp op (map_expr f e) (map_expr f rhs)
   | .EAddrOf m e => .EAddrOf m (map_expr f e)
   | .EUnsafe b => .EUnsafe (map_blk f b)
+  | .EConst b => .EConst (map_blk f b)
   | .ERange lo hi k => .ERange (map_opt f lo) (map_opt f hi) k
   | .ERepeat e n => .ERepeat (map_expr f e) n
   | .ERepeatOf e n => .ERepeatOf (map_expr f e) n
   | .EBuiltin g ts args => .EBuiltin g ts (map_exprs f args)
   | .EBreak l e => .EBreak l (map_opt f e)
   | .EContinue l => .EContinue l
+  | .EOffsetOf t fs => .EOffsetOf t fs
   | .EReturn e => .EReturn (map_opt f e)
   | .ELabeled l e => .ELabeled l (map_expr f e)
   | .EFor p e b => .EFor p (map_expr f e) (map_blk f b)
+  | .ETry e => .ETry (map_expr f e)
 termination_by structural k => k
 
 def map_arm (f : Expr → Expr) : Arm → Arm
@@ -112,8 +116,7 @@ def map_stmt (f : Expr → Expr) : Stmt → Stmt
   | .SContinue => .SContinue
   | .SLocalFn decl => .SLocalFn (map_fn_decl f decl)
   | .SLetElse p ann init els => .SLetElse p ann (map_expr f init) (map_blk f els)
-  | .SLocalStatic m n t e => .SLocalStatic m n t (map_expr f e)
-  | .SLocalConst n t e => .SLocalConst n t (map_expr f e)
+  | .SLocalItem i => .SLocalItem i
 termination_by structural s => s
 
 def map_stmts (f : Expr → Expr) : List Stmt → List Stmt
@@ -169,7 +172,7 @@ def fold_opt (f : Expr → List α → α) : Option Expr → List α
 termination_by structural x => x
 
 def fold_ekind (f : Expr → List α → α) : EKind → List α
-  | .ELit _ | .EVar _ | .EPath _ _ | .EAssocPath _ _ _ | .EPanic _ => []
+  | .ELit _ | .EVar _ | .EPath _ _ | .EAssocPath _ _ _ | .ETraitPath _ _ _ _ | .EPanic _ => []
   | .ETuple es | .EArray es | .ECtor _ _ es | .ETraitCall _ _ _ _ es => fold_exprs f es
   | .EStruct _ _ fs => fold_fields f fs
   | .EField e _ | .EUnOp _ e | .ECast e _ | .EBorrow _ e | .EIdentity _ _ e | .EBoxNew _ e
@@ -181,9 +184,9 @@ def fold_ekind (f : Expr → List α → α) : EKind → List α
   | .EIfLetChain cs b alt => fold_conds f cs ++ (fold_blk f b ++ fold_opt f alt)
   | .EMatch e arms => fold_expr f e :: fold_arms f arms
   | .EWhile c b | .EFor _ c b => fold_expr f c :: fold_blk f b
-  | .EContinue _ => []
-  | .EAddrOf _ e | .ERepeat e _ | .ERepeatOf e _ | .ELabeled _ e => [fold_expr f e]
-  | .EUnsafe b => fold_blk f b
+  | .EContinue _ | .EOffsetOf _ _ => []
+  | .EAddrOf _ e | .ERepeat e _ | .ERepeatOf e _ | .ELabeled _ e | .ETry e => [fold_expr f e]
+  | .EUnsafe b | .EConst b => fold_blk f b
   | .ERange lo hi _ => fold_opt f lo ++ fold_opt f hi
   | .EBuiltin _ _ args => fold_exprs f args
   | .EBreak _ e | .EReturn e => fold_opt f e
@@ -206,10 +209,9 @@ def fold_stmt (f : Expr → List α → α) : Stmt → List α
   | .SLet _ _ init => fold_opt f init
   | .SExpr e _ => [fold_expr f e]
   | .SReturn e => fold_opt f e
-  | .SBreak | .SContinue => []
+  | .SBreak | .SContinue | .SLocalItem _ => []
   | .SLocalFn decl => fold_fn_decl f decl
   | .SLetElse _ _ init els => fold_expr f init :: fold_blk f els
-  | .SLocalStatic _ _ _ e | .SLocalConst _ _ e => [fold_expr f e]
 termination_by structural s => s
 
 def fold_stmts (f : Expr → List α → α) : List Stmt → List α
@@ -223,6 +225,13 @@ termination_by structural d => d
 
 end
 
+/-- The elaborated type of a variable, from its first use in the statements. -/
+def type_of_use (x : Name) (ss : List Stmt) (tail : Option Expr) : Option Ty :=
+  let find := fun (e : Expr) (found : List (Option Ty)) => match e.kind with
+    | .EVar y => if x == y then typeof_expr e else none
+    | _ => found.findSome? id
+  (fold_stmts find ss ++ fold_opt find tail).findSome? id
+
 /-! ## Sizes
 
 The passes over a tree take a fuel computed from its size. -/
@@ -230,10 +239,11 @@ The passes over a tree take a fuel computed from its size. -/
 mutual
 
 def ty_size : Ty → Nat
-  | .TyTuple ts | .TyAdt _ ts => tys_size ts + 1
-  | .TyDynFn ts t => tys_size ts + ty_size t + 1
+  | .TyTuple ts | .TyAdt _ ts | .TyCalc _ ts => tys_size ts + 1
+  | .TyDynFn ts t | .TyFn _ ts t => tys_size ts + ty_size t + 1
   | .TyRef _ _ t | .TyBox t | .TyRc t | .TyPhantom t | .TySlice t | .TyArray t _ | .TyContainer _ _ t
-  | .TyPtr _ t | .TyLib _ t | .TyArrayOf t _ => ty_size t + 1
+  | .TyPtr _ t | .TyLib _ t | .TyArrayVar t _ | .TyCode t => ty_size t + 1
+  | .TyArrayOf t n => ty_size t + ty_size n + 1
   | _ => 1
 
 def tys_size : List Ty → Nat
@@ -297,7 +307,7 @@ def opt_size : Option Expr → Nat
 termination_by structural x => x
 
 def ekind_size : EKind → Nat
-  | .ELit _ | .EVar _ | .EPath _ _ | .EAssocPath _ _ _ | .EPanic _ => 0
+  | .ELit _ | .EVar _ | .EPath _ _ | .EAssocPath _ _ _ | .ETraitPath _ _ _ _ | .EPanic _ => 0
   | .ETuple es | .EArray es | .ECtor _ _ es | .ETraitCall _ _ _ _ es => exprs_size es
   | .EStruct _ _ fs => fields_size fs
   | .EField e _ | .EUnOp _ e | .ECast e _ | .EBorrow _ e | .EIdentity _ _ e | .EBoxNew _ e
@@ -309,9 +319,9 @@ def ekind_size : EKind → Nat
   | .EIfLetChain cs b alt => conds_size cs + blk_size b + opt_size alt
   | .EMatch e arms => expr_size e + arms_size arms
   | .EWhile c b | .EFor _ c b => expr_size c + blk_size b
-  | .EContinue _ => 0
-  | .EAddrOf _ e | .ERepeat e _ | .ERepeatOf e _ | .ELabeled _ e => expr_size e
-  | .EUnsafe b => blk_size b
+  | .EContinue _ | .EOffsetOf _ _ => 0
+  | .EAddrOf _ e | .ERepeat e _ | .ERepeatOf e _ | .ELabeled _ e | .ETry e => expr_size e
+  | .EUnsafe b | .EConst b => blk_size b
   | .ERange lo hi _ => opt_size lo + opt_size hi
   | .EBuiltin _ _ args => exprs_size args
   | .EBreak _ e | .EReturn e => opt_size e
@@ -334,10 +344,9 @@ def stmt_size : Stmt → Nat
   | .SLet _ _ init => opt_size init + 1
   | .SExpr e _ => expr_size e + 1
   | .SReturn e => opt_size e + 1
-  | .SBreak | .SContinue => 1
+  | .SBreak | .SContinue | .SLocalItem _ => 1
   | .SLocalFn f => fn_decl_size f + 1
   | .SLetElse _ _ init els => expr_size init + blk_size els + 1
-  | .SLocalStatic _ _ _ e | .SLocalConst _ _ e => expr_size e + 1
 termination_by structural s => s
 
 def stmts_size : List Stmt → Nat
@@ -363,7 +372,7 @@ resolved. -/
 def pat_bindings : Pat → List Name
   | .PWild | .PLit _ | .PAssocUnit _ _ _ | .PRange _ _ _ | .PCtor _ none => []
   | .PRawIdent s => [.Raw s]
-  | .PVar _ x => [x]
+  | .PVar _ x | .PByRef _ x => [x]
   | .PAt _ x p => x :: pat_bindings p
   | .PRef _ p => pat_bindings p
   | .PTuple ps | .PCtor _ (some ps) => pats_bindings ps
@@ -380,6 +389,30 @@ def field_bindings : List (SymId × Pat) → List Name
   | (_, p) :: fs => pat_bindings p ++ field_bindings fs
 
 end
+
+mutual
+
+/-- The variables that a pattern binds by `ref` and `ref mut`. -/
+def ref_bindings : Pat → List (Name × Mut)
+  | .PByRef m x => [(x, m)]
+  | .PAt _ _ p | .PRef _ p => ref_bindings p
+  | .PTuple ps | .PCtor _ (some ps) | .POr ps => refs_bindings ps
+  | .PStruct _ fs _ => field_ref_bindings fs
+  | .PSlice before _ after => refs_bindings before ++ refs_bindings after
+  | _ => []
+
+def refs_bindings : List Pat → List (Name × Mut)
+  | [] => []
+  | p :: ps => ref_bindings p ++ refs_bindings ps
+
+def field_ref_bindings : List (SymId × Pat) → List (Name × Mut)
+  | [] => []
+  | (_, p) :: fs => ref_bindings p ++ field_ref_bindings fs
+
+end
+
+/-- How a place is used that is matched against the patterns. -/
+def scrutinee_mut (ps : List Pat) : Mut := if (refs_bindings ps).any (·.2 == .Mut) then .Mut else .Shared
 
 def outside (bound_names : List Name) (xs : List Name) : List Name :=
   xs.filter (! bound_names.contains ·)
@@ -430,7 +463,7 @@ def fv_opt : Option Expr → List Name
 termination_by structural x => x
 
 def fv_ekind : EKind → List Name
-  | .ELit _ | .EPath _ _ | .EAssocPath _ _ _ | .EPanic _ | .EVar (.Global _ _) => []
+  | .ELit _ | .EPath _ _ | .EAssocPath _ _ _ | .ETraitPath _ _ _ _ | .EPanic _ | .EVar (.Global _ _) => []
   | .EVar x => [x]
   | .ETuple es | .EArray es | .ECtor _ _ es | .ETraitCall _ _ _ _ es => fv_exprs es
   | .EStruct _ _ fs => fv_fields fs
@@ -446,9 +479,9 @@ def fv_ekind : EKind → List Name
   | .EMatch e arms => fv_expr e ++ fv_arms arms
   | .EWhile c b => fv_expr c ++ fv_blk b
   | .EFor p c b => fv_expr c ++ outside (pat_bindings p) (fv_blk b)
-  | .EContinue _ => []
-  | .EAddrOf _ e | .ERepeat e _ | .ERepeatOf e _ | .ELabeled _ e => fv_expr e
-  | .EUnsafe b => fv_blk b
+  | .EContinue _ | .EOffsetOf _ _ => []
+  | .EAddrOf _ e | .ERepeat e _ | .ERepeatOf e _ | .ELabeled _ e | .ETry e => fv_expr e
+  | .EUnsafe b | .EConst b => fv_blk b
   | .ERange lo hi _ => fv_opt lo ++ fv_opt hi
   | .EBuiltin _ _ args => fv_exprs args
   | .EBreak _ e | .EReturn e => fv_opt e
@@ -471,10 +504,9 @@ def fv_stmt : Stmt → List Name × List Name
   | .SLet p _ init => (pat_bindings p, fv_opt init)
   | .SExpr e _ => ([], fv_expr e)
   | .SReturn e => ([], fv_opt e)
-  | .SBreak | .SContinue => ([], [])
+  | .SBreak | .SContinue | .SLocalItem _ => ([], [])
   | .SLocalFn f => ([], fv_fn_decl f)
   | .SLetElse p _ init els => (pat_bindings p, fv_expr init ++ fv_blk els)
-  | .SLocalStatic _ _ _ _ | .SLocalConst _ _ _ => ([], [])
 termination_by structural s => s
 
 def fv_stmts : List Stmt → List (List Name × List Name)

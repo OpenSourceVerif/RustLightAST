@@ -279,13 +279,111 @@ def path_type (tab : Symtab) (path : PathId) (args : List Ty) : Ty :=
   | [s] => named_type s path args
   | names => qualified_type names path args
 
-/-- The length of an array: a number, or the path of a constant. -/
-def read_length (tab : Symtab) (ts : List Lexeme) : Option (Nat ⊕ PathRef) :=
-  match ts with
-  | [Atom LiteralTok n] => match decode_integer n with
-    | some (v, none) | some (v, some .Usize) => some (.inl v.toNat)
-    | _ => none
-  | _ => (whole (read_path tab) ts).map fun p => .inr (source_path p)
+/-- The operators in the length of an array, and how tightly they bind. -/
+def length_operators : List (String × Bop × Nat) :=
+  [("|", .OpBitOr, 1), ("^", .OpBitXor, 2), ("&", .OpBitAnd, 3), ("<<", .OpShl, 4), (">>", .OpShr, 4),
+   ("+", .OpAdd, 5), ("-", .OpSub, 5), ("*", .OpMul, 6), ("/", .OpDiv, 6), ("%", .OpRem, 6)]
+
+mutual
+
+/-- The length of an array: numbers, constants, `f::<T>()`, `f(n)` and `n.f()` with operators and
+casts, up to an operator that binds less tightly than `prec`. A number is `TyConst n`, the
+path of a constant `TyAdt p []`. `type` reads a type. -/
+def read_length (type : Reader Ty) (tab : Symtab) : Nat → Nat → Reader Ty
+  | 0, _, _ => none
+  | fuel + 1, prec, ts => do
+    let all := whole (read_length type tab fuel 0)
+    let (n, rest) ← match ts with
+      | Atom LiteralTok n :: rest => match decode_integer n with
+        | some (v, none) | some (v, some .Usize) => some (Ty.TyConst v.toNat, rest)
+        | _ => none
+      | Atom PunctTok "!" :: rest => (read_length type tab fuel 8 rest).map fun (n, r) => (.TyCalc .Not [n], r)
+      | Group Round inner :: rest | Group Curly inner :: rest => (all inner).map (·, rest)
+      | _ => do
+        let (p, rest) ← read_path tab ts
+        match rest with
+        | Atom PunctTok "::" :: more => do
+          let (args, more) ← ty_open_angles more
+          let Group Round [] :: rest := more | none
+          some (.TyCalc (.Of p) (← (ty_csv args).mapM (whole type)), rest)
+        | Group Round args :: rest => some (.TyCalc (.Call p) (← (ty_csv args).mapM all), rest)
+        | _ => some (.TyAdt (source_path p) [], rest)
+    read_length_rest type tab fuel prec n rest
+
+/-- The operators after `n`. -/
+def read_length_rest (type : Reader Ty) (tab : Symtab) : Nat → Nat → Ty → Reader Ty
+  | 0, _, _, _ => none
+  | fuel + 1, prec, n, ts => match ts with
+    | Atom NameTok "as" :: rest => do
+      guard (prec ≤ 7)
+      let (.TyInt i, rest) ← type rest | none
+      read_length_rest type tab fuel prec (.TyCalc (.Cast i) [n]) rest
+    | Atom PunctTok "." :: Atom NameTok s :: Group Round args :: rest => do
+      let ns ← (ty_csv args).mapM (whole (read_length type tab fuel 0))
+      read_length_rest type tab fuel prec (.TyCalc (.Method (← symbol tab s)) (n :: ns)) rest
+    | Atom PunctTok s :: rest => match length_operators.lookup s with
+      | some (op, p) =>
+        if p < prec then some (n, ts)
+        else do
+          let (k, rest) ← read_length type tab fuel (p + 1) rest
+          read_length_rest type tab fuel prec (.TyCalc (.Op op) [n, k]) rest
+      | none => none
+    | _ => some (n, ts)
+
+end
+
+/-- `extern "C"` before `fn` -/
+def read_abi : Reader Abi
+  | Atom NameTok "extern" :: Atom NameTok "fn" :: ts => some (.C, Atom NameTok "fn" :: ts)
+  | Atom NameTok "extern" :: s :: ts =>
+    ([Abi.Rust, .C, .CUnwind, .System, .SystemUnwind].find? fun abi =>
+      read_lit s == some (.LStr (abi_name abi).toUTF8.toList)).map (·, ts)
+  | ts => some (.Rust, ts)
+
+/-- `fn` with the words before it, and whether `const` is one of them. -/
+def read_fn_word : Reader (Bool × FnKind) := fun ts =>
+  let take := fun (word : String) ts => if ty_starts (Atom NameTok word) ts then (true, ts.drop 1) else (false, ts)
+  let (is_const, rest) := take "const" ts
+  let (is_unsafe, rest) := take "unsafe" rest
+  match read_abi rest with
+  | some (abi, Atom NameTok "fn" :: more) => some ((is_const, ⟨is_unsafe, abi⟩), more)
+  | _ => none
+
+/-- A parameter in the type of a function without its name. -/
+def skip_name : List Lexeme → List Lexeme
+  | Atom NameTok s :: Atom PunctTok ":" :: ts => if s == "_" || decl_name s then ts else Atom NameTok s :: Atom PunctTok ":" :: ts
+  | ts => ts
+
+def callable_traits : List String := [some Mut.Shared, some .Mut, none].map callable_trait
+
+/-- `+ 'a`, `+ Send` and the like after `dyn Fn(..)`: the lifetime. `Send` and `Sync` always hold. -/
+def read_object_bounds (tab : Symtab) : Reader (Option Lt)
+  | Atom PunctTok "+" :: t :: rest => do
+    let (l, more) ← read_object_bounds tab rest
+    match read_lifetime tab t with
+    | some a => if l.isSome then none else some (some a, more)
+    | none => if t == Atom NameTok "Send" || t == Atom NameTok "Sync" then some (l, more) else none
+  | ts => some (none, ts)
+
+/-- The bounds after `impl`, up to one without a `+` after it. `type` reads a type. -/
+def read_impl_bounds (type : Reader Ty) (tab : Symtab) : Nat → Reader (List Bound)
+  | 0, _ => none
+  | fuel + 1, ts => do
+    let (b, rest) ← match ts.head?.bind (read_lifetime tab), ts with
+      | some l, _ => some (Bound.BLifetime l, ts.drop 1)
+      | none, Atom PunctTok "?" :: Atom NameTok "Sized" :: more => some (.BMaybeSized, more)
+      | none, Atom NameTok s :: Group Round args :: more =>
+        if callable_traits.contains s then do
+          let (t, more) ← type (Atom NameTok "dyn" :: Atom NameTok "Fn" :: Group Round args :: more)
+          some (.BTrait [← symbol tab s] [t], more)
+        else none
+      | none, _ => do
+        let (.TyAdt p args, more) ← type ts | none
+        some (.BTrait p.written_path args, more)
+    if ty_starts (ty_sym "+") rest then do
+      let (bs, rest) ← read_impl_bounds type tab fuel (rest.drop 1)
+      some (b :: bs, rest)
+    else some ([b], rest)
 
 def read_type : Nat → Symtab → Reader Ty
   | 0, _, _ => none
@@ -328,19 +426,33 @@ def read_type : Nat → Symtab → Reader Ty
       | [a] => (whole (read_type fuel tab) a).map fun t => (.TySlice t, rest)
       | [a, n] => do
         let t ← whole (read_type fuel tab) a
-        match ← read_length tab n with
-        | .inl v => some (.TyArray t v, rest)
-        | .inr p => some (.TyArrayOf t p, rest)
+        match ← whole (read_length (read_type fuel tab) tab fuel 0) n with
+        | .TyConst n => some (.TyArray t n, rest)
+        | n => some (.TyArrayOf t n, rest)
       | _ => none
+    -- A number for a parameter `const N: usize`; `{ N * 2 }` is allowed there, too.
+    | Atom LiteralTok n :: rest => match decode_integer n with
+      | some (v, none) | some (v, some .Usize) => some (.TyConst v.toNat, rest)
+      | _ => none
+    | Group Curly inner :: rest => (whole (read_length (read_type fuel tab) tab fuel 0) inner).map (·, rest)
     | Atom NameTok s :: rest =>
       if s == "_" then some (.TyInfer, rest)
       else if s == "dyn" then match rest with
-        | Atom NameTok "Fn" :: Group Round args :: more => do
+        | Atom NameTok name :: Group Round args :: more => do
+          guard (callable_traits.contains name)
           let params ← types args
-          if ty_starts (ty_sym "->") more then
-            (read_type fuel tab (more.drop 1)).map fun (t, r) => (.TyDynFn params t, r)
-          else some (.TyDynFn params .TyUnit, more)
+          let (t, more) ← if ty_starts (ty_sym "->") more then read_type fuel tab (more.drop 1) else some (.TyUnit, more)
+          let (l, more) ← read_object_bounds tab more
+          some (dyn_callable (trait_mode name) (l.toList.map .TyLifetime ++ params) t, more)
         | _ => none
+      else if s == "impl" then do
+        let (bounds, more) ← read_impl_bounds (read_type fuel tab) tab fuel rest
+        some (impl_type (← symbol tab "impl") bounds, more)
+      else if let some ((false, k), Group Round args :: more) := read_fn_word ts then do
+        let params ← (ty_csv args).mapM fun a => whole (read_type fuel tab) (skip_name a)
+        if ty_starts (ty_sym "->") more then
+          (read_type fuel tab (more.drop 1)).map fun (t, r) => (.TyFn k params t, r)
+        else some (.TyFn k params .TyUnit, more)
       else named
     | _ => none
 
@@ -401,13 +513,24 @@ def read_rest (tab : Symtab) : List Lexeme → Option (Option Name × Mut)
     if decl_name x then (symbol tab x).map fun n => (some (.Raw n), .Mut) else none
   | _ => none
 
+/-- `mut x`, `ref x` or `ref mut x` -/
+def read_binding (tab : Symtab) (ts : List Lexeme) : Option Pat :=
+  let (make, rest) := match ts with
+    | Atom NameTok "mut" :: rest => (some (Pat.PVar .Mut), rest)
+    | Atom NameTok "ref" :: Atom NameTok "mut" :: rest => (some (.PByRef .Mut), rest)
+    | Atom NameTok "ref" :: rest => (some (.PByRef .Shared), rest)
+    | _ => (none, ts)
+  match make, rest with
+  | some make, [Atom NameTok s] => if decl_name s then (symbol tab s).map (make ∘ .Raw) else none
+  | _, _ => none
+
 def read_pattern : Nat → Symtab → List Lexeme → Option Pat
   | 0, _, _ => none
   | fuel + 1, tab, ts =>
     let parse := read_pattern fuel tab
     let alts := split_delimited (ty_sym "|") ts
     if alts.length > 1 then (alts.mapM parse).map .POr
-    else match read_integer_range_pattern ts with
+    else match (read_integer_range_pattern ts).orElse fun _ => read_binding tab ts with
     | some p => some p
     | none => match ts with
       | [Atom NameTok s] =>
@@ -415,8 +538,6 @@ def read_pattern : Nat → Symtab → List Lexeme → Option Pat
         else match read_lit (Atom NameTok s) with
           | some l => some (.PLit l)
           | none => (if decl_name s then symbol tab s else none).map .PRawIdent
-      | [Atom NameTok m, Atom NameTok s] =>
-        if m == "mut" && decl_name s then (symbol tab s).map fun n => .PVar .Mut (.Raw n) else none
       | [Group Round args] =>
         if args.isEmpty then some (.PLit .LUnit)
         else if ty_parts (ty_sym ",") args == [args] then parse args
@@ -434,6 +555,13 @@ def read_pattern : Nat → Symtab → List Lexeme → Option Pat
           let (m, more) := take_mut rest
           (parse more).map (.PRef m)
         else if s == "-" then (read_pattern_integer ts).map .PLit
+        else if s == "::" then do
+          let root ← symbol tab ""
+          let rooted := fun (p : PathRef) => source_path (root :: p.written_path)
+          match ← parse rest with
+          | .PCtor p ps => some (.PCtor (rooted p) ps)
+          | .PStruct p fs all => some (.PStruct (rooted p) fs all)
+          | _ => none
         else none
       | [t] => (read_lit t).map .PLit
       | _ => match split_plain (ty_sym "@") ts with
@@ -451,7 +579,9 @@ def read_pattern : Nat → Symtab → List Lexeme → Option Pat
           | some (p, [Group Curly args]) =>
             let fields := ty_csv args
             let rest := fields.getLast? == some [ty_sym ".."]
-            let field := fun tokens => do
+            let field := fun tokens => match read_binding tab tokens with
+              | some p => (whole (take_name tab) (tokens.drop (tokens.length - 1))).map (·, p)
+              | none => do
               let (n, more) ← take_name tab tokens
               if more.isEmpty then some (n, Pat.PRawIdent n)
               else if ty_starts (ty_sym ":") more then (parse (more.drop 1)).map (n, ·)
@@ -478,7 +608,7 @@ def read_bound (fuel : Nat) (tab : Symtab) (ts : List Lexeme) : Option Bound :=
     | _ => none
   let callable : Option Bound := match ts with
     | Atom NameTok s :: Group Round args :: more =>
-      if ["Fn", "FnMut", "FnOnce"].contains s then do
+      if callable_traits.contains s then do
         let n ← symbol tab s
         (whole (read_type fuel tab) (token_name "dyn" :: token_name "Fn" :: Group Round args :: more)).map fun t =>
           .BTrait [n] [t]
@@ -486,7 +616,7 @@ def read_bound (fuel : Nat) (tab : Symtab) (ts : List Lexeme) : Option Bound :=
     | _ => none
   match lifetime with
   | some l => some (.BLifetime l)
-  | none => callable.orElse fun _ => do
+  | none => if ts == [ty_sym "?", token_name "Sized"] then some .BMaybeSized else callable.orElse fun _ => do
     let (p, r) ← read_path tab ts
     if r.isEmpty then some (.BTrait p [])
     else do
@@ -498,6 +628,7 @@ def read_bounds (fuel : Nat) (tab : Symtab) (ts : List Lexeme) : Option (List Bo
 
 def read_gparam (fuel : Nat) (tab : Symtab) (ts : List Lexeme) : Option Gparam :=
   match ts with
+  | [Atom NameTok "const", n, Atom PunctTok ":", Atom NameTok "usize"] => (whole (take_name tab) [n]).map .GPConst
   | [t] => match read_lifetime tab t with
     | some l => some (.GPLifetime l)
     | none => (whole (take_name tab) ts).map fun n => .GPType n []
@@ -592,15 +723,6 @@ def read_params (fuel : Nat) (tab : Symtab) (args : List (List Lexeme)) : Option
     let ps ← rest.mapM (read_param fuel tab)
     some (p :: ps)
 
-/-- The words before the name of a function: whether it is `const`, whether it
-is `unsafe`. -/
-def read_fn_word : Reader (Bool × Bool)
-  | Atom NameTok "fn" :: ts => some ((false, false), ts)
-  | Atom NameTok "const" :: Atom NameTok "fn" :: ts => some ((true, false), ts)
-  | Atom NameTok "unsafe" :: Atom NameTok "fn" :: ts => some ((false, true), ts)
-  | Atom NameTok "const" :: Atom NameTok "unsafe" :: Atom NameTok "fn" :: ts => some ((true, true), ts)
-  | _ => none
-
 def read_fn_sig (fuel : Nat) (tab : Symtab) : Reader FnSig := fun ts => do
   let (n, rest) ← take_name tab ts
   let ((ps, bounds), tail) ← read_generics fuel tab rest
@@ -616,7 +738,7 @@ def read_fn_sig (fuel : Nat) (tab : Symtab) : Reader FnSig := fun ts => do
 
 /-- A signature with the words before it. -/
 def read_signature (fuel : Nat) (tab : Symtab) : Reader FnSig := fun ts => do
-  let ((is_const, is_unsafe), rest) ← read_fn_word ts
-  (read_fn_sig fuel tab rest).map fun (sig, r) => ({ sig with is_unsafe, is_const }, r)
+  let ((is_const, k), rest) ← read_fn_word ts
+  (read_fn_sig fuel tab rest).map fun (sig, r) => ({ sig with is_unsafe := k.unsf, is_const, abi := k.abi }, r)
 
 end RustLight

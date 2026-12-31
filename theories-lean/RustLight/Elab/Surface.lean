@@ -24,6 +24,7 @@ def surface_ty : Ty → Ty
   | .TyBox t => .TyBox (surface_ty t)
   | .TyRc t => .TyRc (surface_ty t)
   | .TyDynFn ts t => .TyDynFn (surface_tys ts) (surface_ty t)
+  | .TyFn u ts t => .TyFn u (surface_tys ts) (surface_ty t)
   | .TyPhantom t => .TyPhantom (surface_ty t)
   | .TyContainer p k t => .TyContainer p k (surface_ty t)
   | .TyAdt p ts => .TyAdt (surface_path p) (surface_tys ts)
@@ -31,7 +32,9 @@ def surface_ty : Ty → Ty
   | .TyArray t n => .TyArray (surface_ty t) n
   | .TyPtr m t => .TyPtr m (surface_ty t)
   | .TyLib k t => .TyLib k (surface_ty t)
-  | .TyArrayOf t n => .TyArrayOf (surface_ty t) (surface_path n)
+  | .TyArrayOf t n => .TyArrayOf (surface_ty t) (surface_ty n)
+  | .TyCalc f ts => .TyCalc f (surface_tys ts)
+  | .TyArrayVar t v => .TyArrayVar (surface_ty t) v
   | t => t
 
 def surface_tys : List Ty → List Ty
@@ -52,6 +55,7 @@ def surface_pat : Pat → Pat
   | .PVar m x => surface_binder m (surface_ident x)
   | .PAt m x p => .PAt m (surface_ident x) (surface_pat p)
   | .PRef m p => .PRef m (surface_pat p)
+  | .PByRef m x => .PByRef m (surface_ident x)
   | .PTuple ps => .PTuple (surface_pats ps)
   | .PCtor p none => match p.written_path with
     | [n] => .PRawIdent n
@@ -121,6 +125,7 @@ def surface_ekind : EKind → EKind
   | .EVar x => .EVar (surface_ident x)
   | .EPath p ts => .EPath (surface_path p) ts
   | .EAssocPath p ts n => .EAssocPath (surface_path p) ts n
+  | .ETraitPath tr t n ts => .ETraitPath tr t n ts
   | .ETuple es => .ETuple (surface_exprs es)
   | .EArray es => .EArray (surface_exprs es)
   | .ECtor p ts es => .ECtor (surface_path p) ts (surface_exprs es)
@@ -150,14 +155,17 @@ def surface_ekind : EKind → EKind
   | .EAssignOp op e rhs => .EAssignOp op (surface_expr e) (surface_expr rhs)
   | .EAddrOf m e => .EAddrOf m (surface_expr e)
   | .EUnsafe b => .EUnsafe (surface_blk b)
+  | .EConst b => .EConst (surface_blk b)
   | .ERange lo hi k => .ERange (surface_opt lo) (surface_opt hi) k
   | .ERepeat e n => .ERepeat (surface_expr e) n
-  | .ERepeatOf e n => .ERepeatOf (surface_expr e) (surface_path n)
+  | .ERepeatOf e n => .ERepeatOf (surface_expr e) (surface_ty n)
   | .EBuiltin f ts args => .EBuiltin f ts (surface_exprs args)
   | .EBreak l e => .EBreak l (surface_opt e)
   | .EContinue l => .EContinue l
+  | .EOffsetOf t fs => .EOffsetOf (surface_ty t) fs
   | .EReturn e => .EReturn (surface_opt e)
   | .ELabeled l e => .ELabeled l (surface_expr e)
+  | .ETry e => .ETry (surface_expr e)
   | .EFor p e b => .EFor (surface_pat p) (surface_expr e) (surface_blk b)
 termination_by structural k => k
 
@@ -183,8 +191,7 @@ def surface_stmt : Stmt → Stmt
   | .SLocalFn f => .SLocalFn (surface_fn_decl f)
   | .SLetElse p ann init els =>
     .SLetElse (surface_pat p) (ann.map surface_ty) (surface_expr init) (surface_blk els)
-  | .SLocalStatic m n t e => .SLocalStatic m n (surface_ty t) (surface_expr e)
-  | .SLocalConst n t e => .SLocalConst n (surface_ty t) (surface_expr e)
+  | .SLocalItem i => .SLocalItem i
 termination_by structural s => s
 
 def surface_stmts : List Stmt → List Stmt
@@ -205,10 +212,12 @@ def surface_item : Item → Item
   | .IConst v n t e => .IConst v n (surface_ty t) (surface_expr e)
   | .IEnum a v n g w vs => .IEnum a v n g w (vs.map fun (k, fs) => (k, surface_fields fs))
   | .IStruct a v n g w fs => .IStruct a v n g w (surface_fields fs)
+  | .IUnion a v n g w fs => .IUnion a v n g w (surface_fields fs)
   | .IAlias v n g w t => .IAlias v n g w (surface_ty t)
   | .IMod v n none => .IMod v n none
   | .IMod v n (some xs) => .IMod v n (some (surface_items xs))
   | .IAttributed attrs i => .IAttributed attrs (surface_item i)
+  | .IDiscriminants values i => .IDiscriminants (values.map fun (n, e) => (n, surface_expr e)) (surface_item i)
   | .IModuleLints lints xs => .IModuleLints lints (surface_items xs)
   | .IImpl a g tr t w fs => .IImpl a g tr (surface_ty t) w (fs.map surface_fn_decl)
   | .ITrait a v tr g b w ss ds => .ITrait a v tr g b w ss ds

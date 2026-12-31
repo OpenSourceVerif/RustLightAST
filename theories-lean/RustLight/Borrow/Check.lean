@@ -1,5 +1,6 @@
 import RustLight.Borrow.Build
 import RustLight.Borrow.Loans
+import RustLight.Borrow.Packed
 
 /-!
 # The borrow check
@@ -13,13 +14,12 @@ What the checker does not know, it accepts. This is accepted, although rustc rej
 * A closure that lends or keeps a parameter which is a reference: `|x: &i32| x`,
   `|x: &i32| v.push(x)` (E0521 or an error of a lifetime). The regions of the
   parameters are found like those of variables, and are not new for every call.
-* A closure that changes or moves away what it has captured, where a callable that is
-  `Fn`, or one that is `FnMut`, is wanted (E0507, E0525, E0594, E0596).
 * A guard that assigns to what is matched (E0510).
 * An assignment to a reference that a closure compares, as `p == &3` does (E0506):
   the closure is said to read it, and in rustc it borrows it.
 * A `*mut T` that becomes a `*const T` without a cast forgets the regions in `T`.
-* The drops when a panic leaves the function: they are not in the graph.
+* What a panic ends and drops when it leaves the function: it is not in the graph. This is seen only if the
+  function does not return after a variable of it was lent to the caller, as in `*r = &x; loop {}` (E0597).
 
 Of several errors in one function another one than in rustc may come first, for
 instance if a variable is lent to the caller by more than one `return`.
@@ -41,7 +41,7 @@ def declared (prog : Program) : FnKey → Option Declared
     let (_, m, f) ← function_context { prog.ge with block_functions := blocks } p
     some ⟨f.sig.gparams, f.sig.preds, (prog.ge.fn_impls.lookup p).map fun (_, t) => (m, t), f.sig⟩
   | .Method tr t n ts => do
-    let (_, _, f) ← method_instance prog.ge tr t n ts
+    let (_, _, f) ← method_instance { prog.ge with late_types := true } tr t n ts
     let (m, i) ← prog.ge.impl_table.find? fun i => (match_impl prog.ge tr t i).isSome
     match i with
     | .IImpl _ gs _ head ws _ => some ⟨gs ++ f.sig.gparams, ws ++ f.sig.preds, some (m, head), f.sig⟩
@@ -81,7 +81,8 @@ def graph_of (prog : Program) (vt : Variances) (key : FnKey) (i : Instance) : Ex
         pure { env with self := some (← read_ty fresh fresh (read_fuel ge t) { env with module := m } fresh t) }
       | none => pure env
     modify fun b => { b with universal := (List.range (first + sig.count)).drop 1 }
-    build_function { cx with env } here (i.params.map (·.1)) i.body
+    if d.sig.is_value then build_item { cx with env } here.ret (.mk (.EBlock i.body) (some i.ret))
+    else build_function { cx with env } here (i.params.map (·.1)) i.body
     let known := here.outlives ++ (here.ret :: here.args).flatMap (implied_outlives ge 6)
     return {
       sig, regions
@@ -97,7 +98,9 @@ def graph_of (prog : Program) (vt : Variances) (key : FnKey) (i : Instance) : Ex
 /-- The graph of the value of a constant or a static. -/
 def graph_of_item (prog : Program) (vt : Variances) (p : PathId) (e : Expr) : Except Stop Graph := do
   let (ge, m) := item_context prog.ge p
-  let (_, b) ← (build_item { prog, vt, env := { ge, module := m } } e).run {}
+  let some t := typeof_expr e | .error (.Unknown "an expression without a type")
+  let cx : Cx := { prog, vt, env := { ge, module := m } }
+  let (_, b) ← (build_item cx (erased_static cx t) e).run {}
   return b.toGraph
 
 mutual
@@ -126,11 +129,12 @@ def Fault.follows (g : Graph) (wrong : List (Nat × Nat)) (f : Fault) : Bool :=
 /-- All the errors of a graph. -/
 def graph_faults (ge : Genv) (g : Graph) (p : Promise) : List Fault :=
   let table := move_table ge g
-  let known := known_states g table
+  let known := known_states ge g table
   let sol := solve ge g known
   let types := (g.locals.toList.flatMap fun l => adts_in l.ty).eraseDups.filter (lacks_lifetime ge)
   let faults := types.map (fun _ => err 0 "E0106" "missing lifetime specifier") ++
-    loan_faults ge g known sol ++ move_faults ge g table known ++ promise_faults g sol p ++ kept_faults g sol
+    loan_faults ge g known sol ++ move_faults ge g table known ++ promise_faults g sol p ++ kept_faults g sol ++
+    packed_faults ge g
   let wrong := faults.filterMap fun f => match f.cause with
     | .Borrowed l n => some (l, n)
     | _ => none

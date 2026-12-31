@@ -84,14 +84,15 @@ def project_all (ge : Genv) (t : RTy) (path : List Proj) : Option RTy := path.fo
 /-- A borrow. `reserved`: a two-phase borrow, which only counts as a read until
 the reference is used. `tracked` is false if the place is behind a shared
 reference or a raw pointer, and for `&raw`: then what happens to the place later
-does not matter. `unique`: a closure writes through a `&mut` whose variable is not
-`mut`. -/
+does not matter. `raw`: the borrow is a `&raw`. `unique`: a closure writes through a `&mut` whose
+variable is not `mut`. -/
 structure Loan where
   place : Place
   kind : Mut
   region : Nat
   reserved : Bool := false
   tracked : Bool := true
+  raw : Bool := false
   closure : Bool := false
   unique : Bool := false
   heads : List RTy := []
@@ -101,7 +102,7 @@ structure Loan where
 /-- What happens at a point. Loans are given by their number.
 
 * `Look`: read which variant is there; `Check`: the place has to have a value;
-  `Mention`: nothing but a use of the variable.
+  `Mention`: nothing but a use of the variable; `whole`: a closure captures all of the place.
 * `Activate l k`: the reserved loan `l` becomes the loan `k`.
 * `Replace`: the drop of the old value before an assignment.
 * `Given`: a variable that has its value from outside of the body.
@@ -111,7 +112,7 @@ inductive Act
   | Move (p : Place)
   | Look (p : Place)
   | Check (p : Place)
-  | Mention (p : Place)
+  | Mention (p : Place) (whole : Bool := false)
   | Borrow (l : Nat)
   | Activate (l k : Nat)
   | Assign (p : Place)
@@ -184,7 +185,13 @@ inductive Depth
   deriving Repr, BEq, DecidableEq
 
 
-/-- An access to `p` touches the place of a loan (`places_conflict` in rustc). -/
+/-- The type is a union: two of its fields share their memory. -/
+def of_union (ge : Genv) (t : RTy) : Bool := match (strip t).con with
+  | .Adt p => is_union ge p
+  | _ => false
+
+/-- An access to `p` touches the place of a loan (`places_conflict` in rustc). Another
+field of a union is touched as a whole, as nothing is known of how the two overlap. -/
 def Loan.touches (ge : Genv) (l : Loan) (p : Place) (d : Depth) : Bool :=
   let rec inside : List Proj → List RTy → Bool
     | [], _ => true
@@ -198,7 +205,7 @@ def Loan.touches (ge : Genv) (l : Loan) (p : Place) (d : Depth) : Bool :=
     | [], _, _ => true
     | _, [], _ => false
     | xs, ts, [] => inside xs ts
-    | x :: xs, _ :: ts, y :: ys => x.meets y && along xs ts ys
+    | x :: xs, t :: ts, y :: ys => if x.meets y then along xs ts ys else of_union ge t
   l.place.root == p.root && along l.place.path l.heads p.path
 
 /-! ## Data flow -/

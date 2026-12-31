@@ -1,5 +1,7 @@
 import RustLight.Elab.CheckInstance
-import RustLight.Semantics.Values
+import RustLight.Semantics.Layout
+import RustLight.Semantics.Capture
+import Std.Data.HashSet
 
 /-!
 # Programs
@@ -36,7 +38,7 @@ structure Refusal where
   deriving Repr, BEq, Inhabited
 
 /-- A function for given type arguments: where its body stands, its parameters
-and its body. -/
+and its body. `is_value`: it is an associated constant. -/
 structure Instance where
   scope : Genv
   module : PathId
@@ -45,13 +47,16 @@ structure Instance where
   params : List (Pat × Ty)
   ret : Ty
   body : Blk
+  abi : Abi := .Rust
+  is_value : Bool := false
   deriving Inhabited
 
-/-- `consts` and `statics`: the constants and the statics, elaborated. `types`: the
-structs and enums that values are made of; `drops`, `clones`: their written
-implementations of `Drop` and `Clone`. -/
+/-- `functions`: the functions that are not in blocks. `consts` and `statics`: the
+constants and the statics, elaborated. `types`: the structs and enums that values are
+made of; `drops`, `clones`: their written implementations of `Drop` and `Clone`. -/
 structure Program where
   ge : Genv
+  functions : Std.HashSet PathId := {}
   instances : List (FnKey × Instance) := []
   consts : List (PathId × Expr) := []
   statics : List (PathId × Mut × Ty × Expr) := []
@@ -62,18 +67,9 @@ structure Program where
 
 /-! ## Names -/
 
-/-- The function `p` with the type arguments `ts`, as it is named in `ge`. -/
-def function_key (ge : Genv) (p : PathId) (ts : List Ty) : FnKey :=
-  if is_block_path ge p then .Fn [p.headD 0, 0, last_name p] (canon_tys ts) (ge.block_functions.drop (p.getD 1 0))
-  else .Fn p (canon_tys ts) []
-
-/-- The module that a constant or a static is in; it may be in a function. -/
-def item_module (ge : Genv) (p : PathId) : PathId := (ge.fn_modules.lookup p).getD p.dropLast
-
-/-- A struct or an enum. -/
-def adt_of : Ty → Option AdtId
-  | .TyAdt p ts => p.resolved_path.map (⟨·, canon_tys ts⟩)
-  | _ => none
+/-- The path is that of a function. -/
+def Program.is_function (prog : Program) (ge : Genv) (p : PathId) : Bool :=
+  if is_block_path ge p then (function_context ge p).isSome else prog.functions.contains p
 
 def method_key (tr : TraitId) (t : Ty) (n : SymId) (ts : List Ty) : FnKey :=
   .Method tr (canon_ty t) n (canon_tys ts)
@@ -87,32 +83,29 @@ def show_key (ge : Genv) : FnKey → String
 
 /-! ## Uses -/
 
-def Stmt.exprs : Stmt → List Expr
-  | .SLet _ _ e | .SReturn e => e.toList
-  | .SExpr e _ => [e]
-  | .SLetElse _ _ e b => [e, .mk (.EBlock b) none]
-  | .SBreak | .SContinue | .SLocalFn _ | .SLocalStatic _ _ _ _ | .SLocalConst _ _ _ => []
+mutual
 
-/-- The immediate subexpressions, each with the block it is in, if that is a part
-of the expression. The functions declared in a block are not parts of it. -/
-def children (e : Expr) : List (Option Blk × Expr) :=
-  let out := fun (es : List Expr) => es.map (none, ·)
-  let inside := fun (b : Blk) => (b.stmts.flatMap Stmt.exprs ++ b.tail.toList).map (some b, ·)
-  match e.kind with
-  | .ELit _ | .EVar _ | .EPath _ _ | .EAssocPath _ _ _ | .EPanic _ | .EContinue _ => []
-  | .ETuple es | .EArray es | .ECtor _ _ es | .ETraitCall _ _ _ _ es | .EBuiltin _ _ es => out es
-  | .EStruct _ _ fs => out (fs.map (·.2))
-  | .EField e _ | .EUnOp _ e | .ECast e _ | .EBorrow _ e | .EIdentity _ _ e | .EBoxNew _ e | .ERcNew _ e
-  | .EClosure _ _ _ e | .EAddrOf _ e | .ERepeat e _ | .ERepeatOf e _ | .ELabeled _ e => out [e]
-  | .EBreak _ e | .EReturn e => out e.toList
-  | .ERange lo hi _ => out (lo.toList ++ hi.toList)
-  | .EIndex a b | .EBinOp _ a b | .EAssign a b | .EAssignOp _ a b => out [a, b]
-  | .ECall e _ args | .EMethod e _ _ args _ => out (e :: args)
-  | .EBlock b | .ELoop b | .EUnsafe b => inside b
-  | .EIf c b alt | .EIfLet _ c b alt => out [c] ++ inside b ++ out alt.toList
-  | .EIfLetChain cs b alt => out (cs.map (·.2)) ++ inside b ++ out alt.toList
-  | .EMatch e arms => out (e :: arms.flatMap fun | .mk _ g e => g.toList ++ [e])
-  | .EWhile c b | .EFor _ c b => out [c] ++ inside b
+/-- The structs, enums and unions in a type, also behind pointers. What they are made of is not
+looked at. -/
+def adts_in : Ty → List (AdtId × Ty)
+  | .TyAdt p us => (adt_of (.TyAdt p us)).toList.map (·, .TyAdt p us)
+  | .TyTuple ts => adts_in_all ts
+  | .TyRef _ _ t | .TyPtr _ t | .TyBox t | .TyRc t | .TyArray t _ | .TySlice t | .TyLib _ t => adts_in t
+  | _ => []
+
+def adts_in_all : List Ty → List (AdtId × Ty)
+  | [] => []
+  | t :: ts => adts_in t ++ adts_in_all ts
+
+end
+
+/-- The types of the parts of a value of type `t`. -/
+def part_types (ge : Genv) (t : Ty) : List Ty :=
+  match shape_of ge (type_fuel ge t) t with
+  | some (_, .Items u _) => [u]
+  | some (_, .Parts ps _) => ps.map (·.ty)
+  | some (_, .Variants _ vs) => vs.flatMap fun (_, _, ps, _) => ps.map (·.ty)
+  | _ => []
 
 /-- What a body needs. -/
 inductive Use
@@ -135,13 +128,15 @@ def uses_in : Nat → Genv → PathId → Expr → List Use
       | .EVar (.Global _ p) => path p []
       | .ETraitCall tr t n ts _ => [.Function (method_key tr t n ts)]
       | _ => []
-    let made := match (typeof_expr e).bind fun t => (adt_of t).map (·, t) with
-      | some (c, t) => [.Type c t]
-      | none => []
-    here ++ made ++ (children e).flatMap fun (b, x) =>
-      uses_in k (match b with
+    -- A value may also come from bytes, so what counts are the types.
+    let types := (typeof_expr e).toList ++ match e.kind with
+      | .EBuiltin _ ts _ => ts
+      | _ => []
+    here ++ (adts_in_all types).map (fun (c, t) => .Type c t) ++ (children e).flatMap fun (b, x) =>
+      let (ge, m) := match b with
         | some b => enter_block ge m b
-        | none => ge) m x
+        | none => (ge, m)
+      uses_in k ge m x
 
 /-! ## Collecting -/
 
@@ -167,12 +162,12 @@ def make_instance (ge : Genv) (key : FnKey) : Collect Instance := do
     let ge := { ge with block_functions := blocks }
     let some (scope, m, f) := function_context ge p | missing "a function that is not there"
     let (_, _, theta, b) ← lift_check name scope m f (prepare_instance ge p ts)
-    return ⟨scope, m, theta, none, b.params, b.ret, b.body⟩
+    return ⟨scope, m, theta, none, b.params, b.ret, b.body, f.sig.abi, f.sig.is_value⟩
   | .Method tr t n ts => do
-    let some (m, theta, f) := method_instance ge tr t n ts | missing "no implementation of the trait"
+    let some (m, theta, f) := method_instance { ge with late_types := true } tr t n ts | missing "no implementation of the trait"
     let scope := { ge with block_functions := [] }
     let b ← lift_check name scope m f (check_instance scope m theta (some t) f)
-    return ⟨scope, m, theta, some t, b.params, b.ret, b.body⟩
+    return ⟨scope, m, theta, some t, b.params, b.ret, b.body, f.sig.abi, f.sig.is_value⟩
 
 /-- Make what is missing, one after the other. The fuel is for instances without
 end (`f::<T>` that uses `f::<Box<T>>`). -/
@@ -187,21 +182,24 @@ def collect : Nat → Program → List Use → Collect Program
       else do
         let i ← make_instance ge key
         let body := Expr.mk (.EBlock i.body) (some i.ret)
-        collect k { prog with instances := (key, i) :: prog.instances }
+        let codes := codes_in i.theta i.self (expr_size body + 1) i.scope i.module body
+        collect k { prog with ge := ge.with_codes codes, instances := (key, i) :: prog.instances }
           (uses_in (expr_size body + 1) i.scope i.module body ++ rest)
     | .Const p =>
       if (prog.consts.lookup p).isSome then collect k prog rest
       else match ge.const_table.lookup p with
         | none => .error { stage := .instance, why := s!"cannot find `{show_path ge p}`" }
         | some (raw, e) => do
-          let (_, x) ← lift_elab .type (show_path ge p) (const_expr ge (item_module ge p) raw e)
-          collect k { prog with consts := (p, x) :: prog.consts } (uses_in (expr_size x + 1) ge (item_module ge p) x ++ rest)
+          let (_, x) ← lift_elab .type (show_path ge p) (const_expr ge (p.dropLast) raw e)
+          let codes := codes_in [] none (expr_size x + 1) ge (p.dropLast) x
+          collect k { prog with ge := ge.with_codes codes, consts := (p, x) :: prog.consts } (uses_in (expr_size x + 1) ge (p.dropLast) x ++ rest)
     | .Static p =>
       if (prog.statics.lookup p).isSome then collect k prog rest
       else do
         let (m, t, x) ← lift_elab .type (show_path ge p) (static_expr ge p)
-        collect k { prog with statics := (p, m, t, x) :: prog.statics }
-          (uses_in (expr_size x + 1) ge (item_module ge p) x ++ rest)
+        let codes := codes_in [] none (expr_size x + 1) ge (p.dropLast) x
+        collect k { prog with ge := ge.with_codes codes, statics := (p, m, t, x) :: prog.statics }
+          (uses_in (expr_size x + 1) ge (p.dropLast) x ++ rest)
     | .Type c t =>
       if prog.types.contains c then collect k prog rest
       else
@@ -212,10 +210,14 @@ def collect : Nat → Program → List Use → Collect Program
             types := c :: prog.types
             drops := drops.map (c, ·) ++ prog.drops
             clones := clones.map (c, ·) ++ prog.clones }
-          ((drops ++ clones).map Use.Function ++ rest)
+          ((drops ++ clones).map Use.Function ++ (adts_in_all (part_types ge t)).map (fun (c, t) => .Type c t) ++ rest)
 
 /-- The program that runs the function `p`, which has no parameters. -/
-def build_program (ge : Genv) (p : PathId) : Collect Program :=
-  collect 100000 { ge := { ge with block_functions := [] } } [.Function (.Fn p [] [])]
+def build_program (ge : Genv) (p : PathId) : Collect Program := do
+  let prog ← collect 100000 { ge := { ge with block_functions := [] }, functions := .ofList (ge.fn_table.map (·.1)) }
+    [.Function (.Fn p [] [])]
+  -- A function may get closures that are found after it.
+  return { prog with instances := prog.instances.map fun (key, i) =>
+    (key, { i with scope := { i.scope with codes := prog.ge.codes } }) }
 
 end RustLight

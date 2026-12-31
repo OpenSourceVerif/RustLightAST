@@ -1,11 +1,12 @@
 import RustLight.Frontend.Printer
+import RustLight.Frontend.ParseItems
 
 /-!
 # Expressions, blocks and statements
 
 `theories/frontend/Parse_Expr.thy`. Lean only: `&raw`, `&&` as an operand,
 `unsafe`, ranges, `[e; n]`, jumps as expressions, labels, `for`, `while let`,
-`let else`, statics and constants in blocks, macros other than `panic!`. A
+`let else`, items in blocks, macros other than `panic!`. A
 macro and `while let` are read as what they expand to.
 -/
 
@@ -57,10 +58,6 @@ def parse_panic : List Lexeme → Option EKind
     | _ => none
   | _ => none
 
-def take_block : List Lexeme → Option (List Lexeme × List Lexeme)
-  | Group Curly body :: rest => some (body, rest)
-  | _ => none
-
 /-- Whether an expression begins here. Without `records` a `{` does not begin
 one. -/
 def starts_expression (records : Bool) : List Lexeme → Bool
@@ -100,22 +97,28 @@ def expand_macro (tab : Symtab) (name : String) (args : List Expr) : Option Expr
     | [] => some (panic_with what)
     | [m] => (text m).map fun m => panic_with (what ++ ": " ++ m)
     | _ => none
-  let compare := fun (op : Bop) (what : String) (a b : Expr) => do
+  let note := fun (m : List Expr) => match m with
+    | [] => some ""
+    | [m] => (text m).map (": " ++ ·)
+    | _ => none
+  let compare := fun (op : Bop) (what : String) (a b : Expr) (message : String) => do
     let l ← symbol tab "left_val"
     let r ← symbol tab "right_val"
     let value := fun n => expr_node (.EUnOp .OpDeref (expr_node (.EVar (.Raw n))))
     let test := expr_node (.EBinOp op (value l) (value r))
     let values := expr_node (.ETuple [expr_node (.EBorrow .Shared a), expr_node (.EBorrow .Shared b)])
     some (expr_node (.EMatch values
-      [.mk (.PTuple [.PRawIdent l, .PRawIdent r]) none (panic_unless test ("assertion `left " ++ what ++ " right` failed"))]))
+      [.mk (.PTuple [.PRawIdent l, .PRawIdent r]) none (panic_unless test ("assertion `left " ++ what ++ " right` failed" ++ message))]))
   match name, args with
+  | "addr_of", [e] => some (expr_node (.EAddrOf .Shared e))
+  | "addr_of_mut", [e] => some (expr_node (.EAddrOf .Mut e))
   | "unreachable", _ => fails "internal error: entered unreachable code"
   | "todo", _ => fails "not yet implemented"
   | "unimplemented", _ => fails "not implemented"
   | "assert", [c] | "debug_assert", [c] => some (panic_unless c ("assertion failed: " ++ expression_text tab 0 c))
   | "assert", [c, m] | "debug_assert", [c, m] => (text m).map (panic_unless c)
-  | "assert_eq", [a, b] | "debug_assert_eq", [a, b] => compare .OpEq "==" a b
-  | "assert_ne", [a, b] | "debug_assert_ne", [a, b] => compare .OpNe "!=" a b
+  | "assert_eq", a :: b :: m | "debug_assert_eq", a :: b :: m => do compare .OpEq "==" a b (← note m)
+  | "assert_ne", a :: b :: m | "debug_assert_ne", a :: b :: m => do compare .OpNe "!=" a b (← note m)
   | _, _ => none
 
 /-- A path of the standard library as an expression. -/
@@ -180,6 +183,25 @@ def member_of (tab : Symtab) : Lexeme → Option Member
     | _ => none
   | _ => none
 
+/-- The fields in `offset_of!(t, a.b)` -/
+def read_members (tab : Symtab) : List Lexeme → Option (List Member)
+  | [t] => (member_of tab t).map ([·])
+  | t :: Atom PunctTok "." :: ts => do return (← member_of tab t) :: (← read_members tab ts)
+  | _ => none
+
+/-- The path before the name of a macro of the library is left out: `std::ptr::addr_of!`
+is `addr_of!`. A path to another macro stays. -/
+def skip_macro_path (ts : List Lexeme) : List Lexeme :=
+  let rec split : List String → List Lexeme → Option (List String × String × List Lexeme)
+    | path, Atom NameTok s :: Atom PunctTok "::" :: rest => split (path ++ [s]) rest
+    | path, Atom NameTok s :: Atom PunctTok "!" :: rest => some (path, s, Atom NameTok s :: Atom PunctTok "!" :: rest)
+    | _, _ => none
+  match split [] (if ty_starts (ty_sym "::") ts then ts.drop 1 else ts) with
+  | none | some ([], _, _) => ts
+  | some (path, name, rest) =>
+    let home := if ["addr_of", "addr_of_mut"].contains name then ["ptr"] else if name == "offset_of" then ["mem"] else []
+    if path == home || path == "std" :: home || path == "core" :: home then rest else ts
+
 /-- `1.0` is read by the lexer as three tokens; it is not a projection. -/
 def tuple_index_receiver : Expr → Bool
   | .mk (.ELit (.LInt _ _)) _ => false
@@ -211,7 +233,8 @@ def read_closure (fuel : Nat) (tab : Symtab) (parse : Reader Expr) (moved : Bool
   let (body, rest) ← read_closure_body parse ret more
   some (expr_node (.EClosure moved args ret body), rest)
 
-/-- `<T as Trait>::f::<U>(args)` -/
+/-- `<T as Trait>::f::<U>(args)`, also without the call, and `<T>::f`, which is the path `T::f` or, if `T` is not a
+path, an empty one with the argument `T`. -/
 def read_trait_call (fuel : Nat) (tab : Symtab) (args : Reader (List Expr)) : Reader Expr := fun ts => do
   let (head, after) ← ty_open_angles ts
   match ty_parts (token_name "as") head with
@@ -224,7 +247,13 @@ def read_trait_call (fuel : Nat) (tab : Symtab) (args : Reader (List Expr)) : Re
     match more with
     | Group Round body :: r =>
       (whole args body).map fun xs => (expr_node (.ETraitCall trait_path target name tys xs), r)
-    | _ => none
+    | _ => some (expr_node (.ETraitPath trait_path target name tys), more)
+  | [t] => do
+    let t ← whole (read_type fuel tab) t
+    let (name, rest) ← take_name tab (← after_token (ty_sym "::") after)
+    match t with
+    | .TyAdt p ts => some (if ts.isEmpty then make_path_expr (p.written_path ++ [name]) [] else expr_node (.EAssocPath p ts name), rest)
+    | t => some (expr_node (.EAssocPath (source_path []) [t] name), rest)
   | _ => none
 
 def expression_fuel (ts : List Lexeme) : Nat := 2 * ty_fuel ts
@@ -239,7 +268,7 @@ def starts_block_expression : List Lexeme → Bool
 block expression ends there, unless a dot follows. -/
 def read_statement_expr (prefix_reader : Reader Expr) (suffix : Expr → Reader Expr) : Reader Expr := fun ts => do
   let (e, rest) ← prefix_reader ts
-  if starts_block_expression ts && !ty_starts (ty_sym ".") rest then some (e, rest) else suffix e rest
+  if starts_block_expression ts && !ty_starts (ty_sym ".") rest && !ty_starts (ty_sym "?") rest then some (e, rest) else suffix e rest
 
 def unary_operator (s : String) : Option Uop :=
   [("-", Uop.OpNeg), ("!", .OpNot), ("*", .OpDeref)].lookup s
@@ -259,6 +288,23 @@ def split_let_else (ts : List Lexeme) : Option (List Lexeme × List Lexeme) :=
   | Group Curly _ :: Atom NameTok "else" :: Group Curly _ :: _ => none
   | Group Curly body :: Atom NameTok "else" :: before => some (before.reverse, body)
   | _ => none
+
+/-- An item that is not a function without attributes begins here. -/
+def starts_item (ts : List Lexeme) : Bool :=
+  match ts with
+  | Atom PunctTok "#" :: Group Square _ :: _ => true
+  | Atom NameTok "unsafe" :: Atom NameTok s :: _ => ["impl", "trait"].contains s
+  | Atom NameTok "union" :: Atom NameTok s :: _ => s != "as"
+  | Atom NameTok s :: _ => ["struct", "enum", "impl", "type", "use", "trait", "mod", "pub"].contains s ||
+      (["static", "const"].contains s && (read_fn_word ts).isNone && !(ts matches _ :: Group Curly _ :: _))
+  | _ => false
+
+/-- An item as a statement. In a block `mod n;` is an error, and is left out for
+`Elab/Blocks.lean`. -/
+def item_stmt : Item → Option Stmt
+  | .IFn f => some (.SLocalFn f)
+  | .IMod _ _ none | .IAttributed _ (.IMod _ _ none) => none
+  | i => some (.SLocalItem i)
 
 def add_stmt (s : Stmt) (b : Option Blk) : Option Blk := b.map fun b => .mk (s :: b.stmts) b.tail
 
@@ -280,6 +326,7 @@ def read_prefix (fuel : Nat) (tab : Symtab) (records : Bool) (ts : List Lexeme) 
   match fuel with
   | 0 => none
   | fuel + 1 =>
+    let ts := skip_macro_path ts
     let expression := fun us => read_expr fuel tab true 0 us
     let condition := fun us => read_expr fuel tab false 0 us
     let args := fun (body : List Lexeme) => whole (delimited_list (body.length + 1) expression) body
@@ -315,9 +362,9 @@ def read_prefix (fuel : Nat) (tab : Symtab) (records : Bool) (ts : List Lexeme) 
         | Group Square inner => match split_plain (ty_sym ";") inner with
           | (e, _ :: n) => do
             let x ← whole expression e
-            match ← read_length tab n with
-            | .inl v => some (expr_node (.ERepeat x v), rest)
-            | .inr p => some (expr_node (.ERepeatOf x p), rest)
+            match ← whole (read_length (read_type (ty_fuel n) tab) tab (ty_fuel n) 0) n with
+            | .TyConst n => some (expr_node (.ERepeat x n), rest)
+            | n => some (expr_node (.ERepeatOf x n), rest)
           | _ => (args inner).map fun es => (expr_node (.EArray es), rest)
         | Group Curly inner => (block inner).map fun b => (expr_node (.EBlock b), rest)
         | Atom NameTok s =>
@@ -360,6 +407,10 @@ def read_prefix (fuel : Nat) (tab : Symtab) (records : Bool) (ts : List Lexeme) 
             let (body, after) ← take_block rest
             let b ← block body
             some (expr_node (.EUnsafe b), after)
+          else if s == "const" then do
+            let (body, after) ← take_block rest
+            let b ← block body
+            some (expr_node (.EConst b), after)
           else if s.startsWith "'" then do
             let (label, more) := take_label tab ts
             let l ← label
@@ -393,6 +444,10 @@ def read_prefix (fuel : Nat) (tab : Symtab) (records : Bool) (ts : List Lexeme) 
                 let g ← if guard.isEmpty then some none else (whole expression (guard.drop 1)).map some
                 let bool := fun b => expr_node (.ELit (.LBool b))
                 some (expr_node (.EMatch e [.mk p g (bool true), .mk .PWild none (bool false)]), after)
+              else if s == "offset_of" then match ty_csv inner with
+                | [t, fs] => do
+                  some (expr_node (.EOffsetOf (← whole (read_type (ty_fuel ts) tab) t) (← read_members tab fs)), after)
+                | _ => none
               else do
                 let es ← args inner
                 (expand_macro tab s es).map (·, after)
@@ -464,6 +519,7 @@ def read_suffix (fuel : Nat) (tab : Symtab) (records : Bool) (context_prec : Nat
             if tuple_index_receiver lhs then next (expr_node (.EField lhs (.TupleIdx idx))) more else none
           | none => none
         | _ => none
+      else if s == "?" && context_prec ≤ postfix_precedence then next (expr_node (.ETry lhs)) rest
       else if context_prec ≤ range_precedence && (s == ".." || s == "..=") then
         let kind := if s == ".." then RangeK.HalfOpen else .Closed
         if starts_expression records rest then do
@@ -526,16 +582,9 @@ def read_rust_block (fuel : Nat) (tab : Symtab) (ts : List Lexeme) : Option Blk 
           (rest.isEmpty || ty_starts (ty_sym ";") rest) then do
         let more ← if rest.isEmpty then some [] else after_token (ty_sym ";") rest
         add_stmt (if t == token_name "break" then .SBreak else .SContinue) (read_rust_block fuel tab more)
-      else if (read_fn_word ts).isNone && (t == token_name "static" || t == token_name "const") then do
-        let (declaration, tail) := statement_end rest
-        let more ← after_token (ty_sym ";") tail
-        let (m, named) := if t == token_name "static" then take_mut declaration else (.Shared, declaration)
-        let (n, typed) ← take_name tab named
-        let (annotation, rhs) := split_plain (ty_sym "=") (← after_token (ty_sym ":") typed)
-        let ty ← whole (read_type (ty_fuel ts) tab) annotation
-        let e ← whole parse (rhs.drop 1)
-        add_stmt (if t == token_name "static" then .SLocalStatic m n ty e else .SLocalConst n ty e)
-          (read_rust_block fuel tab more)
+      else if starts_item ts then do
+        let (item, more) ← read_item_with parse (fun us => read_rust_block fuel tab us) (ty_fuel ts) tab ts
+        add_stmt (← item_stmt item) (read_rust_block fuel tab more)
       else if (read_fn_word ts).isSome then do
         let (sig, tail) ← read_signature (ty_fuel ts) tab ts
         let (body, more) ← take_block tail
@@ -587,5 +636,9 @@ def read_arms (fuel : Nat) (tab : Symtab) (ts : List Lexeme) : Option (List Arm)
 termination_by structural fuel
 
 end
+
+def read_item (fuel : Nat) (tab : Symtab) : Reader Item :=
+  read_item_with (fun ts => read_expr (expression_fuel ts) tab true 0 ts)
+    (fun ts => read_rust_block (expression_fuel ts) tab ts) fuel tab
 
 end RustLight

@@ -25,8 +25,13 @@ In the last two the line before a case says what is wrong with it:
         readonly    write to an immutable static or a constant
         free        double free, or free of what is not a block of the heap
         invalid     value that its type does not have
+        align       access or reference at an address that is not aligned
+        other       what is undefined for a single function: overlapping copies,
+                    overflow in unchecked_add, unreachable_unchecked, ...
     // expect: rejected E0499     the error of rustc; `lifetime` for the error
-                                  "lifetime may not live long enough"
+                                  "lifetime may not live long enough", and
+                                  `binding` for a pattern with `ref`, `mut` or `&`
+                                  below a reference that is matched implicitly
 
 An error in a function above a case, but below the case before, is one of that
 case. What rustc and Miri say is kept in `memory/expected.json`; only sources that
@@ -56,15 +61,20 @@ WORKERS = 5
 # What Miri says for each kind; the first line that fits counts. The text is the
 # message, and after it the code where it happens.
 MIRI_SAYS = [
-    (r'through <\d+>.* is forbidden', 'alias'),
+    (r'through <(\d+|wildcard)>.* is forbidden', 'alias'),
     (r'null |\[noalloc\]', 'null'),
     (r'read-only', 'readonly'),
     (r'uninitialized', 'uninit'),
     (r'^deallocating|incorrect layout on deallocation', 'free'),
     (r'has been freed(?s:.*)dealloc', 'free'),
     (r'has been freed|use-after-free', 'dangling'),
-    (r'beyond the (end|bounds)|pointer arithmetic|both derived from the same', 'bounds'),
-    (r'constructing invalid value', 'invalid'),
+    (r'(beyond|from) the end|beyond the bounds|before the beginning|pointer arithmetic|both derived from the same|not in-bounds', 'bounds'),
+    (r'with alignment \d+, but alignment|unaligned (reference|box)', 'align'),
+    (r'constructing invalid value|enum value has invalid tag|uninhabited enum variant|interpreting an invalid|does not point to a function', 'invalid'),
+    # A value of the type `!` is found out when it is read, or later.
+    (r'entering unreachable code', 'other invalid'),
+    (r'calling a function|overflow computing|has smaller address', 'other'),
+    (r'overlapping|unreachable|`assume` called|arithmetic overflow|without remainder', 'other'),
 ]
 
 Case = collections.namedtuple('Case', 'name expected lean status')
@@ -101,10 +111,16 @@ def rustc_errors(source):
                                '--out-dir', directory, source.path], text=True, capture_output=True)
     for line in done.stderr.splitlines():
         error = json.loads(line)
-        where = [s['line_start'] for s in error['spans'] if s['is_primary']]
-        if error['level'] == 'error' and where:
-            lifetime = error['message'].startswith('lifetime may not live long enough')
-            yield where[0], 'lifetime' if lifetime else (error['code'] or {}).get('code'), error['message']
+        spans = [s for s in error['spans'] if s['is_primary']]
+        if error['level'] == 'error' and spans:
+            span = spans[0]
+            while span['expansion']:  # In a macro: where it is used.
+                span = span['expansion']['span']
+            message = error['message']
+            code = ('lifetime' if message.startswith('lifetime may not live long enough')
+                    else 'binding' if message.endswith('within an implicitly-borrowing pattern')
+                    else (error['code'] or {}).get('code'))
+            yield span['line_start'], code, message
 
 
 def confirm_rejected(source):
@@ -124,7 +140,9 @@ def undefined(text):
     """The message of Miri, and the kinds it can stand for."""
     found = re.search(r'^error: Undefined Behavior: (.*)\n(?s:(.*?))occurred here', text, flags=re.M)
     if not found:
-        return text.strip(), []
+        # The library looks itself at what some of its functions ask for.
+        found = re.search(r'^unsafe precondition\(s\) violated: (.*)', text, flags=re.M)
+        return (found[1], ['other']) if found else (text.strip(), [])
     message = re.sub(r'\b(alloc)\d+|\b(0x)[0-9a-f]+(?=\[alloc)|<\d+>', lambda m: m[1] or m[2] or '<tag>', found[1])
     return message, next((kinds.split() for pattern, kinds in MIRI_SAYS if re.search(pattern, '\n'.join(found.groups()))), [])
 
@@ -145,7 +163,8 @@ def confirm_run(sources):
     """Run the cases of the sources, as one program, with rustc and with Miri."""
     with tempfile.TemporaryDirectory() as directory:
         directory = pathlib.Path(directory)
-        outcomes = compile_and_run(sources, directory)
+        # rustc's own checks also stop accesses without bytes at null, which are defined.
+        outcomes = compile_and_run(sources, directory, ('-C', 'debug-assertions=off'))
         text = outcomes
         if isinstance(outcomes, dict):
             done = subprocess.run([*MIRI, directory / 'main.rs'], text=True, capture_output=True, timeout=300)
@@ -210,7 +229,7 @@ def status(expected, lean):
         if verdict == 'rejected':
             if re.match(rf'{what}\b', why):
                 return 'same'
-            return 'other code' if stage == 'borrow' or re.match(r'E\d{4}\b|lifetime\b', why) else stage
+            return 'other code' if stage == 'borrow' or re.match(r'E\d{4}\b|lifetime\b|binding\b', why) else stage
         return 'refused' if stage == 'borrow' else stage
     if lean.startswith('ub'):
         return {'ub': 'other kind', 'rejected': 'found when run'}.get(verdict, 'ub')
@@ -243,6 +262,9 @@ RIGHT_BUT = ('other kind', 'other code', 'found when run')
 GROUPS = {
     'A': '静态内存', 'B': '切片', 'C': '裸指针', 'D': '内部可变性', 'E': '未初始化的内存和手动管理的内存',
     'F': '会增长的容器', 'G': 'drop', 'H': '共享所有权', 'I': '借用检查', 'J': 'unsafe 代码的别名规则（Tree Borrows）',
+    'K': '类型推断和标准库', 'L': '循环、迭代器、赋值、闭包、字符串、`ref` 模式、部分移动和函数体里的项', 'M': '字节和布局', 'N': '数值地址', 'O': '用 union 换类型',
+    'P': '分配和释放', 'Q': '裸指针的函数', 'R': '对齐', 'S': '用 unsafe 写的数据结构和惯用法', 'T': '别名规则：字节和换过类型的指针',
+    'V': '联合体（union）', 'W': '布局属性、判别值、函数指针、取地址的宏、unsafe trait',
 }
 KINDS = {'run': '正常运行', 'ub': '未定义行为', 'rejected': '应当拒绝'}
 

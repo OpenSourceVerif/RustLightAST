@@ -44,9 +44,6 @@ def after_assignment : Expr → LocalTypes → LocalTypes
       (y, if x == y && access == .AccessUninit then .AccessShared else access, t)
   | _, env => env
 
-/-- The types of the type parameters. -/
-abbrev TyContext := List (TyvarId × Ty)
-
 /-! ## Written types
 
 A name such as `u8` may also be the name of a declaration. -/
@@ -58,16 +55,19 @@ def written_primitive_name : Ty → Option String
   | _ => none
 
 def primitive_fallback_known (ge : Genv) (m : PathId) (ids : List SymId) : Bool :=
-  let qualified := qualified_candidate ge.symbols
+  let qualified := qualified_path ge
   let non_type := fun p => ge.module_paths.contains p || has_key ge.fn_table p || has_key ge.const_table p
   let explicit := fun scope => ge.use_table.all fun (key, target) =>
     !(ids.map fun n => scope ++ [n]).contains key || match qualified scope target with
       | none => false
       | some p => non_type p
-  let glob := fun target => match qualified m target with
+  -- Lean only: globs of enums and of the modules of the library, and the modules around a block.
+  let glob := fun scope target => (below_std ge.symbols target).any (!·.isEmpty) || match qualified scope target with
     | none => false
-    | some p => ge.loaded_modules.contains p && explicit p && !has_glob ge p
-  explicit m && ge.glob_imports.all fun (scope, target) => scope != m || glob target
+    | some p => has_key ge.adt_table p && !ids.any (fun n => has_key ge.ctor_table (p ++ [n])) ||
+        ge.loaded_modules.contains p && explicit p && !has_glob ge p
+  (modules_around ge.symbols m).all fun m =>
+    explicit m && ge.glob_imports.all fun (scope, target) => scope != m || glob scope target
 
 def resolve_written_primitive (ge : Genv) (m : PathId) (t : Ty) : Option Ty :=
   match written_primitive_name t with
@@ -83,16 +83,23 @@ def resolve_written_primitive (ge : Genv) (m : PathId) (t : Ty) : Option Ty :=
 
 def formal_ids (gs : List Gparam) : List TyvarId :=
   gs.filterMap fun g => match g with
-    | .GPType n _ => some n
+    | .GPType n _ | .GPConst n => some n
     | .GPLifetime _ => none
 
 def adt_formals : Item → List Gparam
-  | .IEnum _ _ _ gs _ _ | .IStruct _ _ _ gs _ _ => gs
+  | .IEnum _ _ _ gs _ _ | .IStruct _ _ _ gs _ _ | .IUnion _ _ _ gs _ _ => gs
   | _ => []
+
+/-- A number is the argument for a parameter `const N: usize`, and a type for the others. -/
+def arguments_fit : List Gparam → List Ty → Bool
+  | .GPLifetime _ :: gs, ts => arguments_fit gs ts
+  | .GPConst _ :: gs, t :: ts => (t matches .TyConst _ | .TyVar _) && arguments_fit gs ts
+  | .GPType _ _ :: gs, t :: ts => !(t matches .TyConst _) && arguments_fit gs ts
+  | _, _ => true
 
 def type_args (gs : List Gparam) (ts : List Ty) : Option TyContext :=
   let ns := formal_ids gs
-  if distinct ns && ns.length == ts.length then some (ns.zip ts) else none
+  if distinct ns && ns.length == ts.length && arguments_fit gs ts then some (ns.zip ts) else none
 
 /-- A written type, with its names resolved, its aliases expanded and its type
 parameters replaced. -/
@@ -101,6 +108,12 @@ def instantiated_type : Nat → Genv → PathId → TyContext → Option Ty → 
   | k + 1, ge, m, theta, self, written => do
     let t ← resolve_written_primitive ge m written
     let sub := instantiated_type k ge m theta self
+    -- What is computed for a length may not use the parameters.
+    let calculated := fun n =>
+      let ge := { ge with
+        const_params := if n matches .TyCalc _ _ then ge.const_params ++ theta.map fun (v, _) => (v, 0) else ge.const_params
+        self_type := self.orElse fun _ => ge.self_type }
+      (const_length ge m n).toOption
     match t with
     | .TySelf => match self with
       | some u => some u
@@ -122,7 +135,8 @@ def instantiated_type : Nat → Genv → PathId → TyContext → Option Ty → 
         match names.bind (library_type · us) with
         | some u => some u
         | none => do
-        let q ← found.orElse fun _ => names.bind (std_path ge)
+        -- A constant as the argument for a parameter `const N: usize`
+        let some q := found.orElse fun _ => names.bind (std_path ge) | (const_length ge m (.TyAdt p [])).toOption.map .TyConst
         match ge.alias_table.lookup q with
         | some u => do
           let gs ← ge.alias_params.lookup q
@@ -133,7 +147,12 @@ def instantiated_type : Nat → Genv → PathId → TyContext → Option Ty → 
           let _ ← type_args (adt_formals i) us
           some (.TyAdt ⟨q, some q⟩ us)
     | .TyTuple ts => return .TyTuple (← ts.mapM sub)
-    | .TyDynFn ts u => return .TyDynFn (← ts.mapM sub) (← sub u)
+    | .TyDynFn ts u => do
+      let vs ← (callable_args ts).mapM sub
+      match callable_code ts with
+      | some code => return callable_type code vs (← sub u)
+      | none => return dyn_callable (callable_mode ts) vs (← sub u)
+    | .TyFn unsf ts u => return .TyFn unsf (← ts.mapM sub) (← sub u)
     | .TyRef _ mode u => return .TyRef none mode (← sub u)
     | .TyBox u => return .TyBox (← sub u)
     | .TyRc u => return .TyRc (← sub u)
@@ -141,7 +160,15 @@ def instantiated_type : Nat → Genv → PathId → TyContext → Option Ty → 
       if is_container ge m p kind then return container_type kind (← sub u) else sub (.TyAdt (source_path p) [u])
     | .TyPtr mode u => return .TyPtr mode (← sub u)
     | .TyLib kind u => return .TyLib kind (← sub u)
-    | .TyArrayOf u n => return .TyArray (← sub u) (← const_length ge m n.written_path)
+    | .TyArrayOf u n => do
+      let parameter := match n with
+        | .TyAdt ⟨[v], _⟩ [] => theta.lookup v
+        | _ => none
+      match parameter with
+      | some (.TyConst k) => return .TyArray (← sub u) k
+      | some (.TyVar v) => return .TyArrayVar (← sub u) v
+      | _ => return .TyArray (← sub u) (← calculated n)
+    | .TyCalc _ _ => return .TyConst (← calculated t)
     | .TyPhantom u => return .TyPhantom (← sub u)
     | .TyArray u n => return .TyArray (← sub u) n
     | .TySlice u => return .TySlice (← sub u)
@@ -158,11 +185,13 @@ mutual
 
 /-- The type has no variable left. -/
 def ground_type : Ty → Bool
-  | .TyVar _ | .TyInfer | .TySelf | .TyBigInt | .TyContainer _ _ _ | .TyLifetime _ | .TyArrayOf _ _ => false
+  | .TyVar _ | .TyInfer | .TySelf | .TyBigInt | .TyContainer _ _ _ | .TyLifetime _ | .TyArrayOf _ _
+  | .TyArrayVar _ _ => false
   | .TyAdt p ts => p.resolved_path.isSome && ground_types ts
   | .TyTuple ts => ground_types ts
-  | .TyDynFn ts t => ground_types ts && ground_type t
-  | .TyRef _ _ t | .TyBox t | .TyRc t | .TyArray t _ | .TySlice t | .TyPhantom t | .TyPtr _ t | .TyLib _ t => ground_type t
+  | .TyDynFn ts t | .TyFn _ ts t => ground_types ts && ground_type t
+  | .TyRef _ _ t | .TyBox t | .TyRc t | .TyArray t _ | .TySlice t | .TyPhantom t | .TyPtr _ t | .TyLib _ t
+  | .TyCode t => ground_type t
   | _ => true
 
 def ground_types : List Ty → Bool
@@ -243,40 +272,6 @@ def global_type (ge : Genv) (p : PathId) : Option Ty :=
       | .FTuple _ => some (.TyDynFn ts t)
       | _ => none
 
-/-! ## Literals -/
-
-def int_ty_bits : IntTy → Nat
-  | .U8 | .I8 => 8
-  | .U16 | .I16 => 16
-  | .U32 | .I32 => 32
-  | .U64 | .I64 | .Usize | .Isize => 64
-  | .U128 | .I128 => 128
-
-def signed_int_ty (i : IntTy) : Bool := [.I8, .I16, .I32, .I64, .I128, .Isize].contains i
-
-def int_in_range (i : IntTy) (n : Int) : Bool :=
-  let low : Int := if signed_int_ty i then -(2 ^ (int_ty_bits i - 1)) else 0
-  low ≤ n && n < low + 2 ^ int_ty_bits i
-
-/-- The literal has the type; `neg`: it is the operand of a minus. -/
-def lit_in_range (neg : Bool) : Ty → Lit → Bool
-  | .TyInt i, .LInt n suffix => (suffix == none || suffix == some i) &&
-      if neg then signed_int_ty i && int_in_range i (-n) else int_in_range i n
-  | _, _ => false
-
-def lit_type (hint : Option Ty) : Lit → Option Ty
-  | .LInt n suffix =>
-    let t := Ty.TyInt (match suffix with
-      | some i => i
-      | none => match hint with
-        | some (.TyInt i) => i
-        | _ => .I32)
-    if lit_in_range false t (.LInt n suffix) then some t else none
-  | .LBool _ => some .TyBool
-  | .LUnit => some .TyUnit
-  | .LByte _ => some (.TyInt .U8)
-  | _ => none
-
 /-! ## Fields and patterns -/
 
 def project_ty (ge : Genv) : Ty → Member → Option Ty
@@ -339,6 +334,8 @@ def check_pat : Nat → Genv → Option Mut → Pat → Ty → Option LocalTypes
     else match p with
     | .PWild => some []
     | .PVar mode (.Local s uid) => some [(.Local s uid, binding_access_of mode, binding_ty mode0 t)]
+    | .PByRef mode (.Local s uid) =>
+      if mode0.isNone then some [(.Local s uid, .AccessShared, .TyRef none mode t)] else none
     | .PAt mode (.Local s uid) q =>
       (sub q t).map ((.Local s uid, binding_access_of mode, binding_ty mode0 t) :: ·)
     | .PLit l => if lit_type (some t) l == some t then some [] else none
@@ -358,7 +355,7 @@ def check_pat : Nat → Genv → Option Mut → Pat → Ty → Option LocalTypes
       let (fs, ts, out) ← ctor_for ge q t
       match fs with
       | .FNamed gs =>
-        if t == out && distinct (ps.map (·.1)) && (rest || gs.length == ps.length) then
+        if t == out && distinct (ps.map (·.1)) && (rest || gs.length == ps.length || is_union ge q) then
           (ps.mapM fun (n, pat) => do sub pat (← ((gs.map fun (g : Vis × SymId × Ty) => g.2.1).zip ts).lookup n)).map List.flatten
         else none
       | _ => none
@@ -386,7 +383,6 @@ def pattern_types (ge : Genv) (p : Pat) (t : Ty) : Option LocalTypes :=
 /-! ## Operators -/
 
 def comparison (op : Bop) : Bool := [.OpEq, .OpNe, .OpLt, .OpGt, .OpLe, .OpGe].contains op
-def is_shift (op : Bop) : Bool := op == .OpShl || op == .OpShr
 def is_logic (op : Bop) : Bool := op == .OpAnd || op == .OpOr
 
 def integer_ty : Ty → Bool
@@ -397,7 +393,7 @@ def binary_type (op : Bop) (a b : Ty) : Option Ty :=
   if is_shift op then if integer_ty a && integer_ty b then some a else none
   else if a != b then none
   else if comparison op && (match a with
-      | .TyPtr _ _ => true
+      | .TyPtr _ _ | .TyLib .NonNull _ => true
       | _ => false) then some .TyBool
   else if is_logic op then if a == .TyBool then some .TyBool else none
   else if comparison op then if a == .TyBool || a == .TyChar || integer_ty a then some .TyBool else none
@@ -412,7 +408,7 @@ def deref_type : Ty → Option Ty
 /-! ## `clone` and `Copy` -/
 
 def derives (d : Derive) : Item → Bool
-  | .IStruct attrs _ _ _ _ _ | .IEnum attrs _ _ _ _ _ => attrs.any fun a => match a with
+  | .IStruct attrs _ _ _ _ _ | .IEnum attrs _ _ _ _ _ | .IUnion attrs _ _ _ _ _ => attrs.any fun a => match a with
       | .Derive ds => ds.contains d
       | _ => false
   | _ => false
@@ -423,6 +419,34 @@ def written_impl (ge : Genv) (names : List String) (q : PathId) : Bool :=
   ge.impl_table.any fun (m, i) => match i with
     | .IImpl _ _ (some tr) t _ _ => impl_owner ge m t == some q && std_item ge m tr == some names
     | _ => false
+
+/-- A bound that says `Copy`, by itself or with a trait behind it. -/
+def says_copy (ge : Genv) : Nat → PathId → Bound → Bool
+  | 0, _, _ => true
+  | k + 1, m, .BTrait p _ =>
+    std_item ge m p == some ["marker", "Copy"] || match lookup_item ge ge.trait_table m p with
+      | some tr => match ge.trait_table.lookup tr with
+        | some (.ITrait _ _ _ _ supers _ _ _) => supers.any (says_copy ge k tr.dropLast)
+        | _ => false
+      | none => false
+  | _, _, _ => false
+
+def copy_bound (ge : Genv) (m : PathId) (bs : List Bound) : Bool := bs.any (says_copy ge (ge.trait_table.length + 1) m)
+
+/-- The implementation of `Copy` for the type; whether it asks the same of the type
+arguments. -/
+def copy_impl (ge : Genv) (p : PathId) : Option Bool :=
+  if ((ge.adt_table.lookup p).map (derives .DCopy)).getD false then some true
+  else ge.impl_table.findSome? fun
+    | (m, .IImpl _ gs (some tr) t ws _) =>
+      if impl_owner ge m t == some p && std_item ge m tr == some ["marker", "Copy"] then
+        some (gs.any (fun
+          | .GPType _ bs => copy_bound ge m bs
+          | _ => false) || ws.any fun
+          | .WType _ bs => copy_bound ge m bs
+          | _ => false)
+      else none
+    | _ => none
 
 /-- Lean only: a type parameter while the body of its function is typed. Nothing is
 known of it but the bounds in `Genv.assumed`, as in rustc. The type that the function is
@@ -438,7 +462,12 @@ mutual
 /-- The type has a `clone`: that of the compiler or of the standard library, or
 one that is written in the crate, which `clone_impl` finds. -/
 def cloneable (ge : Genv) : Ty → Bool
-  | .TyUnit | .TyBool | .TyChar | .TyInt _ | .TyRef _ .Shared _ | .TyRc _ | .TyPhantom _ | .TyDynFn _ _ => true
+  | .TyUnit | .TyBool | .TyChar | .TyInt _ | .TyRef _ .Shared _ | .TyRc _ | .TyPhantom _
+  | .TyFn _ _ _ | .TyConst _ => true
+  | .TyDynFn (.TyCode u :: _) _ => match ge.code_of u with
+    | some (.Closure code) => code.clone
+    | _ => !(u matches .TyRef _ .Mut _)
+  | .TyDynFn _ _ => true
   | .TyBox t | .TyArray t _ => cloneable ge t
   | .TyTuple ts => cloneables ge ts
   | .TyAdt p args => match p.resolved_path.bind (List.lookup · ge.adt_table) with
@@ -460,9 +489,12 @@ def copyable (ge : Genv) : Ty → Bool
   | .TyArray t _ => copyable ge t
   | .TyAdt p ts => match p.resolved_path.bind (List.lookup · ge.adt_table) with
     | none => assumes ge ["marker", "Copy"] (.TyAdt p [])
-    | some i => (derives .DCopy i || p.resolved_path.any (written_impl ge ["marker", "Copy"])) && copyables ge ts
-  | .TyPtr _ _ | .TyNever | .TyLib .NonNull _ | .TyLib .Layout _ => true
+    | some _ => (p.resolved_path.bind (copy_impl ge)).any fun asks => !asks || copyables ge ts
+  | .TyPtr _ _ | .TyFn _ _ _ | .TyConst _ | .TyNever | .TyLib .NonNull _ | .TyLib .Layout _ => true
   | .TyLib .MaybeUninit t | .TyLib .ManuallyDrop t => copyable ge t
+  | .TyDynFn (.TyCode u :: _) _ => match ge.code_of u with
+    | some (.Closure code) => code.copy
+    | _ => (u matches .TyAdt _ _ | .TyFn _ _ _ | .TyRef _ .Shared _)
   | _ => false
 
 def copyables (ge : Genv) : List Ty → Bool
@@ -550,16 +582,6 @@ def LOOP_MARK : Name := .Gen 0
 def CLOSURE_MARK : Name := .Gen 1
 def UNSAFE_MARK : Name := .Gen 2
 
-def is_static (ge : Genv) (p : PathRef) : Bool := p.resolved_path.any (has_key ge.static_table)
-
-/-- The expression stands for a place in memory, not for a value. -/
-def place_expr (ge : Genv) (e : Expr) : Bool :=
-  match e.kind with
-  | .EVar (.Global _ _) => false
-  | .EVar _ | .EField _ _ | .EIndex _ _ | .EUnOp .OpDeref _ => true
-  | .EPath p _ => is_static ge p
-  | _ => false
-
 /-- Only a place can be assigned to. Whether it is mutable is a question for
 `RustLight/Borrow/Moves.lean`, as in rustc. -/
 def write_error (ge : Genv) (use : WriteUse) (e : Expr) : Option String :=
@@ -586,6 +608,10 @@ inductive Obligation
   | ObCast (a b : Ty)
   | ObCopy (t : Ty) (code : String)
   | ObLitRange (neg : Bool) (n : Int) (suffix : Option IntTy) (t : Ty)
+  /-- `sum` or `product` of items of type `t` -/
+  | ObSum (t out : Ty)
+  /-- `collect` of items of type `t` -/
+  | ObCollect (t out : Ty)
   deriving Repr, BEq
 
 structure IState where
@@ -639,8 +665,14 @@ def resolve_ty_fuel : Nat → List (Nat × Ty) → Ty → Ty
     | .TyPhantom u => .TyPhantom (visit u)
     | .TyAdt p ts => .TyAdt p (ts.map visit)
     | .TyDynFn ts u => .TyDynFn (ts.map visit) (visit u)
+    | .TyFn unsf ts u => .TyFn unsf (ts.map visit) (visit u)
+    | .TyArrayVar u v => match sub.lookup v with
+      | some (.TyConst n) => .TyArray (visit u) n
+      | some (.TyVar w) => visit (.TyArrayVar u w)
+      | _ => .TyArrayVar (visit u) v
     | .TyPtr mode u => .TyPtr mode (visit u)
     | .TyLib kind u => .TyLib kind (visit u)
+    | .TyCode u => .TyCode (visit u)
     | _ => t
 
 def subst_size (s : IState) : Nat := (s.ivar_subst.map fun (_, t) => ty_size t + 1).sum
@@ -652,10 +684,11 @@ mutual
 
 def occurs_ivar (v : TyvarId) : Ty → Bool
   | .TyVar w => v == w
-  | .TyRef _ _ t | .TyBox t | .TyRc t | .TyArray t _ | .TySlice t | .TyPhantom t | .TyPtr _ t | .TyLib _ t =>
-    occurs_ivar v t
+  | .TyRef _ _ t | .TyBox t | .TyRc t | .TyArray t _ | .TySlice t | .TyPhantom t | .TyPtr _ t | .TyLib _ t
+  | .TyCode t => occurs_ivar v t
   | .TyTuple ts | .TyAdt _ ts => occurs_ivars v ts
-  | .TyDynFn ts t => occurs_ivars v ts || occurs_ivar v t
+  | .TyDynFn ts t | .TyFn _ ts t => occurs_ivars v ts || occurs_ivar v t
+  | .TyArrayVar t w => v == w || occurs_ivar v t
   | _ => false
 
 def occurs_ivars (v : TyvarId) : List Ty → Bool
@@ -690,12 +723,22 @@ def unify_ty_fuel : Nat → Ty → Ty → IState → Option IState
     | .TyRef _ mode u, .TyRef _ mode' v => if mode == mode' then sub u v s else none
     | .TyBox u, .TyBox v | .TyRc u, .TyRc v | .TySlice u, .TySlice v | .TyPhantom u, .TyPhantom v => sub u v s
     | .TyArray u i, .TyArray v j => if i == j then sub u v s else none
+    | .TyArrayVar u i, .TyArray v n | .TyArray u n, .TyArrayVar v i => (sub u v s).bind (sub (.TyVar i) (.TyConst n))
+    | .TyArrayVar u i, .TyArrayVar v j => (sub u v s).bind (sub (.TyVar i) (.TyVar j))
     | .TyPtr mode u, .TyPtr mode' v => if mode == mode' then sub u v s else none
     | .TyLib kind u, .TyLib kind' v => if kind == kind' then sub u v s else none
     | .TyTuple us, .TyTuple vs => many us vs
     | .TyAdt p us, .TyAdt q vs =>
       if p.resolved_path.isSome && p.resolved_path == q.resolved_path then many us vs else none
-    | .TyDynFn us u, .TyDynFn vs v => (many us vs).bind (sub u v)
+    | .TyDynFn us u, .TyDynFn vs v =>
+      if callable_mode us != callable_mode vs then none
+      else ((many (callable_args us) (callable_args vs)).bind (sub u v)).bind fun s =>
+        match callable_code us, callable_code vs with
+        | some a, some b => sub a b s
+        -- It is not known yet that this is no `dyn Fn`.
+        | none, none | some (.TyVar _), none | none, some (.TyVar _) => some s
+        | _, _ => none
+    | .TyFn i us u, .TyFn j vs v => if i == j then (many us vs).bind (sub u v) else none
     | _, _ => none
 
 mutual
@@ -713,7 +756,11 @@ def show_ty : Ty → String
   | .TyRef _ m t => (if m == .Mut then "&mut " else "&") ++ show_ty t
   | .TyBox t => "Box<" ++ show_ty t ++ ">"
   | .TyRc t => "Rc<" ++ show_ty t ++ ">"
-  | .TyDynFn ts t => "fn(" ++ show_tys ts ++ ") -> " ++ show_ty t
+  | .TyDynFn (.TyCalls m :: ts) t => "dyn " ++ callable_trait m ++ "(" ++ show_tys ts ++ ") -> " ++ show_ty t
+  | .TyDynFn (.TyCode _ :: ts) t | .TyDynFn ts t => "fn(" ++ show_tys ts ++ ") -> " ++ show_ty t
+  | .TyCalls m => callable_trait m
+  | .TyCode _ => ""
+  | .TyFn k ts t => fn_words k ++ "(" ++ show_tys ts ++ ") -> " ++ show_ty t
   | .TyPhantom t => "PhantomData<" ++ show_ty t ++ ">"
   | .TyAdt p [] => s!"type#{p.written_path}"
   | .TyAdt p ts => s!"type#{p.written_path}" ++ "<" ++ show_tys ts ++ ">"
@@ -727,7 +774,10 @@ def show_ty : Ty → String
   | .TyLib .Layout _ => "Layout"
   | .TyLib k t => (library_type_path k).getLastD "" ++ "<" ++ show_ty t ++ ">"
   | .TyLifetime _ => "'_"
-  | .TyArrayOf t n => "[" ++ show_ty t ++ s!"; const#{n.written_path}]"
+  | .TyArrayOf t _ => "[" ++ show_ty t ++ "; ..]"
+  | .TyCalc _ _ => ".."
+  | .TyConst n => toString n
+  | .TyArrayVar t _ => "[" ++ show_ty t ++ "; _]"
 
 def show_tys : List Ty → String
   | [] => ""
@@ -788,6 +838,7 @@ def clone_probe (s : IState) : Ty → Ty
   | .TyArray t n => .TyArray (clone_probe s t) n
   | .TyLib k t => .TyLib k (clone_probe s t)
   | .TyTuple ts => .TyTuple (clone_probes s ts)
+  | .TyAdt p ts => .TyAdt p (clone_probes s ts)
   | t => t
 
 def clone_probes (s : IState) : List Ty → List Ty
@@ -824,7 +875,9 @@ def fieldless_enum (ge : Genv) : Ty → Bool
   | _ => false
 
 def unsized_type : Ty → Bool
+  | .TyDynFn (.TyCode _ :: _) _ => false
   | .TyDynFn _ _ | .TySlice _ | .TyStr => true
+  | .TyLib .Cell t | .TyLib .UnsafeCell t | .TyLib .RefCell t | .TyLib .ManuallyDrop t => unsized_type t
   | _ => false
 
 /-- `e as t` for an `e` of type `a`. Raw pointers, and enums without fields, are only
@@ -837,6 +890,8 @@ def cast_allowed (ge : Genv) (a t : Ty) : Bool :=
   | .TyInt .Usize, .TyPtr _ u => ge.late_types && !unsized_type u
   | .TyPtr _ (.TyArray u _), .TyPtr _ (.TySlice v) => ge.late_types && u == v
   | .TyPtr _ u, .TyPtr _ v => ge.late_types && (!unsized_type v || unsized_type u)
+  | .TyFn _ _ _, .TyInt _ => ge.late_types
+  | .TyFn _ _ _, .TyPtr _ u => ge.late_types && !unsized_type u
   | a, .TyInt _ => ge.late_types && fieldless_enum ge a
   | _, _ => false
 
@@ -875,6 +930,21 @@ def obligation_step (ge : Genv) (s : IState) : Obligation → ObligationStatus
     let t := resolve_ivar s a
     if pending_ty t then .Pending
     else if lit_in_range neg t (.LInt n suffix) then .Solved (pure ()) else .Invalid
+  | .ObSum a out => match resolve_ivar s a, resolve_ivar s out with
+    | _, .TyVar _ => .Pending
+    | t, u =>
+      let item := match t with
+        | .TyRef _ .Shared t => t
+        | t => t
+      match item with
+      | .TyVar v => if kind_of s v == some .IKInt || t != item then type_equation (some u) item else .Pending
+      | _ => if integer_ty u && item == u then .Solved (pure ()) else .Invalid
+  | .ObCollect a out => match resolve_ivar s out with
+    | .TyVar _ => .Pending
+    | .TyLib .Vec u =>
+      let t := resolve_ivar s a
+      if (unify_ty_fuel (ty_size t + ty_size u + subst_size s + 1) t u s).isSome then type_equation (some t) u else .Invalid
+    | _ => .Invalid
 
 def show_obligation (ge : Genv) (s : IState) (ob : Obligation) : String :=
   let sh := fun t => show_ty (resolve_ivar s t)
@@ -901,6 +971,14 @@ def show_obligation (ge : Genv) (s : IState) (ob : Obligation) : String :=
     | _ => s!"E0606: cast from {sh a} to {sh b}"
   | .ObCopy t code => s!"{code}: type {sh t} is not `Copy`"
   | .ObLitRange _ n _ t => s!"literal {n} out of range for {sh t}"
+  | .ObSum t out | .ObCollect t out =>
+    let other := match resolve_ivar s out with
+      | .TyAdt p _ => p.resolved_path.any (has_key ge.adt_table)
+      | .TyBox _ | .TyRc _ | .TyUnit => (ob matches .ObCollect _ _)
+      | _ => false
+    if resolve_ivar s out matches .TyVar _ then "E0283: type annotations needed"
+    else if other then s!"a value of type {sh out} made of an iterator is not supported"
+    else s!"E0277: a value of type {sh out} cannot be made of an iterator over {sh t}"
 
 def defer_i (ob : Obligation) : Infer Unit := modify fun s => { s with obligations := ob :: s.obligations }
 
@@ -930,9 +1008,9 @@ def fill_annotation (s : IState) : Expr → Expr
 /-- Lean only: since edition 2024 the type of an expression that does not return is
 `!`, if nothing else is known about it. -/
 def fallback_diverging (s : IState) : IState :=
-  s.diverging.foldl (fun state n =>
-    if (state.ivar_subst.lookup n).isNone then { state with ivar_subst := (n, .TyNever) :: state.ivar_subst }
-    else state) s
+  s.diverging.foldl (fun state n => match resolve_ivar state (.TyVar n) with
+    | .TyVar w => (bind_ivar w .TyNever state).getD state
+    | _ => state) s
 
 /-- The variable that owns a place, or that the reference to it is in. -/
 def place_root : Expr → Option Name
@@ -973,7 +1051,9 @@ def finish_inference (ge : Genv) (s : IState) : Elab IState := do
   let solved ← solve_obligations (s.obligations.length + 1) ge s
   let final ← solve_obligations (solved.obligations.length + 1) ge (fallback_ints (fallback_diverging solved))
   if let some ob := final.obligations.head? then
-    throw s!"E0282: type annotations needed: {show_obligation ge final ob}"
+    throw (match ob with
+      | .ObSum _ _ | .ObCollect _ _ => show_obligation ge final ob
+      | _ => s!"E0282: type annotations needed: {show_obligation ge final ob}")
   for (use, env, e) in final.write_checks.reverse do
     let place := map_expr (fill_annotation final) e
     if ge.late_types then
@@ -1014,12 +1094,19 @@ def infer_pat : Nat → Genv → Option Mut → Pat → Ty → Infer LocalTypes
       let q ← lift_i path.resolved_path "unresolved constructor"
       lift_i (ctor_for ge q (← current_ty t)) "E0308: the pattern is not for a value of this type"
     let actual ← current_ty t
+    -- Since edition 2024 what looks through a reference has only plain variables in it.
+    let plain : Bool := match p with
+      | .PVar .Mut _ | .PAt .Mut _ _ | .PByRef _ _ | .PRef _ _ | .PSlice _ (some (some _, .Mut)) _ => false
+      | _ => true
+    guard_i (!ge.late_types || mode0.isNone || plain)
+      "binding mode: `mut`, `ref` and `&` may only be written when the default binding mode is `move`"
     if structural_pat p && is_ref actual then match actual with
       | .TyRef _ m u => infer_pat k ge (adjust_binding mode0 m) p u
       | _ => throw "unreachable"
     else match p with
     | .PWild => return []
     | .PVar mode (.Local s uid) => return [(.Local s uid, binding_access_of mode, binding_ty mode0 t)]
+    | .PByRef mode (.Local s uid) => return [(.Local s uid, .AccessShared, .TyRef none mode t)]
     | .PAt mode (.Local s uid) q =>
       return (.Local s uid, binding_access_of mode, binding_ty mode0 t) :: (← sub q t)
     | .PLit l => do
@@ -1043,7 +1130,8 @@ def infer_pat : Nat → Genv → Option Mut → Pat → Ty → Infer LocalTypes
       unify_ty t out
       match fs with
       | .FNamed gs => do
-        guard_i (distinct (ps.map (·.1)) && (rest || gs.length == ps.length)) "the pattern does not fit the struct"
+        guard_i (distinct (ps.map (·.1)) && (rest || gs.length == ps.length || path.resolved_path.any (is_union ge)))
+          "the pattern does not fit the struct"
         return (← ps.mapM fun (n, pat) => do
           sub pat (← lift_i (((gs.map (·.2.1)).zip ts).lookup n) "no such field")).flatten
       | _ => throw "the pattern does not fit the constructor"
@@ -1117,9 +1205,9 @@ def infer_decl_with (prev : Inference) (ge : Genv) (m : PathId) (f : FnDecl) : E
   let some env := sig.args.mapM fun (p, t) => do pattern_types ge p (← decl_type ge m t)
     | throw "the type of a parameter is not supported"
   let some ret := decl_type ge m (sig.ret.getD .TyUnit) | throw "the type of the result is not supported"
-  let scope := enter_block ge m f.body
+  let (scope, inner) := enter_block ge m f.body
   let (body, s) ← (do
-    let (body, t) ← prev.infer_body_at scope m env.flatten ret f.body (some ret)
+    let (body, t) ← prev.infer_body_at scope inner env.flatten ret f.body (some ret)
     coerce_ty t ret
     return body : Infer Blk).run {}
   let final ← finish_inference scope s
@@ -1132,7 +1220,9 @@ result of the function, `want` that of the expression, if it is known. -/
 def infer_node (prev : Inference) (ge : Genv) (m : PathId) (env : LocalTypes) (ret : Ty) (e : Expr)
     (want : Option Ty) : Infer Expr :=
   let visit := prev.infer_node_at ge m env ret
-  let body := fun bs b expected => prev.infer_body_at (enter_block ge m b) m (bs ++ env) ret b expected
+  let body := fun bs b expected =>
+    let (ge, m) := enter_block ge m b
+    prev.infer_body_at ge m (bs ++ env) ret b expected
   let finish := annotate_i want
   let typ := fun e => lift_i (typeof_expr e) "an expression without a type"
   let branches := fun bs b (alt : Option Expr) => do
@@ -1299,8 +1389,10 @@ def loop_type (env : LocalTypes) (label : Option SymId) (leave : Bool) : Infer (
       else "E0268: jump outside of a loop")
 
 /-- The first statement of a block, then the rest with one level less. `norm`
-reads the written type of a `let`. -/
-def infer_body_with (norm : Genv → PathId → Ty → Infer Ty) (prev : Inference) (ge : Genv) (m : PathId)
+reads the written type of a `let`; `scrutinee` is the value of a `let` as the place that
+the pattern needs. -/
+def infer_body_with (norm : Genv → PathId → Ty → Infer Ty)
+    (scrutinee : Genv → LocalTypes → List Pat → Expr → Infer Expr) (prev : Inference) (ge : Genv) (m : PathId)
     (env : LocalTypes) (ret : Ty) (b : Blk) (want : Option Ty) : Infer (Blk × Ty) :=
   let visit := prev.infer_node_at ge m env ret
   -- A jump, as in `RustLight/Elab/CheckInstance.lean`.
@@ -1318,6 +1410,7 @@ def infer_body_with (norm : Genv → PathId → Ty → Infer Ty) (prev : Inferen
       | .SLet p ann init => do
         let expected ← opt_i (norm ge m) ann
         let x ← opt_i (visit · expected) init
+        let x ← opt_i (scrutinee ge env [p]) x
         let t ← match expected.orElse fun _ => x.bind typeof_expr with
           | some t => pure t
           | none => do
@@ -1343,7 +1436,7 @@ def infer_body_with (norm : Genv → PathId → Ty → Infer Ty) (prev : Inferen
       | .SContinue => do
         jump false
         pure (.SContinue, env, true)
-      | .SLocalStatic _ _ _ _ | .SLocalConst _ _ _ => pure (s, env, false)
+      | .SLocalItem _ => pure (s, env, false)
       | .SLetElse _ _ _ _ => throw "`let else` before names are resolved"
     let (b, u) ← prev.infer_body_at ge m env' ret (.mk ss tail) want
     return (.mk (s' :: b.stmts) b.tail, if abrupt then .TyNever else u)
@@ -1357,7 +1450,7 @@ def inference_fuel : Nat → Inference
   | k + 1 =>
     let prev := inference_fuel k
     let norm := fun ge m t => lift_i (decl_type ge m t) "the type of a `let` is not supported"
-    { infer_node_at := infer_node prev, infer_body_at := infer_body_with norm prev }
+    { infer_node_at := infer_node prev, infer_body_at := infer_body_with norm (fun _ _ _ x => pure x) prev }
 
 def infer_fn (ge : Genv) (m : PathId) (f : FnDecl) : Elab FnDecl :=
   infer_decl_with (inference_fuel (body_fuel (blk_size f.body))) ge m f
@@ -1498,7 +1591,8 @@ def check_decl_with (test : Genv → PathId → LocalTypes → Ty → List Stmt 
     match sig.args.mapM (fun (p, t) => do pattern_types ge p (← decl_type ge m t)),
         decl_type ge m (sig.ret.getD .TyUnit) with
     | some bs, some ret =>
-      test (enter_block ge m f.body) m bs.flatten ret f.body.stmts f.body.tail && block_accepts f.body ret
+      let (ge, m) := enter_block ge m f.body
+      test ge m bs.flatten ret f.body.stmts f.body.tail && block_accepts f.body ret
     | _, _ => false
 
 mutual
@@ -1508,7 +1602,9 @@ def check_expr (fuel : Nat) (ge : Genv) (m : PathId) (env : LocalTypes) (ret : T
   | 0 => false
   | k + 1 =>
     let check := fun e => check_expr k ge m env ret e
-    let block := fun (bs : LocalTypes) (b : Blk) => check_stmts k (enter_block ge m b) m (bs ++ env) ret b.stmts b.tail
+    let block := fun (bs : LocalTypes) (b : Blk) =>
+      let (ge, m) := enter_block ge m b
+      check_stmts k ge m (bs ++ env) ret b.stmts b.tail
     (match typeof_expr e with
       | none => false
       | some t => annotated_rule ge m env e.kind t) &&

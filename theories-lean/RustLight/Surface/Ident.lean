@@ -57,7 +57,7 @@ inductive Member
   deriving Repr, BEq, DecidableEq, Inhabited
 
 inductive Derive
-  | DClone | DCopy | DPartialEq | DEq | DDebug
+  | DClone | DCopy | DPartialEq | DEq | DPartialOrd | DOrd | DHash | DDefault | DDebug
   deriving Repr, BEq, DecidableEq
 
 structure LintSettings where
@@ -65,15 +65,24 @@ structure LintSettings where
   reason : Option (List UInt8)
   deriving Repr, BEq, DecidableEq
 
+/-- What is asked for in `#[repr(..)]`. `packed` is `ReprPacked 1`. -/
+inductive ReprHint
+  | ReprRust | ReprC | ReprTransparent
+  | ReprPacked (n : Nat)
+  | ReprAlign (n : Nat)
+  | ReprInt (i : IntTy)
+  deriving Repr, BEq, DecidableEq
+
 /-- Lean only: `Unsafe` is no attribute in Rust, but the word before `impl` and
-`trait`; `Repr` is `#[repr(..)]`, which has no meaning here, since values are not
-stored as bytes. -/
+`trait`; `Repr` is `#[repr(..)]`, which `repr_of` in `Elab/Env.lean` reads; `NoMangle` is
+`#[no_mangle]`, or `#[unsafe(no_mangle)]`. -/
 inductive Attr
   | Derive (ds : List Derive)
   | Inline
   | Allow (s : LintSettings)
   | Unsafe
-  | Repr (names : List String)
+  | Repr (hints : List ReprHint)
+  | NoMangle (unsf : Bool)
   deriving Repr, BEq, DecidableEq
 
 /-! ## The symbol table -/

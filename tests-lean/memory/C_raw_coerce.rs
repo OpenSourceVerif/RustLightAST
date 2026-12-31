@@ -53,3 +53,19 @@ pub fn case_back_to_references() -> i32 {
     let s: &i32 = unsafe { &*p };
     *s
 }
+
+pub fn case_array_to_slice() -> usize {
+    let mut a: [u32; 3] = [1, 2, 3];
+    let s: *const [u32] = &raw const a;
+    let t: *mut [u32] = &raw mut a;
+    let u: *const [u32] = &raw mut a;
+    s.len() + t.len() + u.len()
+}
+
+// What `_` stands for comes from the type that is expected.
+pub fn case_cast_to_the_expected_type() -> i32 {
+    let mut n: i32 = 5;
+    let p: *mut u8 = &raw mut n as *mut _;
+    unsafe { *(p as *mut i32) += 1; }
+    n
+}

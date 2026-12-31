@@ -33,7 +33,14 @@ COVERAGE = HERE / 'coverage'
 RUSTLIGHT = LEAN / '.lake/build/bin/rustlight'
 MARK = '@case '
 # Runs of the cases, in a module so that the names of a source do not matter.
-HARNESS = '\nmod harness_of_the_test {\n' + (SHOW + 'impl Show for () { fn show(self) -> String { "unit".into() } }\n' + OUTCOME) \
+# Arrays and tuples are shown as Lean shows them: `(i32 1, bool true)`.
+SHOW_MORE = '''impl Show for () { fn show(self) -> String { "unit".into() } }
+fn list(items: Vec<String>) -> String { format!("({})", items.join(", ")) }
+impl<T: Show, const N: usize> Show for [T; N] { fn show(self) -> String { list(self.map(T::show).into()) } }
+''' + ''.join('impl<{}> Show for ({},) {{ fn show(self) -> String {{ list(vec![{}]) }} }}\n'.format(
+    ', '.join(f'{t}: Show' for t in ts), ', '.join(ts), ', '.join(f'self.{i}.show()' for i in range(len(ts))))
+    for ts in ('ABCDEFGH'[:n] for n in range(1, 9)))
+HARNESS = '\nmod harness_of_the_test {\n' + (SHOW + SHOW_MORE + OUTCOME) \
     .replace('trait Show', 'pub trait Show').replace('fn hook', 'pub fn hook').replace('fn outcome', 'pub fn outcome') + '}\n'
 
 Case = collections.namedtuple('Case', 'name rustc lean status')

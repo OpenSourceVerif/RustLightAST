@@ -41,7 +41,7 @@ def wf_mono_pat : Pat → Bool
   | .PAssocUnit _ _ _ => false
   | .PStruct _ fs _ => wf_mono_field_pats fs
   | .PRange lo _ hi => lo.all wf_mono_lit && hi.all wf_mono_lit
-  | .PSlice _ _ _ => false
+  | .PSlice _ _ _ | .PByRef _ _ => false
 
 def wf_mono_pats : List Pat → Bool
   | [] => true
@@ -60,13 +60,13 @@ def wf_mono_fields : Fields → Bool
 
 def wf_mono_fn_sig (s : FnSig) : Bool :=
   s.gparams.isEmpty && s.args.all (fun (p, t) => wf_mono_pat p && wf_mono_ty t) && s.ret.all wf_mono_ty
-    && s.preds.isEmpty && !s.is_unsafe && !s.is_const
+    && s.preds.isEmpty && !s.is_unsafe && !s.is_const && !s.is_value
 
 def wf_mono_lint (s : LintSettings) : Bool := !s.paths.contains ["overflowing_literals"]
 
 def wf_mono_attr : Attr → Bool
   | .Allow spec => wf_mono_lint spec
-  | .Unsafe => false
+  | .Unsafe | .NoMangle _ => false
   | _ => true
 
 /-- A function name has a callable type; nothing else has. -/
@@ -121,8 +121,9 @@ def wf_mono_ekind : EKind → Bool
   | .EAssignOp op a b => compound_operator op && wf_mono_expr a && wf_mono_expr b
   | .EAssocPath _ _ _ | .EArray _ | .EIndex _ _ | .ETraitCall _ _ _ _ _ | .EClosure _ _ _ _
   | .EIfLetChain _ _ _ | .ELoop _ | .EWhile _ _ => false
-  | .EAddrOf _ _ | .EUnsafe _ | .ERange _ _ _ | .ERepeat _ _ | .ERepeatOf _ _ | .EBuiltin _ _ _ | .EBreak _ _
-  | .EContinue _ | .EReturn _ | .ELabeled _ _ | .EFor _ _ _ => false
+  | .EAddrOf _ _ | .EUnsafe _ | .EConst _ | .ERange _ _ _ | .ERepeat _ _ | .ERepeatOf _ _ | .EBuiltin _ _ _ | .EBreak _ _
+  | .EContinue _ | .EReturn _ | .ELabeled _ _ | .EFor _ _ _ | .EOffsetOf _ _ | .ETry _
+  | .ETraitPath _ _ _ _ => false
 termination_by structural k => k
 
 def wf_mono_arm : Arm → Bool
@@ -144,7 +145,7 @@ def wf_mono_stmt : Stmt → Bool
   | .SReturn e => wf_mono_opt e
   | .SBreak | .SContinue => false
   | .SLocalFn f => wf_mono_fn_decl f
-  | .SLetElse _ _ _ _ | .SLocalStatic _ _ _ _ | .SLocalConst _ _ _ => false
+  | .SLetElse _ _ _ _ | .SLocalItem _ => false
 termination_by structural s => s
 
 def wf_mono_stmts : List Stmt → Bool
@@ -164,7 +165,7 @@ def wf_mono_item : Item → Bool
   | .IFn f => wf_mono_fn_decl f
   | .IStruct _ _ _ gs ws fs => gs.isEmpty && ws.isEmpty && wf_mono_fields fs
   | .IEnum _ _ _ gs ws vs => gs.isEmpty && ws.isEmpty && vs.all fun (_, fs) => wf_mono_fields fs
-  | .ITrait _ _ _ _ _ _ _ _ | .IStatic _ _ _ _ _ _ => false
+  | .ITrait _ _ _ _ _ _ _ _ | .IStatic _ _ _ _ _ _ | .IUnion _ _ _ _ _ _ => false
   | .IImpl attrs gs tr t ws fns => attrs.all wf_mono_attr && gs.isEmpty && tr.isNone && wf_mono_ty t &&
       ws.isEmpty && fns.all wf_mono_fn_decl
   | .IAlias _ _ gs ws t => gs.isEmpty && ws.isEmpty && wf_mono_ty t
@@ -172,6 +173,7 @@ def wf_mono_item : Item → Bool
   | .IUse _ _ | .IMod _ _ none => true
   | .IMod _ _ (some items) => wf_mono_items items
   | .IAttributed attrs i => attrs.all wf_mono_attr && wf_mono_item i
+  | .IDiscriminants _ _ => false
   | .IModuleLints lints xs => lints.all wf_mono_lint && wf_mono_items xs
 
 def wf_mono_items : List Item → Bool

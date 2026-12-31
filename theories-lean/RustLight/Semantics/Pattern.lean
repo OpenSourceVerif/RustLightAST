@@ -11,133 +11,83 @@ namespace RustLight
 
 /-! ## Transfer -/
 
-/-- The value read as one of type `t`: raw pointers may be cast, so it may have
-been written as a value of another type. This is known for integers of the same
-size, `bool`, enums without fields, pointers, and `MaybeUninit` and
-`ManuallyDrop`; for all other cases one has to look at the bytes, which there
-are none of here. -/
-def reinterpret (ge : Genv) : Ty → Val → Act Val
-  | .TyInt i, .VInt j n =>
-    if i = j then return .VInt j n else if width i = width j then return .VInt i (cast_int i n) else stuck
-  | .TyInt i, .VBool b => if width i = 8 then return .VInt i (if b then 1 else 0) else stuck
-  | .TyInt .Usize, .VAddr n => return .VInt .Usize n
-  | .TyInt _, _ => stuck
-  | .TyBool, .VBool b => return .VBool b
-  | .TyBool, .VInt i n =>
-    if width i ≠ 8 then stuck else if n = 0 || n = 1 then return .VBool (n = 1) else stuck .Invalid
-  | .TyBool, _ => stuck
-  | .TyAdt p us, .VInt _ n => match p.resolved_path.bind fun q => (ge.adt_table.lookup q).map (q, ·) with
-    | some (q, .IEnum _ _ _ _ _ vs) =>
-      if vs.any fun (_, fs) => !(field_types fs).isEmpty then stuck
-      else match if n < 0 then none else vs[n.toNat]? with
-        | some (c, _) => return .VCtor ⟨q, canon_tys us⟩ c []
-        | none => stuck .Invalid
-    | _ => stuck
-  | .TyAdt p _, .VCtor c n vs => if p.resolved_path.any (· == c.path) then return .VCtor c n vs else stuck
-  | .TyAdt p _, .VStruct c q fs => if p.resolved_path.any (· == c.path) then return .VStruct c q fs else stuck
-  | .TyTuple _, .VTuple vs | .TyArray _ _, .VTuple vs => return .VTuple vs
-  | .TyArray _ _, .VStr bs => return .VStr bs
-  | .TyRef _ m _, .VPtr p => return .VRef m p
-  | .TyRef _ _ _, .VAddr _ => stuck .Invalid
-  | .TyPtr _ _, .VRef _ p => return .VPtr p
-  | .TyPtr _ _, .VInt .Usize n => return .VAddr n.toNat
-  | .TyBox _, .VPtr { root := .HeapCell h, path := [], elems := none, tag } => return .VBox h tag
-  | .TyLib .MaybeUninit t, v | .TyLib .ManuallyDrop t, v => match v with
-    | .VManual v => return .VManual v
-    | v => do return .VManual (← reinterpret ge t v)
-  | t, .VManual v => if intact v then reinterpret ge t v else stuck .Uninit
-  | .TyAdt _ _, _ | .TyTuple _, _ | .TyArray _ _, _ => stuck
-  | _, v => return v
-
-/-- The place itself, which must be there. -/
+/-- The target of a reference or a `Box`, which has to be there when it is used as a place. For the
+target of a raw pointer this is only so when it is accessed. -/
 def there (p : Pointer) : Act Pointer := do
   let _ ← peek_place p
   return p
 
+/-- The part `f` of the value at a place. This is no access: only the way from the place to the
+part has to be in the storage. -/
+def part_place (p : Pointer) (f : Member) : Act Pointer := do
+  let q := p.sub f
+  let live ← look (·.live p.root)
+  if p.view.isNone && live then return q
+  match ← look (·.place p), ← look (·.place q) with
+  | some (_, o), some (t, i) => do
+    let (size, _) ← look (·.extent p.root)
+    if i != o && (!live || o < 0 || i < 0 || size < o || size < i) then stuck (← look (·.why p))
+    if !live || (← look (·.peek p)).isSome then return q
+    -- The value is not all there.
+    return { ← look (·.pointer_at p.root p.tag t i) with misaligned := p.misaligned }
+  | _, _ => return q
+
 /-! ## References -/
-
-/-- The type has a cell in it, not counting what a pointer leads to. The type of a
-callable does not say. The fuel is for the types in a type. -/
-def has_cell (ge : Genv) : Nat → Ty → Bool
-  | 0, _ => true
-  | k + 1, t => match t with
-    | .TyDynFn _ _ => true
-    | .TyTuple ts => ts.any (has_cell ge k)
-    | .TyArray u _ | .TySlice u | .TyLib .MaybeUninit u | .TyLib .ManuallyDrop u => has_cell ge k u
-    | .TyLib .Cell _ | .TyLib .UnsafeCell _ | .TyLib .RefCell _ => true
-    | .TyAdt p us => match p.resolved_path.bind (List.lookup · ge.adt_table) with
-      | some (.IEnum _ _ _ _ _ vs) =>
-        vs.any fun (n, _) => ((applied_ctor ge (p.resolved_path.getD [] ++ [n]) us).map (·.2.1)).any (·.any (has_cell ge k))
-      | _ => ((applied_ctor ge (p.resolved_path.getD []) us).map (·.2.1)).any (·.any (has_cell ge k))
-    | _ => false
-
-/-- Enough for `has_cell`: a type is not a part of itself. -/
-def type_fuel (ge : Genv) (t : Ty) : Nat := ty_size t + 8 * ge.adt_table.length + 8
-
-/-- The parts of a value of type `t`, each with whether it is frozen behind a
-shared reference: all but the content of cells is. An enum or an array with a
-cell in it counts as one. -/
-def frozen_parts (ge : Genv) : Nat → Ty → List (List Member × Bool)
-  | 0, _ => [([], false)]
-  | k + 1, t =>
-    let under := fun (f : Member) (u : Ty) => (frozen_parts ge k u).map fun (q, b) => (f :: q, b)
-    if !has_cell ge (k + 1) t then [([], true)]
-    else match t with
-      | .TyTuple ts => ts.zipIdx.flatMap fun (u, i) => under (.TupleIdx i) u
-      | .TyLib .MaybeUninit u | .TyLib .ManuallyDrop u => under (.TupleIdx 0) u
-      | .TyAdt p us => match p.resolved_path.bind (applied_ctor ge · us) with
-        | some (.FNamed gs, ts, _) => ((gs.map fun (g : Vis × SymId × Ty) => g.2.1).zip ts).flatMap fun (n, u) => under (.NamedField n) u
-        | some (_, ts, _) => ts.zipIdx.flatMap fun (u, i) => under (.TupleIdx i) u
-        | none => [([], false)]
-      | _ => [([], false)]
 
 /-- A type whose values are arrays or parts of them. -/
 def array_type : Ty → Bool
   | .TySlice _ | .TyArray _ _ | .TyStr => true
   | _ => false
 
-/-- `&` or `&mut` to the value of type `t` at a place, which may still be a hole. A
-string literal is its own reference, and so is a part of it. -/
+/-- The target of a pointer to a cell with a slice in it is a slice of cells. -/
+def cells_of_slice : Ty → Ty
+  | .TyLib .Cell (.TySlice t) => .TySlice (.TyLib .Cell t)
+  | .TyLib .UnsafeCell (.TySlice t) => .TySlice (.TyLib .UnsafeCell t)
+  | t => t
+
+/-- `&` or `&mut` to the value of type `t` at a place, which may still be a hole. -/
 def make_ref (ge : Genv) (m : Mut) (t : Ty) (p : Pointer) : Act Val := do
-  match ← peek_place p, array_type t with
-  | .VStr bs, true => return .VStr bs
-  | _, array =>
-    if p.behind && !array then stuck .Bounds
-    else return .VRef m (← reborrow m none (frozen_parts ge (type_fuel ge t) t) p)
+  let t := cells_of_slice t
+  if ← look (·.no_reference t) then stuck .Invalid
+  return .VRef m (← reborrow m none (frozen_parts ge (type_fuel ge t) t) p)
 
 mutual
 
-/-- There is a reference or a `Box` in the value. -/
-def has_pointer : Val → Bool
-  | .VRef _ _ | .VBox _ _ => true
-  | .VTuple vs | .VCtor _ _ vs => any_pointer vs
-  | .VStruct _ _ fs => any_field_pointer fs
+/-- There is a reference or a `Box` in the value that `f` holds for. What a closure has
+captured is not looked at, nor what is in a union. -/
+def any_borrow (f : Pointer → Bool) : Val → Bool
+  | .VRef _ p | .VBox p => f p
+  | .VTuple vs | .VCtor _ _ vs => any_borrow_list f vs
+  | .VStruct _ _ fs => any_borrow_fields f fs
+  | .VRefCell _ v => any_borrow f v
   | _ => false
 
-def any_pointer : List Val → Bool
+def any_borrow_list (f : Pointer → Bool) : List Val → Bool
   | [] => false
-  | v :: vs => has_pointer v || any_pointer vs
+  | v :: vs => any_borrow f v || any_borrow_list f vs
 
-def any_field_pointer : List (SymId × Val) → Bool
+def any_borrow_fields (f : Pointer → Bool) : List (SymId × Val) → Bool
   | [] => false
-  | (_, v) :: fs => has_pointer v || any_field_pointer fs
+  | (_, v) :: fs => any_borrow f v || any_borrow_fields f fs
 
 end
 
+def has_pointer : Val → Bool := any_borrow fun _ => true
+
 /-- The references and boxes in a value of type `t`, made again, as after every copy
 or move of it. So a raw pointer that was made from one of them before is not the
-way to its target any more. `slot`: the value becomes the argument in this slot.
-What a closure has captured keeps its tags, as the types are not known. -/
+way to its target any more. `slot`: the value becomes an argument of the call that this
+slot stands for. -/
 def retag_with (ge : Genv) (slot : Option Nat) : Nat → Ty → Val → Act Val
   | 0, _, v => return v
   | k + 1, t, v =>
     let again := fun (m : Mut) (owner : Bool) (u : Ty) (p : Pointer) =>
-      reborrow m (slot.map ({ slot := ·, owner })) (frozen_parts ge (type_fuel ge u) u) p
+      reborrow m (slot.map ({ slot := some ·, owner })) (frozen_parts ge (type_fuel ge u) u) p
     let parts := fun (ts : List Ty) (vs : List Val) => (ts.zip vs).mapM fun (t, v) => retag_with ge slot k t v
     if !has_pointer v then return v
     else match t, v with
       | .TyRef _ m u, .VRef _ p => do return .VRef m (← again m false u p)
-      | .TyBox u, .VBox h tag => do return .VBox h (← again .Mut true u { root := .HeapCell h, tag }).tag
+      | .TyBox u, .VBox p => do return .VBox (← again .Mut true u p)
       | .TyTuple ts, .VTuple vs => do return .VTuple (← parts ts vs)
       | .TyArray u _, .VTuple vs => do return .VTuple (← vs.mapM (retag_with ge slot k u))
       | .TyAdt _ us, .VCtor c n vs => match (applied_ctor ge (c.path ++ [n]) us).orElse fun _ => applied_ctor ge c.path us with
@@ -146,24 +96,30 @@ def retag_with (ge : Genv) (slot : Option Nat) : Nat → Ty → Val → Act Val
       | .TyAdt _ us, .VStruct c q fs => match applied_ctor ge q us with
         | some (_, ts, _) => do return .VStruct c q ((fs.map (·.1)).zip (← parts ts (fs.map (·.2))))
         | none => stuck
+      | .TyLib .Cell u, .VTuple [v] | .TyLib .UnsafeCell u, .VTuple [v] => do
+        return .VTuple [← retag_with ge slot k u v]
+      | .TyLib .RefCell u, .VRefCell n v => do return .VRefCell n (← retag_with ge slot k u v)
       | _, _ => return v
 
 def retag (ge : Genv) (slot : Option Nat) (t : Ty) (v : Val) : Act Val := retag_with ge slot (type_fuel ge t) t v
 
-/-- `RL_Execute.transfer`: the value of type `t` at a place, copied or moved. The
-type of a callable does not tell which, its value does. The copy of a byte
-string literal is an array. -/
-def transfer (ge : Genv) (t : Ty) (p : Pointer) : Act Val :=
+/-- A value was written to a place. References in it that lead to the storage of that
+place must have survived this. -/
+def check_written (ge : Genv) (t : Ty) (p : Pointer) (v : Val) : Act Unit :=
+  if any_borrow (·.root == p.root) v then do let _ ← retag ge none t v else pure ()
+
+/-- The value of type `t` at a place, copied or moved. The type of a callable does not
+tell which, its value does. -/
+def take_value (ge : Genv) (t : Ty) (p : Pointer) : Act Val :=
   match t with
   | .TyDynFn _ _ => do
     let v ← read_place p
     if callable_copy v then return v else move_place p
-  | .TyArray _ 0 => return .VTuple []
-  | .TyArray _ _ => do
-    match ← (if builtin_copy ge t then read_place p else move_place p) with
-    | .VStr bs => return .VTuple (bs.map fun b => .VInt .U8 b.toNat)
-    | v => retag ge none t v
-  | _ => do retag ge none t (← reinterpret ge t (← if builtin_copy ge t then read_place p else move_place p))
+  | .TyArray _ 0 => if p.misaligned then stuck .Align else return .VTuple []
+  | _ => if builtin_copy ge t then read_place p else move_place p
+
+/-- `RL_Execute.transfer`: the same, with new borrows for the references in it. -/
+def transfer (ge : Genv) (t : Ty) (p : Pointer) : Act Val := do retag ge none t (← take_value ge t p)
 
 /-! ## Following pointers -/
 
@@ -174,24 +130,59 @@ def is_pointer : Ty → Bool
   | .TyLib k _ => [.Ref, .RefMut, .ManuallyDrop, .Vec].contains k
   | _ => false
 
-/-- What the pointer at a place leads to, if anything. The literal at a place is
-its own target; what is in a `ManuallyDrop` is a part of it. -/
+/-- What the pointer at a place leads to, if anything. What is in a `ManuallyDrop` is a part of it. -/
 def deref_place (p : Pointer) : Act Pointer := do
   match ← peek_place p with
   | .VManual _ => return p.sub (.TupleIdx 0)
-  | _ => match ← read_place p with
-    | .VStr _ => return p
-    | v => follow v
+  | _ => do follow (← read_place p)
+
+/-- The reference that a function of the library such as `Deref::deref` or `Index::index` gives
+to the place `p` of type `t`, or gets as an argument. The place is used as `m` says. -/
+def lend (ge : Genv) (m : Mut) (t : Ty) (p : Pointer) : Act Pointer :=
+  reborrow m (some { slot := none }) (frozen_parts ge (type_fuel ge t) t) p
+
+/-- Write `v`, of type `t`, which is an argument of the function that writes: references in it are
+protected until this has returned, so they may not lead to what is written. -/
+def write_argument (ge : Genv) (t : Ty) (p : Pointer) (v : Val) : Act Unit :=
+  if any_borrow (·.root == p.root) v then
+    local_scope { fuel := 0, user := fun _ => none } do
+      let i ← next_slot
+      let _ ← alloc_slot .TyUnit .Moved
+      let _ ← retag ge (some i) t v
+      write_place p v
+  else write_place p v
+
+/-- Go on with a new reference to the place `p`, which is protected until then, as the argument of a
+call is. -/
+def while_lent (ge : Genv) (p : Pointer) (a : Pointer → Act Unit) : Act Unit :=
+  local_scope { fuel := 0, user := fun _ => none } do
+    let i ← next_slot
+    let _ ← alloc_slot .TyUnit .Moved
+    guarded_call do
+      let t ← target_type p
+      a (← reborrow .Mut (some { slot := i }) (frozen_parts ge (type_fuel ge t) t) p)
+
+/-- What the pointer of type `t` at a place leads to, which is used as `m` says. Only references,
+raw pointers and `Box` are followed by the compiler itself; for the others a function of the
+library is called, which makes a new reference. -/
+def deref_as (ge : Genv) (m : Mut) (t : Ty) (p : Pointer) : Act Pointer := do
+  let q ← there (← deref_place p)
+  match t with
+  | .TyRc u | .TyLib .Ref u => lend ge .Shared u q
+  | .TyLib .Vec u => lend ge m (.TySlice u) q
+  | .TyLib _ u => lend ge m u q
+  | _ => return q
 
 /-- Follow the pointers from a place of type `t` until `stop` holds of the type
 (`RL_Execute.callable_place`, `RL_Semantics.auto_field`). -/
-def follow_until (stop : Ty → Bool) (t : Ty) (p : Pointer) : Act Pointer :=
+def follow_until (ge : Genv) (m : Mut) (stop : Ty → Bool) (t : Ty) (p : Pointer) : Act Pointer :=
   if stop t || !is_pointer t then return p else match t with
-    | .TyRef _ _ u | .TyBox u | .TyRc u | .TyLib _ u => do follow_until stop u (← there (← deref_place p))
+    | .TyLib .Vec _ => deref_as ge m t p
+    | .TyRef _ _ u | .TyBox u | .TyRc u | .TyLib _ u => do follow_until ge m stop u (← deref_as ge m t p)
     | _ => return p
 
 /-- The same up to a type that is not a pointer. -/
-def follow_all : Ty → Pointer → Act Pointer := follow_until (fun _ => false)
+def follow_all (ge : Genv) (m : Mut) : Ty → Pointer → Act Pointer := follow_until ge m (fun _ => false)
 
 /-- The type at the end of the pointers. -/
 def pointee_type : Ty → Ty
@@ -205,7 +196,9 @@ the number of elements. -/
 def array_at (p : Pointer) : Act (Pointer × Nat × Nat) := do
   match p.elems with
   | some (start, n) => return ({ p with elems := none }, start, n)
-  | none => return (p, 0, ← require_v (array_length (← peek_place p)))
+  | none => match (← look (·.peek p)).bind array_length, ← look (·.place p) with
+    | some n, _ | none, some (.TyArray _ n, _) => return (p, 0, n)
+    | none, _ => return (p, 0, ← require_v (array_length (← peek_place p)))
 
 def index_value : Val → Act Nat
   | .VInt .Usize i => return i.toNat
@@ -216,7 +209,7 @@ place. -/
 def checked_index_place (p : Pointer) (i : Val) : Act Pointer := do
   let i ← index_value i
   let (q, start, n) ← array_at p
-  if i < n then return q.sub (.TupleIdx (start + i)) else emit (.ResPanic (.IndexOutOfBounds i n))
+  if i < n then part_place q (.TupleIdx (start + i)) else emit (.ResPanic (.IndexOutOfBounds i n))
 
 /-- The elements `lo..hi` or `lo..=hi` of the array or slice at a place. -/
 def range_place (p : Pointer) (k : RangeK) (lo hi : Option Val) : Act Pointer := do
@@ -233,17 +226,47 @@ def range_place (p : Pointer) (k : RangeK) (lo hi : Option Val) : Act Pointer :=
   else if stop < lo then emit (.ResPanic (.RangeOrder lo stop))
   else return { q with elems := some (start + lo, stop - lo) }
 
+/-- The field `f` of type `u` of the value of type `t` at a place. The field of a union is
+whatever is at the start of it. -/
+def field_place (ge : Genv) (t : Ty) (p : Pointer) (f : Member) (u : Ty) : Act Pointer := do
+  if union_type ge t then do
+    let (_, o) ← require_v (← look (·.place p))
+    return { ← look (·.pointer_at p.root p.tag u o) with misaligned := p.misaligned }
+  else part_place p f
+
+/-- The union of type `t` with the value `v` of a field of type `u`. -/
+def make_union (t u : Ty) (v : Val) : Act Val := do
+  let adt ← require_v (adt_of t)
+  let size ← require_v (← look fun m => size_of m.ge t)
+  let bs ← require_v (← look (·.encode u v))
+  return .VUnion adt (bs ++ List.replicate (size - bs.length) .Uninit)
+
 /-! ## Patterns -/
 
 /-- `RL_Semantics.binding_plan`: the variables of a pattern, each with its type,
 the place it is for, and the mode of its binding. -/
 abbrev BindingPlan := List (Name × Ty × Pointer × Option Mut)
 
-/-- `RL_Semantics.literal_matches`. -/
-def literal_matches (t : Ty) (v : Val) (l : Lit) : Bool :=
-  match literal_val t l with
-  | .ResVal w => v == w
-  | _ => false
+/-- The value of a literal. That of a string is a reference to its storage. -/
+def literal (t : Ty) (l : Lit) : Act Val :=
+  match l with
+  | .LStr bs | .LByteStr bs => do
+    modify_mem (·.with_literal bs)
+    let n ← require_v (← look (·.literals.lookup bs))
+    let elems := match t with
+      | .TyRef _ _ (.TyArray _ _) => none
+      | _ => some (0, bs.length)
+    return .VRef .Shared { root := .StaticCell n, elems }
+  | _ => emit (literal_val t l)
+
+/-- `RL_Semantics.literal_matches`. A string is compared by its bytes. -/
+def literal_matches (t : Ty) (p : Pointer) (l : Lit) : Act Bool := do
+  let v ← read_place p
+  match l with
+  | .LStr bs | .LByteStr bs => return (← read_place (← follow v)) == byte_array bs
+  | _ => match literal_val t l with
+    | .ResVal w => return v == w
+    | _ => return false
 
 def literal_int (t : Ty) (l : Lit) : Option Int :=
   match literal_val t l with
@@ -280,17 +303,18 @@ def match_pattern (ge : Genv) : Nat → Option Mut → Pat → Ty → Pointer �
   | 0, _, _, _, _ => emit .ResTimeout
   | k + 1, mode, pat, t, p =>
     let sub := match_pattern ge k mode
-    let positional := fun (ps : List Pat) (ts : List Ty) =>
+    let positional := fun (p : Pointer) (ps : List Pat) (ts : List Ty) =>
       if ps.length ≠ ts.length then stuck
-      else all_plans ((ps.zip ts).zipIdx.map fun ((q, u), i) => sub q u (p.sub (.TupleIdx i)))
+      else all_plans ((ps.zip ts).zipIdx.map fun ((q, u), i) => do sub q u (← part_place p (.TupleIdx i)))
     if structural_pat pat && is_ref t then match t with
       | .TyRef _ m u => do match_pattern ge k (adjust_binding mode m) pat u (← there (← deref_place p))
       | _ => stuck
     else match pat with
     | .PWild => return some []
     | .PVar _ x => return some [(x, t, p, mode)]
+    | .PByRef m x => return some [(x, t, p, some m)]
     | .PAt _ x q => return (← sub q t p).map ((x, t, p, mode) :: ·)
-    | .PLit l => return if literal_matches t (← read_place p) l then some [] else none
+    | .PLit l => return if ← literal_matches t p l then some [] else none
     | .PRange lo kind hi => do
       match ← read_place p with
       | .VInt _ n =>
@@ -302,29 +326,32 @@ def match_pattern (ge : Genv) : Nat → Option Mut → Pat → Ty → Pointer �
       | .TyRef _ _ u => do sub q u (← there (← deref_place p))
       | _ => stuck
     | .PTuple ps => match t with
-      | .TyTuple ts => positional ps ts
+      | .TyTuple ts => positional p ps ts
       | .TyUnit => return some []
       | _ => stuck
     | .PCtor target ps => do
       let path ← require_v target.resolved_path
       let (fs, ts, _) ← require_v (ctor_for ge path t)
       let args ← require_v (ctor_pattern_args fs ps)
-      if only_ctor path t then positional args ts else match ← peek_place p with
-      | .VCtor adt n _ => if path == adt.path ++ [n] || path == adt.path then positional args ts else return none
+      if only_ctor path t then positional p args ts else match ← peek_place p with
+      | .VCtor adt n _ =>
+        if path == adt.path ++ [n] || path == adt.path then positional (p.enter n) args ts else return none
       | .VStruct _ _ _ => return none
-      | v => stuck (if v == .VHole then .Uninit else .Unknown)
+      | v => stuck (no_variant ge t v)
     | .PStruct target pats _ => do
       let path ← require_v target.resolved_path
       let (fs, ts, _) ← require_v (ctor_for ge path t)
-      let named := fun (_ : Unit) => match fs with
+      let named := fun (p : Pointer) => match fs with
         | .FNamed gs =>
           let types := (gs.map fun (g : Vis × SymId × Ty) => g.2.1).zip ts
-          all_plans (pats.map fun (n, pat) => do sub pat (← require_v (types.lookup n)) (p.sub (.NamedField n)))
+          all_plans (pats.map fun (n, pat) => do
+            let u ← require_v (types.lookup n)
+            sub pat u (← field_place ge t p (.NamedField n) u))
         | _ => return none
-      if only_ctor path t then named () else match ← peek_place p with
-      | .VStruct _ q _ => if path != q then return none else named ()
-      | .VHole => stuck .Uninit
-      | _ => return none
+      if only_ctor path t then named p else match ← peek_place p with
+      | .VStruct _ q _ => if path != q then return none else named (p.enter (last_name path))
+      | .VCtor _ _ _ => return none
+      | v => stuck (no_variant ge t v)
     | .POr ps => first_plan (sub · t p) ps
     -- Lean only. The variable of `rest @ ..` stands for the elements in between.
     | .PSlice before rest after => do
@@ -339,7 +366,7 @@ def match_pattern (ge : Genv) : Nat → Option Mut → Pat → Ty → Pointer �
       if n < least || (rest.isNone && least < n) then return none
       else do
         let elements := fun (ps : List Pat) (from_ : Nat) =>
-          all_plans (ps.zipIdx.map fun (x, i) => sub x u (q.sub (.TupleIdx (from_ + i))))
+          all_plans (ps.zipIdx.map fun (x, i) => do sub x u (← part_place q (.TupleIdx (from_ + i))))
         let some first ← elements before start | return none
         let some last ← elements after (start + n - after.length) | return none
         let middle : Pointer := { q with elems := some (start + before.length, n - least) }
@@ -362,17 +389,17 @@ def guard_env (ge : Genv) : BindingPlan → Act Venv
   | (x, t, p, mode) :: plan => do
     let q ← match mode with
       | none => pure p
-      | some m => do alloc_slot (.Alive (← make_ref ge m t p))
+      | some m => do alloc_slot (.TyRef none m t) (.Alive (← make_ref ge m t p))
     return (x, q) :: (← guard_env ge plan)
 
 /-- `RL_Semantics.commit_bindings`: the variables of a pattern get their values. -/
 def commit_bindings (ge : Genv) : BindingPlan → Act Venv
   | [] => return []
   | (x, t, p, mode) :: plan => do
-    let v ← match mode with
-      | none => transfer ge t p
-      | some m => make_ref ge m t p
-    let q ← alloc_slot (.Alive v)
+    let (u, v) ← match mode with
+      | none => do pure (t, ← transfer ge t p)
+      | some m => do pure (.TyRef none m t, ← make_ref ge m t p)
+    let q ← alloc_slot u (.Alive v)
     return (x, q) :: (← commit_bindings ge plan)
 
 /-- `RL_Semantics.bind_value`: a pattern that always matches. -/

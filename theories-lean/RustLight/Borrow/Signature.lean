@@ -26,7 +26,7 @@ def written_lifetimes : Ty → List SymId
     | some (.LtNamed s) => [s]
     | _ => []) ++ written_lifetimes t
   | .TyTuple ts | .TyAdt _ ts => written_lifetimes_list ts
-  | .TyDynFn ts t => written_lifetimes_list ts ++ written_lifetimes t
+  | .TyDynFn ts t | .TyFn _ ts t => written_lifetimes_list ts ++ written_lifetimes t
   | .TyBox t | .TyRc t | .TyPhantom t | .TySlice t | .TyArray t _ | .TyArrayOf t _ | .TyContainer _ _ t
   | .TyPtr _ t | .TyLib _ t => written_lifetimes t
   | .TyLifetime (.LtNamed s) => [s]
@@ -66,11 +66,11 @@ def bound_outlives (env : TyEnv) (gs : List Gparam) (ws : List Wpred) : List Out
     | .LtNamed s => env.lifetimes.lookup s
   let type_bounds := fun (t : RTy) (bs : List Bound) => bs.flatMap fun
     | .BLifetime l => (region l).toList.flatMap fun r => (all_regions t).map (·, r)
-    | .BTrait _ _ => []
+    | .BTrait _ _ | .BMaybeSized => []
   let read := fun t => read_ty (m := Id) static static (read_fuel env.ge t) env static t
   gs.flatMap (fun
     | .GPType n bs => ((env.types.lookup n).map (type_bounds · bs)).getD []
-    | .GPLifetime _ => []) ++
+    | .GPLifetime _ | .GPConst _ => []) ++
   ws.flatMap fun
     | .WType t bs => type_bounds (read t) bs
     | .WLifetime l ls => (region l).toList.flatMap fun r => (ls.filterMap region).map (r, ·)
@@ -99,15 +99,36 @@ def read_sig (env : TyEnv) (head : Option (PathId × Ty)) (sig : FnSig) : Option
   let ret ← read_ty (m := Option) elided (some static) (read_fuel ge raw) env (some static) raw
   return { names, count, outlives := bound_outlives env sig.gparams sig.preds, args, ret }
 
-/-- The signature with a new region for each of those it binds. -/
-def Sig.instantiate {m : Type → Type} [Monad m] (fresh : m Region) (s : Sig) : m Sig := do
-  let regions ← (List.replicate s.count ()).mapM fun _ => fresh
+/-- What the bounds of a function say of its parameters that are callables: the number of
+the parameter, and `dyn Fn(A) -> B` with the regions that the names have in `env`. -/
+def callable_bounds (env : TyEnv) (sig : FnSig) : List (Nat × RTy) :=
+  let bounds := sig.gparams.flatMap (fun
+    | .GPType n bs => bs.map ([n], ·)
+    | _ => []) ++ sig.preds.flatMap fun
+    | .WType (.TyAdt p []) bs => bs.map (p.written_path, ·)
+    | _ => []
+  sig.args.zipIdx.flatMap fun ((_, t), i) => match t with
+    | .TyAdt p [] => bounds.filterMap fun (q, b) => match callable_bound env.ge b with
+      | some (name, u) => if q == p.written_path then
+          let u := match u with
+            | .TyDynFn ts r => dyn_callable (trait_mode name) ts r
+            | u => u
+          some (i, read_ty (m := Id) static static (read_fuel env.ge u) env static u) else none
+      | none => none
+    | _ => []
+
+/-- The signature with these regions for those it binds. -/
+def Sig.at (s : Sig) (regions : List Region) : Sig :=
   let replace := fun r => match r with
     | .Bound i => regions.getD i r
     | _ => r
-  return {
-    outlives := s.outlives.map fun (a, b) => (replace a, replace b)
+  { s with
+    count := 0, outlives := s.outlives.map fun (a, b) => (replace a, replace b)
     args := map_bound_list (m := Id) replace s.args, ret := map_bound (m := Id) replace s.ret }
+
+/-- The signature with a new region for each of those it binds. -/
+def Sig.instantiate {m : Type → Type} [Monad m] (fresh : m Region) (s : Sig) : m Sig := do
+  return s.at (← (List.replicate s.count ()).mapM fun _ => fresh)
 
 /-- The type of a function as a value. -/
 def Sig.callable (s : Sig) : RTy :=

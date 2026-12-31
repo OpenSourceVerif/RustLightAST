@@ -22,12 +22,19 @@ inductive Region
 def static : Region := .Free 0
 
 /-- How a callable is used. `mode`: its body gets it by `&`, by `&mut` or by
-value; `outlives` relates the regions of the signature. -/
+value; `outlives` relates the regions of the signature; `pointer`: it is a function
+pointer; `dynamic`: it is a written `dyn Fn`, `dyn FnMut` or `dyn FnOnce`; `drops`: its drop
+uses what is captured. `code` is the error if it is wanted as something that is called in
+another way. -/
 structure Callable where
   mode : Option Mut := some .Shared
   copy : Bool := true
   arity : Nat := 0
   outlives : List (Region × Region) := []
+  pointer : Bool := false
+  dynamic : Bool := false
+  drops : Bool := true
+  code : String := "E0525"
   deriving Repr, BEq, Inhabited
 
 /-- The head of a type. `Plain` has no parts. The parts of `Fn` are the result,
@@ -118,9 +125,11 @@ end
 
 /-! ## Reading a type -/
 
-/-- What the names in a written type stand for. -/
+/-- What the names in a written type stand for. `elaborated`: the type is not written, and
+`TyDynFn` in it may be the type of a closure. -/
 structure TyEnv where
   ge : Genv
+  elaborated : Bool := false
   module : PathId := []
   types : List (TyvarId × RTy) := []
   self : Option RTy := none
@@ -163,6 +172,9 @@ def number_bound (ts : List RTy) : List RTy × Nat :=
     | .Bound _ => modifyGet fun n => (.Bound n, n + 1)
     | r => pure r) ts).run 0
 
+/-- The type has an implementation of `Drop`. -/
+def has_drop_impl (ge : Genv) (p : PathId) : Bool := written_impl ge ["ops", "Drop"] p
+
 /-- `Typing.instantiated_type` with regions. `anon` is for a lifetime that is not
 written, `object` for the one of a `dyn Fn` that is not behind a reference. A
 type that has no meaning, which elaboration does not leave, has no regions. -/
@@ -197,14 +209,28 @@ def read_ty {m : Type → Type} [Monad m] (anon object : m Region) : Nat → TyE
     | .TyLib kind u => return .mk (.Lib kind) (← (List.replicate (lib_regions (.Lib kind)) anon).mapM id) [← sub u]
     | .TyTuple ts => return .mk .Tuple [] (← ts.mapM sub)
     | .TyArray u n => one (.Array n) u
-    | .TyArrayOf u n => one (.Array ((const_length ge env.module n.written_path).getD 0)) u
+    | .TyArrayOf u n =>
+      let parameter := match n with
+        | .TyAdt ⟨[v], _⟩ [] => match (env.types.lookup v).map strip with
+          | some (.mk (.Plain (.TyConst k)) _ _) => some k
+          | _ => none
+        | _ => none
+      one (.Array ((parameter.orElse fun _ => (const_length ge env.module n).toOption).getD 0)) u
     | .TySlice u => one .Slice u
-    | .TyDynFn ts u => do
+    | .TyDynFn us u | .TyFn _ us u => do
+      let ts := callable_args us
       -- The lifetimes that are not written belong to the type of the callable.
       let inner := read_ty (m := Id) (.Bound 0) static k env static
       let (args, n) := number_bound (ts.map inner)
       let ret := read_ty (m := Id) (if n == 1 then .Bound 0 else .Bound n) static k env static u
-      return .mk (.Fn { arity := ts.length, copy := false }) [← here] (ret :: args)
+      if t matches .TyFn _ _ _ then return .mk (.Fn { arity := ts.length, pointer := true }) [] (ret :: args)
+      let region ← match us.find? (· matches .TyLifetime _) with
+        | some (.TyLifetime l) => named (some l)
+        | _ => here
+      let known := env.elaborated && (callable_code us).isSome
+      return .mk (.Fn {
+        mode := callable_mode us, arity := ts.length, dynamic := !known, copy := known && builtin_copy ge t
+        drops := !known || type_needs_drop ge (has_drop_impl ge ·.path) (type_fuel ge t) t }) [region] (ret :: args)
     | .TyAdt p ts => do
       let local_arg := match p.written_path, ts, p.resolved_path with
         | [n], [], none => env.types.lookup n
@@ -217,7 +243,7 @@ def read_ty {m : Type → Type} [Monad m] (anon object : m Region) : Nat → TyE
       if let some c := names.bind (library_con · us.length) then
         return .mk c (← (List.range (lib_regions c)).mapM fun i => named (given.getD i none)) us
       match found.orElse fun _ => names.bind (std_path ge) with
-      | none => return plain t
+      | none => return plain ((const_length ge env.module (.TyAdt p [])).toOption.elim t .TyConst)
       | some q => do
         let gs := match ge.alias_table.lookup q with
           | some _ => (ge.alias_params.lookup q).getD []
@@ -256,37 +282,6 @@ def ctor_fields (ge : Genv) (p : PathId) (rs : List Region) (ts : List RTy) : Li
     | .FUnit => []
     | .FTuple us => us.zipIdx.map fun ((_, t), i) => (.TupleIdx i, read t)
     | .FNamed us => us.map fun (_, n, t) => (.NamedField n, read t)
-
-/-- The type has an implementation of `Drop`. -/
-def has_drop_impl (ge : Genv) (p : PathId) : Bool := written_impl ge ["ops", "Drop"] p
-
-/-- A bound that says `Copy`, by itself or with a trait behind it. -/
-def says_copy (ge : Genv) : Nat → PathId → Bound → Bool
-  | 0, _, _ => true
-  | k + 1, m, .BTrait p _ =>
-    std_item ge m p == some ["marker", "Copy"] || match lookup_item ge ge.trait_table m p with
-      | some tr => match ge.trait_table.lookup tr with
-        | some (.ITrait _ _ _ _ supers _ _ _) => supers.any (says_copy ge k tr.dropLast)
-        | _ => false
-      | none => false
-  | _, _, _ => false
-
-def copy_bound (ge : Genv) (m : PathId) (bs : List Bound) : Bool := bs.any (says_copy ge (ge.trait_table.length + 1) m)
-
-/-- The implementation of `Copy` for the type; whether it asks the same of the type
-arguments. -/
-def copy_impl (ge : Genv) (p : PathId) : Option Bool :=
-  if ((ge.adt_table.lookup p).map (derives .DCopy)).getD false then some true
-  else ge.impl_table.findSome? fun
-    | (m, .IImpl _ gs (some tr) t ws _) =>
-      if impl_owner ge m t == some p && std_item ge m tr == some ["marker", "Copy"] then
-        some (gs.any (fun
-          | .GPType _ bs => copy_bound ge m bs
-          | _ => false) || ws.any fun
-          | .WType _ bs => copy_bound ge m bs
-          | _ => false)
-      else none
-    | _ => none
 
 /-! ## Variance -/
 
@@ -384,6 +379,10 @@ def relate (vt : Variances) (v : Variance) : RTy → RTy → List Outlives
   | .mk (.Param _) _ ts, b => relate_parts vt v [covariant] ts (match b with
     | .mk (.Param _) _ us => us
     | _ => [b])
+  -- `&mut (dyn FnMut() + 'a)` becomes one with a shorter lifetime by a coercion.
+  | .mk (.Ref .Mut) rs [.mk (.Fn f) [r] ts], .mk (.Ref .Mut) ss [.mk (.Fn g) [s] us] =>
+    (rs.zip ss).flatMap (fun (r, s) => relate_regions v r s) ++ relate_regions v r s ++
+      if f.arity == g.arity then relate_parts vt (v.comp invariant) (.replicate ts.length covariant) ts us else []
   | .mk c rs ts, b =>
     let u := strip b
     if !same_shape c u.con then []
@@ -399,6 +398,37 @@ def relate (vt : Variances) (v : Variance) : RTy → RTy → List Outlives
 def relate_parts (vt : Variances) (v : Variance) : List Variance → List RTy → List RTy → List Outlives
   | w :: ws, t :: ts, u :: us => relate vt (v.comp w) t u ++ relate_parts vt v ws ts us
   | _, _, _ => []
+
+end
+
+mutual
+
+/-- A closure in the first type stands where the second type has a `dyn Fn` or the like, and
+is not called in this way: the closure, and the name of the trait. -/
+def wrong_mode : RTy → RTy → Option (Callable × String)
+  | .mk (.Param _) _ ts, b => wrong_modes ts [strip b]
+  | .mk c _ ts, b => match c, strip b with
+    | .Fn f, .mk (.Fn g) _ _ =>
+      if !f.dynamic && g.dynamic && !mode_serves f.mode g.mode then some (f, callable_trait g.mode) else none
+    | c, .mk d _ us => if same_shape c d then wrong_modes ts us else none
+
+def wrong_modes : List RTy → List RTy → Option (Callable × String)
+  | t :: ts, u :: us => (wrong_mode t u).orElse fun _ => wrong_modes ts us
+  | _, _ => none
+
+end
+
+mutual
+
+/-- The type of a variable: what the closures in it do is not looked at again. -/
+def of_variable : RTy → RTy
+  | .mk c rs ts => .mk (match c with
+    | .Fn f => .Fn { f with code := if f.code == "E0277" then f.code else "E0525" }
+    | c => c) rs (of_variables ts)
+
+def of_variables : List RTy → List RTy
+  | [] => []
+  | t :: ts => of_variable t :: of_variables ts
 
 end
 
@@ -436,7 +466,7 @@ def DropUse.join : DropUse → DropUse → DropUse
 
 /-- The drop of a value of this type. The fuel bounds the depth of the type, and
 `seen` has the structs and enums around this place, whose drop is that of the
-other parts. -/
+other parts. A field that is a closure is taken for one whose drop does nothing. -/
 def drop_use (ge : Genv) : Nat → List PathId → RTy → DropUse
   | 0, _, _ => some []
   | k + 1, seen, .mk c rs ts =>
@@ -448,11 +478,13 @@ def drop_use (ge : Genv) : Nat → List PathId → RTy → DropUse
     | .Lib .Weak => some []
     | .Lib .Ref | .Lib .RefMut => some (free_regions (.mk c rs []))
     | .Tuple | .Array _ | .Slice | .Param _ | .Lib .Cell | .Lib .UnsafeCell | .Lib .RefCell => all seen ts
-    | .Fn f => if rs.isEmpty then all seen (ts.drop (f.arity + 1)) else some (free_regions (.mk c rs []))
+    | .Fn f =>
+      if rs.isEmpty then all seen (ts.drop (f.arity + 1)) else if f.drops then some (free_regions (.mk c rs [])) else none
     | .Adt p =>
       if has_drop_impl ge p then some (free_regions (.mk c rs ts))
       else if seen.contains p then none
-      else all (p :: seen) ((adt_ctors ge p).flatMap fun (_, q) => (ctor_fields ge q rs ts).map (·.2))
+      else all (p :: seen) (((adt_ctors ge p).flatMap fun (_, q) => (ctor_fields ge q rs ts).map (·.2)).filter
+        (!·.con matches .Fn _))
 
 mutual
 

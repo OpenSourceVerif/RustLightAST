@@ -126,15 +126,17 @@ def outlive (pos : Nat) (reason : Reason) (rs : List Outlives) : B Unit := modif
       | _ => cs) b.constraints }
 
 /-- A value of the first type becomes one of the second. -/
-def constrain (cx : Cx) (pos : Nat) (reason : Reason) (t u : RTy) : B Unit :=
+def constrain (cx : Cx) (pos : Nat) (reason : Reason) (t u : RTy) : B Unit := do
+  if let some (f, wanted) := wrong_mode t u then
+    throw (.Error pos f.code s!"the closure does not implement `{wanted}`, but only `{callable_trait f.mode}`")
   outlive pos reason (relate cx.vt covariant t u)
 
 /-- An elaborated type, with new regions. -/
-def erased (cx : Cx) (t : Ty) : B RTy := read_ty fresh fresh (read_fuel cx.ge t) { ge := cx.ge } fresh t
+def erased (cx : Cx) (t : Ty) : B RTy := read_ty fresh fresh (read_fuel cx.ge t) { ge := cx.ge, elaborated := true } fresh t
 
 /-- An elaborated type, with `'static` for all regions. -/
 def erased_static (cx : Cx) (t : Ty) : RTy :=
-  read_ty (m := Id) static static (read_fuel cx.ge t) { ge := cx.ge } static t
+  read_ty (m := Id) static static (read_fuel cx.ge t) { ge := cx.ge, elaborated := true } static t
 
 /-- A type as written in the body. -/
 def written (cx : Cx) (t : Ty) : B RTy := read_ty fresh fresh (read_fuel cx.env.ge t) cx.env fresh t
@@ -154,7 +156,7 @@ def local_ty (x : Nat) : B RTy := return ((← get).locals.getD x default).ty
 def flow_into (cx : Cx) (pos : Nat) (reason : Reason) (x : Nat) (t : RTy) : B Unit := do
   let old ← local_ty x
   if is_never old then do
-    let new ← renew t
+    let new ← renew (if ((← get).locals.getD x default).name.isSome then of_variable t else t)
     modify fun b => { b with locals := b.locals.modify x ({ · with ty := new }) }
     constrain cx pos reason t new
   else constrain cx pos reason t old
@@ -311,6 +313,7 @@ def reserve (v : Val) : B Val := modifyGet fun b =>
 `Index::index` and `Deref::deref`; `u` is the type of the new place. -/
 def through_borrow (cx : Cx) (pos : Nat) (m : Mut) (p : Place) (u : RTy) : B Place := do
   let (r, l) ← borrow cx pos m p
+  outlive pos .Other (implied_outlives cx.ge 6 r)
   let x ← new_local { ty := .mk r.con r.own_regions [u] }
   emit pos [.Borrow l, .Assign ⟨x, []⟩]
   return ⟨x, [.Deref]⟩
@@ -353,6 +356,7 @@ mutual
 /-- The variables of a pattern, each with whether it is `mut`. -/
 def pat_vars : Pat → List (Name × Mut)
   | .PVar m x => [(x, m)]
+  | .PByRef _ x => [(x, .Shared)]
   | .PAt m x p => (x, m) :: pat_vars p
   | .PRef _ p => pat_vars p
   | .PTuple ps | .PCtor _ (some ps) | .POr ps => pats_vars ps
@@ -401,10 +405,12 @@ def pattern_plan (ge : Genv) : Nat → Option Mut → Pat → RTy → Place → 
       else match pat with
       | .PRef _ q => sub q u (p.step .Deref)
       | .PVar _ x => ([], [⟨x, p, mode⟩], false)
+      | .PByRef m x => ([], [⟨x, p, some m⟩], false)
       | .PAt _ x q => all [([], [⟨x, p, mode⟩], false), sub q t p]
       | _ => ([], [], false)
     | s => match pat with
       | .PVar _ x => ([], [⟨x, p, mode⟩], false)
+      | .PByRef m x => ([], [⟨x, p, some m⟩], false)
       | .PAt _ x q => all [([], [⟨x, p, mode⟩], false), sub q t p]
       | .PLit .LUnit => ([], [], false)
       | .PLit _ | .PRange _ _ _ => ([.Read p], [], true)
@@ -461,23 +467,28 @@ def guard_refs (cx : Cx) (pos : Nat) (vars : List (Name × Nat)) (bs : List Bind
     emit pos [.Borrow l, .Assign ⟨x, []⟩]
     return some (b.name, ⟨x, [.Deref]⟩)
 
-/-- The elaborated type of a variable, from its first use in the statements. -/
-def type_of_use (x : Name) (ss : List Stmt) (tail : Option Expr) : Option Ty :=
-  let find := fun (e : Expr) (found : List (Option Ty)) => match e.kind with
-    | .EVar y => if x == y then typeof_expr e else none
-    | _ => found.findSome? id
-  (fold_stmts find ss ++ fold_opt find tail).findSome? id
-
 /-! ## Calls -/
 
 /-- The signature of the function `p`. -/
-def function_sig (cx : Cx) (p : PathId) (ts : List Ty) : B Sig := do
+def function_sig (cx : Cx) (p : PathId) (us : List RTy) : B Sig := do
   let some (scope, m, f) := function_context cx.env.ge p | unknown "a function"
-  let us ← ts.mapM (erased cx)
   let env : TyEnv := { ge := scope, module := m, types := (formal_ids f.sig.gparams).zip us }
   let some s := read_sig env ((cx.ge.fn_impls.lookup p).map fun (_, t) => (m, t)) f.sig
     | unknown "a signature without a lifetime"
   return s
+
+/-- A callable is the argument for a parameter whose bound says `want`: with what the
+bound gives to it, it returns what the bound has as its result. -/
+def constrain_callable (cx : Cx) (pos : Nat) (t want : RTy) : B Unit := do
+  match strip t, want with
+  | .mk (.Fn c) _ parts, .mk (.Fn d) _ (ret :: args) => do
+    if !mode_serves c.mode d.mode then
+      throw (.Error pos c.code s!"the closure does not implement `{callable_trait d.mode}`, but only `{callable_trait c.mode}`")
+    let s ← (callable_sig c parts).instantiate fresh
+    outlive pos .Argument s.outlives
+    for (a, b) in args.zip s.args do constrain cx pos .Argument a b
+    constrain cx pos .Argument s.ret ret
+  | _, _ => return
 
 /-- The signature of a method of a trait for the type `self`. -/
 def method_sig (cx : Cx) (tr : TraitId) (self : Ty) (n : SymId) (ts : List Ty) : B Sig := do
@@ -510,7 +521,8 @@ def library_sig (cx : Cx) (f : Builtin) (ts : List Ty) (self : Option Ty) : B Si
 callable. -/
 def call (cx : Cx) (pos : Nat) (sig : Sig) (before : List Act) (vs : List Val) : B Val := do
   let s ← sig.instantiate fresh
-  outlive pos .Other s.outlives
+  -- The types of the arguments and of the result exist: in `&'s mut W<'a>`, `'a` outlives `'s`.
+  outlive pos .Other (s.outlives ++ (s.ret :: s.args).flatMap (implied_outlives cx.ge 6))
   for (v, t) in vs.zip s.args do constrain cx pos .Argument v.ty t
   let acts := before ++ vs.flatMap (·.take)
   if is_never s.ret then do
@@ -539,7 +551,7 @@ def ctor_members (ge : Genv) (path : PathId) : List Member :=
 def outer_uses (b : Build) (body first : Nat) : List (Place × CaptureUse) :=
   (b.nodes.toList.filter (·.body == body)).flatMap fun n =>
     (n.acts.flatMap fun a => match a with
-      | .Read p | .Look p => [(p, CaptureUse.Read)]
+      | .Read p | .Look p | .Mention p true => [(p, CaptureUse.Read)]
       | .Move p => [(p, .Take)]
       | .Borrow l =>
         let loan := b.loans.getD l default
@@ -548,8 +560,10 @@ def outer_uses (b : Build) (body first : Nat) : List (Place × CaptureUse) :=
       | _ => []).filter fun (p, _) => p.root < first
 
 /-- The part of a path up to a step that a closure does not capture. The flag says
-that this is the step through a raw pointer, which is only read. -/
-def capture_path (ge : Genv) (by_value : Bool) : List Proj → List RTy → List Proj × Bool
+that this is the step through a raw pointer, which is only read. `taken`: the closure
+moves the place away; only then it captures a field of a packed struct. `copied`: what is
+captured has a type that is `Copy`; else it is no part of a value with a drop of its own. -/
+def capture_path (ge : Genv) (by_value taken copied : Bool) : List Proj → List RTy → List Proj × Bool
   | x :: xs, t :: ts =>
     let raw := match x, t.con with
       | .Deref, .Ptr _ => true
@@ -557,11 +571,12 @@ def capture_path (ge : Genv) (by_value : Bool) : List Proj → List RTy → List
     let stop := raw || match x, t.con with
       | .Field (some _) _, _ => true
       | .Deref, _ => by_value
-      | .Field _ _, .Adt p => by_value && has_drop_impl ge p
+      | .Field _ _, .Adt p =>
+        is_union ge p || by_value && !copied && has_drop_impl ge p || !taken && (repr_of ge p).packed.isSome
       | _, _ => x.of_array
     if stop then ([], raw)
     else
-      let (path, raw) := capture_path ge by_value xs ts
+      let (path, raw) := capture_path ge by_value taken copied xs ts
       (x :: path, raw)
   | _, _ => ([], false)
 
@@ -602,14 +617,30 @@ def closure_type (cs : List Constraint) (f : Callable) (params : List RTy) (ret 
 /-! ## Expressions -/
 
 /-- A constant without a cell in it and without anything to drop, by its value: an
-enum may have variants with less than its type. -/
-def plain_value (ge : Genv) (e : Expr) : Bool :=
-  fold_expr (fun e parts => match e.kind with
-    | .ECtor _ _ _ | .EStruct _ _ _ | .EPath _ _ | .ETuple _ | .EArray _ =>
-      parts.all id && match typeof_expr e with
-        | some (.TyAdt p _) => !has_drop_impl ge (p.resolved_path.getD [])
-        | _ => true
-    | _ => true) e
+enum may have variants with less than its type. For the constant of a trait and what a
+function returns, only the type counts. -/
+def plain_value (prog : Program) : Nat → Expr → Bool
+  | 0, _ => false
+  | k + 1, e =>
+    let ge := prog.ge
+    let t := (typeof_expr e).getD .TyUnit
+    let plain := plain_value prog k
+    let no_drop := match t with
+      | .TyAdt p _ => !has_drop_impl ge (p.resolved_path.getD [])
+      | _ => true
+    let constant := fun (p : PathId) ts => match prog.consts.lookup p, prog.instances.lookup (function_key ge p ts) with
+      | some x, _ => plain x
+      | none, some i => i.is_value && i.body.tail.any plain
+      | none, none => false
+    let plain_type := !has_cell ge (type_fuel ge t) t && !type_needs_drop ge (has_drop_impl ge ·.path) (type_fuel ge t) t
+    plain_type || no_drop && match e.kind with
+      | .ECtor _ _ es | .ETuple es | .EArray es => es.all plain
+      | .EStruct _ _ fs => fs.all fun (_, x) => plain x
+      | .EPath p ts => p.resolved_path.any fun q => (ge.ctor_table.lookup q).isSome || constant q ts
+      | .EVar (.Global _ p) => (ge.ctor_table.lookup p).isSome || constant p []
+      | .ECall (.mk (.EPath p ts) _) [] [] => p.resolved_path.any (constant · ts)
+      | .EBlock (.mk [] (some x)) | .EConst (.mk [] (some x)) => plain x
+      | _ => false
 
 /-- The type of a borrow of a slice. -/
 def is_slice_ref : Option Ty → Bool
@@ -621,6 +652,11 @@ def extended (ext : Option Nat) (e : Expr) : Option Nat :=
   match e.kind with
   | .EBorrow _ _ => ext
   | _ => none
+
+/-- What a value that is called by value is, without the boxes around it. -/
+def callable_in_box : RTy → RTy
+  | .mk .Box _ [t] | .mk (.Param _) _ [t] => callable_in_box t
+  | t => t
 
 /-- The number of pointers to follow from type `t` to `goal`. -/
 def derefs_to (goal : Ty) : Ty → Nat
@@ -641,7 +677,7 @@ def lower_expr (fuel : Nat) (cx : Cx) (ext : Option Nat) (e : Expr) : B Val :=
     let some t := typeof_expr e | unknown "an expression without a type"
     let value := lower_expr k cx none
     let path := fun (p : PathId) (ts : List Ty) => show B Val from do
-      if (function_context cx.env.ge p).isSome then return { ty := (← function_sig cx p ts).callable }
+      if (function_context cx.env.ge p).isSome then return { ty := (← function_sig cx p (← ts.mapM (erased cx))).callable }
       else if has_key cx.ge.const_table p then return { ty := erased_static cx t }
       else match cx.ge.ctor_table.lookup p with
         | some (_, .FTuple _) => return { ty := ← erased cx t }
@@ -684,16 +720,23 @@ def lower_expr (fuel : Nat) (cx : Cx) (ext : Option Nat) (e : Expr) : B Val :=
       let u ← match v.ty with
         -- A reference as a callable: a callable that has captured the reference.
         | .mk (.Ref m) _ [.mk (.Fn f) rs parts] =>
-          if t matches .TyDynFn _ _ then pure (.mk (.Fn { f with mode := some m, copy := m == .Shared }) rs (parts ++ [v.ty]))
+          if t matches .TyDynFn _ _ then do
+            if !mode_serves f.mode (some m) then
+              throw (.Error pos (if f.dynamic then "E0277" else "E0525") s!"a reference to the closure does not implement `Fn` or `FnMut`")
+            pure (.mk (.Fn { f with mode := some m, copy := m == .Shared, dynamic := false, code := "E0277" }) rs (parts ++ [v.ty]))
           else erased cx t
+        | .mk (.Fn f) _ parts =>
+          if t matches .TyFn _ _ _ && !f.pointer && parts.length > f.arity + 1 then
+            throw (.Error pos "E0308" "mismatched types: function pointer expected, found a closure with captures")
+          erased cx t
         | _ => erased cx t
       -- A cast between raw pointers says nothing about the regions.
       if !(v.ty.con matches .Ptr _ && u.con matches .Ptr _) then constrain cx pos .Other v.ty u
       hold cx pos u v.take
     | .EIdentity _ _ a => value a
     | .EBorrow m a => do
-      if m == .Shared && !is_place cx.prog a.kind && promotable cx.prog a && plain_value cx.ge a then
-        return { ty := erased_static cx t }
+      if !is_place cx.prog a.kind && promoted cx.prog m a && plain_value cx.prog (expr_size a + 64) a then
+        return { ty := ← if m == .Shared then pure (erased_static cx t) else erased cx t }
       let p ← lower_place k cx m ext ext a
       if is_slice_ref (some t) then do
         let p ← follow_all cx pos m p
@@ -754,7 +797,7 @@ def lower_expr (fuel : Nat) (cx : Cx) (ext : Option Nat) (e : Expr) : B Val :=
         for (u, w) in (strip elements).parts.zip s.ret.parts do constrain cx pos .Argument u w
       call cx pos s [] vs
     | .EPanic _ => diverge
-    | .EBlock b | .EUnsafe b => return (← lower_block k cx ext b).of_blocks pos
+    | .EBlock b | .EUnsafe b | .EConst b => return (← lower_block k cx ext b).of_blocks pos
     | .ELabeled l a => match a.kind with
       | .ELoop b => lower_loop k cx pos t (some l) none b
       | .EWhile c b => lower_loop k cx pos t (some l) (some c) b
@@ -782,6 +825,7 @@ def lower_expr (fuel : Nat) (cx : Cx) (ext : Option Nat) (e : Expr) : B Val :=
       if let some a := a then store cx pos i.value (← value a)
       jump cx pos i.leave
       diverge
+    | .EOffsetOf _ _ => return { ty := plain t }
     | .EContinue l => do
       let some again := (← get).inside.findSome? fun i => if l.isNone || i.label == l then i.again else none
         | unknown "a jump"
@@ -805,7 +849,7 @@ def lower_expr (fuel : Nat) (cx : Cx) (ext : Option Nat) (e : Expr) : B Val :=
           lower_block k cx ext b
     | .EMatch a arms => do
       let at_place := (← get).next_pos
-      let p ← lower_place k cx .Shared none none a
+      let p ← lower_place k cx (scrutinee_mut (arms.map fun | .mk p _ _ => p)) none none a
       emit at_place [.Mention p]
       let x ← new_slot
       let join ← label
@@ -817,7 +861,7 @@ def lower_expr (fuel : Nat) (cx : Cx) (ext : Option Nat) (e : Expr) : B Val :=
     | .EAddrOf m a => do
       let p ← lower_place k cx m ext ext a
       let (r, l) ← borrow cx pos m p
-      modify fun b => { b with loans := b.loans.modify l ({ · with tracked := false }) }
+      modify fun b => { b with loans := b.loans.modify l ({ · with tracked := false, raw := true }) }
       emit pos [.Borrow l]
       let slice := match t with
         | .TyPtr _ (.TySlice _) => true
@@ -836,7 +880,8 @@ def lower_expr (fuel : Nat) (cx : Cx) (ext : Option Nat) (e : Expr) : B Val :=
       emit pos [.Assign p]
       return unit
     -- A range is an index; the others do not come out of the elaboration.
-    | .ERange _ _ _ | .EAssocPath _ _ _ | .EVar _ | .EField _ _ | .EIndex _ _ | .ERepeatOf _ _ | .EFor _ _ _ =>
+    | .ERange _ _ _ | .EAssocPath _ _ _ | .EVar _ | .EField _ _ | .EIndex _ _ | .ERepeatOf _ _ | .EFor _ _ _ | .ETry _
+    | .ETraitPath _ _ _ _ =>
       unknown "an expression"
 termination_by structural fuel
 
@@ -898,6 +943,12 @@ def lower_place (fuel : Nat) (cx : Cx) (m : Mut) (ext sub : Option Nat) (e : Exp
           if !v.take.isEmpty then emit pos v.take
         return q
       | _ => do
+        if ((typeof_expr i).bind (range_type cx.ge)).isSome then
+          let u := (strip (← place_ty cx p)).parts.headD (plain .TyUnit)
+          let q ← through_borrow cx pos m p (.mk .Slice [] [u])
+          let v ← lower_expr k cx none i
+          if !v.take.isEmpty then emit pos v.take
+          return q
         let v ← lower_expr k cx none i
         emit pos (v.take ++ [.Check p])
         return p.step .Index
@@ -948,8 +999,8 @@ def lower_chain (fuel : Nat) (cx : Cx) (pos : Nat) (cs : List (Option Pat × Exp
     | (some p, a) :: cs => do
       let at_pat ← tick
       let pos := (← get).next_pos
-      let place ← lower_place k cx .Shared none none a
-      emit pos [.Mention place]
+      let place ← lower_place k cx (scrutinee_mut [p]) none none a
+      emit pos [.Mention place true]
       let vars ← declare at_pat (← depth) (pat_vars p)
       let yes ← label
       let _ ← lower_alternatives k cx pos at_pat vars place (pat_alternatives p) none yes no
@@ -1058,7 +1109,8 @@ def lower_block (fuel : Nat) (cx : Cx) (ext : Option Nat) (b : Blk) : B Val :=
   | 0 => unknown "fuel"
   | k + 1 => do
     let pos := (← get).next_pos
-    let env := { cx.env with ge := enter_block cx.env.ge cx.env.module b }
+    let (ge, module) := enter_block cx.env.ge cx.env.module b
+    let env := { cx.env with ge, module }
     within cx pos (lower_stmts k { cx with env } ext b.stmts b.tail)
 termination_by structural fuel
 
@@ -1087,7 +1139,7 @@ def lower_stmts (fuel : Nat) (cx : Cx) (ext : Option Nat) (ss : List Stmt) (tail
           | _ => .EContinue none) (some .TyNever))
         let _ ← lower_stmts k cx ext ss tail
         return v
-      | .SLocalFn _ | .SLocalStatic _ _ _ _ | .SLocalConst _ _ _ => lower_stmts k cx ext ss tail
+      | .SLocalFn _ | .SLocalItem _ => lower_stmts k cx ext ss tail
       | .SLetElse _ _ _ _ => unknown "a statement"
       | .SLet p ann none => do
         let vars ← (pat_vars p).mapM fun (x, m) => do
@@ -1118,14 +1170,15 @@ def lower_stmts (fuel : Nat) (cx : Cx) (ext : Option Nat) (ss : List Stmt) (tail
             emit pos (v.take ++ [.Assign ⟨i, []⟩])
             pure [(x, i)]
           | _ => do
-            let place ← if is_place cx.prog e.kind then lower_place k cx .Shared none none e else do
+            let ext := if (ref_bindings p).isEmpty then none else some d
+            let place ← if is_place cx.prog e.kind then lower_place k cx (scrutinee_mut [p]) ext ext e else do
               let v ← lower_expr k cx (some d) e
               let i ← new_slot
               if let some t := ann then
                 let u ← written cx t
                 modify fun b => { b with locals := b.locals.modify i ({ · with ty := u }) }
               flow_into cx pos .Assignment i v.ty
-              schedule_here i
+              schedule i (ext.getD (← depth))
               emit pos (v.take ++ [.Assign ⟨i, []⟩])
               pure ⟨i, []⟩
             emit pos [.Mention place]
@@ -1160,6 +1213,14 @@ def lower_call (fuel : Nat) (cx : Cx) (ext : Option Nat) (pos : Nat) (t : Ty) (f
           hold cx pos u acts
       let vs ← lower_exprs k cx none es true
       call cx pos (callable_sig c parts) self.take vs
+    -- `call_once` gets the callable, and what is left of it ends with the call.
+    let once := fun (a : Expr) => do
+      let v ← lower_expr k cx none a
+      let .mk (.Fn c) _ parts := callable_in_box v.ty | unknown "a callable"
+      call cx pos (callable_sig c parts) v.take (← lower_exprs k cx none es true)
+    let through := match f.kind with
+      | .EIdentity [] [_] a => once a
+      | _ => through
     let path := match f.kind with
       | .EPath p ts => p.resolved_path.map (·, ts)
       | .EVar (.Global _ p) => some (p, [])
@@ -1167,9 +1228,16 @@ def lower_call (fuel : Nat) (cx : Cx) (ext : Option Nat) (pos : Nat) (t : Ty) (f
     match path with
     | some (p, ts) =>
       if (function_context cx.env.ge p).isSome then do
-        let s ← function_sig cx p ts
+        let us ← ts.mapM (erased cx)
+        let s ← function_sig cx p us
         let vs ← lower_exprs k cx none es true
-        call cx pos s [] vs
+        let regions ← (List.replicate s.count ()).mapM fun _ => fresh
+        if let some (ge, module, f) := function_context cx.env.ge p then
+          let env : TyEnv := {
+            ge, module, types := (formal_ids f.sig.gparams).zip us, lifetimes := s.names.zip regions }
+          for (i, want) in callable_bounds env f.sig do
+            if let some v := vs[i]? then constrain_callable cx pos v.ty want
+        call cx pos (s.at regions) [] vs
       else if has_key cx.ge.ctor_table p then do
         construct_value cx pos p t ((ctor_members cx.ge p).zip (← lower_exprs k cx ext es false))
       else through
@@ -1221,17 +1289,19 @@ def lower_closure (fuel : Nat) (cx : Cx) (pos : Nat) (moved : Bool) (args : List
     let uses := outer_uses b me first
     let captures := uses.foldl (fun cs (p, u) =>
       let around := heads cx.ge (b.locals.getD p.root default).ty p.path
-      let (path, raw) := capture_path cx.ge (moved || u == .Take) p.path around
+      let captured := fun copied => capture_path cx.ge (moved || u == .Take) (u == .Take) copied p.path around
+      let copied := (project_all cx.ge (b.locals.getD p.root default).ty (captured true).1).any (is_copy cx.ge)
+      let (path, raw) := captured copied
       add_capture cs ⟨p.root, path⟩ (if moved then .Take else if raw then .Read else u)) []
     -- What it matches on has to have a value here, also if it is not captured.
     let matched := ((b.nodes.toList.filter (·.body == me)).flatMap fun n => n.acts.filterMap fun a => match a with
-      | .Mention p | .Check p =>
+      | .Mention p _ | .Check p =>
         if p.root < first then
-          some (Act.Check ⟨p.root, (capture_path cx.ge false p.path (heads cx.ge (b.locals.getD p.root default).ty p.path)).1⟩)
+          some (Act.Check ⟨p.root, (capture_path cx.ge false false false p.path (heads cx.ge (b.locals.getD p.root default).ty p.path)).1⟩)
         else none
       | _ => none).eraseDups
     let roots := ((b.nodes.toList.filter (·.body == me)).flatMap fun n => n.acts.flatMap fun a => match a with
-      | .Read p | .Look p | .Move p | .Check p | .Mention p | .Assign p | .Replace p => [p.root]
+      | .Read p | .Look p | .Move p | .Check p | .Mention p _ | .Assign p | .Replace p => [p.root]
       | .Borrow l => [(b.loans.getD l default).place.root]
       | _ => []).eraseDups.filter (· < first)
     set { b with
@@ -1252,7 +1322,10 @@ def lower_closure (fuel : Nat) (cx : Cx) (pos : Nat) (moved : Bool) (args : List
         acts := acts ++ [.Borrow l]
         parts := parts ++ [t]
         lent := (p, t.own_regions) :: lent
-    let mode := closure_mode (uses.map (·.2))
+    -- A write through a raw pointer needs no mutable closure.
+    let mode := closure_mode (uses.map fun (p, u) =>
+      if u == .Write && (capture_path cx.ge false false false p.path (heads cx.ge (b.locals.getD p.root default).ty p.path)).2
+      then .Read else u)
     -- A borrow in the body of what is captured by reference is a reborrow. If the
     -- closure can be called again, what it borrows of its own ends with the call.
     for n in b.nodes.toList.zipIdx do
@@ -1260,6 +1333,9 @@ def lower_closure (fuel : Nat) (cx : Cx) (pos : Nat) (moved : Bool) (args : List
         for a in n.1.acts do
           if let .Borrow l := a then
             let loan := b.loans.getD l default
+            -- The place is behind the shared reference that is captured, or that an `Fn` gets to itself.
+            if captures.any fun (p, u) => (u == .Read || mode == some .Shared) && p.contains loan.place then
+              modify fun b => { b with loans := b.loans.modify l ({ · with tracked := false }) }
             if loan.tracked && mode.isSome && captures.any fun (p, u) => u != .Read && p.contains loan.place then
               modify fun b => { b with kept := (l, exit, mode == some .Mut) :: b.kept }
             for (p, rs) in lent do
@@ -1276,7 +1352,16 @@ def lower_closure (fuel : Nat) (cx : Cx) (pos : Nat) (moved : Bool) (args : List
       pinned := ((around ++ (all_regions_list parts).filterMap fun r => match r with
         | .Free i => some i
         | _ => none) ++ inside).eraseDups.map (·, me) ++ b.pinned }
+    -- What rustc says if this closure is wanted as one that is called in another way.
+    let changes := (b.nodes.toList.filter (·.body == me)).flatMap fun n => n.acts.filterMap fun a => match a with
+      | .Assign p | .Replace p => if p.root < first then some "E0594" else none
+      | .Borrow l => if (b.loans.getD l default).kind == .Mut && (b.loans.getD l default).place.root < first then some "E0596" else none
+      | _ => none
+    let made := match body.kind with
+      | .ECall (.mk (.EVar (.Gen _)) _) _ _ | .ECall (.mk (.EIdentity _ _ (.mk (.EVar (.Gen _)) _)) _) _ _ => true
+      | _ => false
     let info : Callable := {
+      code := if made then "E0277" else if mode.isNone then "E0507" else changes.headD "E0525"
       arity := args.length
       mode
       copy := captures.zip parts |>.all fun ((_, _), t) => is_copy cx.ge t }
@@ -1322,12 +1407,11 @@ def build_function (cx : Cx) (sig : Sig) (params : List Pat) (body : Blk) : B Un
     nodes := b.nodes.modify entry ({ · with acts := given.map .Given })
     entries := entry :: b.entries }
 
-/-- The graph of the value of a constant or a static. What a `let` would keep lives
-forever here. -/
-def build_item (cx : Cx) (e : Expr) : B Unit := do
-  let some t := typeof_expr e | unknown "an expression without a type"
+/-- The graph of the value of a constant or a static of type `t`. What a `let` would keep
+lives forever here. -/
+def build_item (cx : Cx) (t : RTy) (e : Expr) : B Unit := do
   let entry ← label
-  let ret ← new_local { ty := erased_static cx t }
+  let ret ← new_local { ty := t }
   start entry
   enter
   enter

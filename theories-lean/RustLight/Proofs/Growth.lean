@@ -31,6 +31,9 @@ theorem Mem.Later.trans {a b c : Mem} (x : a.Later b) (y : b.Later c) : a.Later 
 theorem Mem.Later.of_eq {m m' : Mem} (h : ∀ a, m'.entry a = m.entry a) : m.Later m' :=
   ⟨fun a d => by rw [h, d], fun a d => by rw [h]; exact d⟩
 
+theorem Mem.Keeps.later {m m' : Mem} (h : m.Keeps m') : m.Later m' :=
+  ⟨fun a d => by rw [h a (by simp [d]), d], fun a d => by rw [h a d]; exact d⟩
+
 /-- An entry may change, but not one that is dead, unless it stays so. -/
 theorem Mem.Later.set_entry (m : Mem) (a : Address) (s : SlotState) (h : m.entry a = some .Dead → s = .Dead) :
     m.Later (m.set_entry a s) := by
@@ -40,13 +43,48 @@ theorem Mem.Later.set_entry (m : Mem) (a : Address) (s : SlotState) (h : m.entry
   · rfl
   · exact hb
 
-theorem Mem.Later.write (m : Mem) (p : Pointer) (v : Val) : m.Later (m.write p v) := by
-  simp only [Mem.write]
+/-- A storage with a value gets another one. -/
+theorem Mem.Later.set_value (m : Mem) (a : Address) (s : SlotState) (h : (m.root_value a).isSome) :
+    m.Later (m.set_entry a s) :=
+  .set_entry _ _ _ fun d => by simp [root_value_dead d] at h
+
+theorem Mem.Later.apply (m : Mem) (a : Address) (c : Change) : m.Later (m.apply a c) := by
+  unfold Mem.apply
   split
-  · rename_i x hx
-    refine .set_entry _ _ _ fun d => ?_
-    simp [root_value_dead d] at hx
   · exact .refl m
+  · rename_i live
+    have there : (m.root_value a).isSome := by simpa [Mem.live, Option.isSome_iff_ne_none] using live
+    have set : m.Later (((m.turn_borrows a c).without_padding a (some (c.start, c.size))).set_entry a (value_slot c.value)) :=
+      .trans (.trans (.of_eq (turn_borrows_entry _ _ _)) (.of_eq (without_padding_entry _ _ _)))
+        (.set_value _ _ _ (by rw [without_padding_root_value, turn_borrows_root_value]; exact there))
+    dsimp only
+    split
+    · exact set
+    · exact set.trans (.of_eq fun b => by cases b <;> rfl)
+
+theorem Mem.Later.write_bytes (m : Mem) (a : Address) (o : Int) (bs : List AByte) : m.Later (m.write_bytes a o bs) := by
+  unfold Mem.write_bytes
+  split
+  · exact .refl m
+  · exact .apply m a _
+
+theorem Mem.Later.write (m : Mem) (p : Pointer) (v : Val) : m.Later (m.write p v) := by
+  unfold Mem.write
+  split
+  · split
+    · rename_i x hx
+      have there : (m.root_value p.root).isSome := by
+        cases h : m.root_value p.root <;> simp [h] at hx ⊢
+      dsimp only
+      split
+      · exact .set_value _ _ _ there
+      · exact .trans (.of_eq (without_padding_entry _ _ _)) (.set_value _ _ _ (by rw [without_padding_root_value]; exact there))
+    · exact .refl m
+  · split
+    · split
+      · exact .write_bytes _ _ _ _
+      · exact .refl m
+    · exact .refl m
 
 /-! ## Actions -/
 
@@ -107,6 +145,8 @@ theorem option_mapM_grows {α β : Type} {f : α → Act β} (h : ∀ x, (f x).G
   · exact pure_grows _
   · exact bind_grows (h _) fun _ => pure_grows _
 
+theorem modify_keeps {f : Mem → Mem} (h : ∀ m : Mem, m.Keeps (f m)) : (modify_mem f).Grows := ⟨fun m => (h m).later⟩
+
 /-- One step of `grows`. Each lemma about an operation is added to it. -/
 syntax "grows_step" : tactic
 macro_rules | `(tactic| grows_step) => `(tactic| dsimp only)
@@ -122,99 +162,205 @@ macro "grows" : tactic => `(tactic| repeat' grows_step)
 
 /-! ## The operations on memory -/
 
-theorem alloc_slot_grows (s : SlotState) : (alloc_slot s).Grows := by
-  refine ⟨fun m => ?_⟩
-  constructor <;> intro a h <;> cases a <;> simp [alloc_slot, Mem.entry, Array.getElem?_push] at * <;> grind
+theorem Mem.Later.sorted_out (m : Mem) (a : Address) (t : Ty) (s : SlotState) : m.Later (m.sorted_out a t s) := by
+  unfold Mem.sorted_out
+  split
+  · split
+    · split
+      · exact .write_bytes _ _ _ _
+      · exact .refl m
+    · exact .refl m
+  · exact .refl m
 
-theorem alloc_temp_grows (ext : Bool) (v : Val) : (alloc_temp ext v).Grows := by
-  refine ⟨fun m => ?_⟩
-  constructor <;> intro a h <;> cases a <;> simp [alloc_temp, Mem.entry, Array.getElem?_push] at * <;> grind
+/-- An allocation adds an entry, and then sorts it out. -/
+macro "new_entry" f:ident : tactic => `(tactic| (
+  refine ⟨fun m => .trans ?_ (.sorted_out _ _ _ _)⟩
+  constructor <;> intro a h <;> cases a <;> simp [$f:ident, Mem.entry, Array.getElem?_push] at * <;> grind))
 
-theorem alloc_heap_grows (s : SlotState) : (alloc_heap s).Grows := by
-  refine ⟨fun m => ?_⟩
-  constructor <;> intro a h <;> cases a <;> simp [alloc_heap, Mem.entry, Array.getElem?_push] at * <;> grind
+theorem alloc_slot_grows (t : Ty) (s : SlotState) : (alloc_slot t s).Grows := by new_entry alloc_slot
 
-theorem alloc_static_grows (v : Val) (w : Bool) : (alloc_static v w).Grows := by
-  refine ⟨fun m => ?_⟩
-  constructor <;> intro a h <;> cases a <;> simp [alloc_static, Mem.entry, Array.getElem?_push] at * <;> grind
+theorem alloc_temp_grows (ext : Bool) (t : Ty) (v : Val) : (alloc_temp ext t v).Grows := by new_entry alloc_temp
+
+theorem alloc_heap_grows (t : Ty) (s : SlotState) (align : Option Nat) : (alloc_heap t s align).Grows := by
+  new_entry alloc_heap
+
+theorem alloc_counted_grows (t : Ty) (v : Val) : (alloc_counted t v).Grows := by new_entry alloc_counted
+
+theorem alloc_static_grows (t : Ty) (v : Val) (w : Bool) (n : Option Nat) : (alloc_static t v w n).Grows := by
+  new_entry alloc_static
+
+theorem alloc_absent_grows (t : Ty) (n : Nat) : (alloc_absent t n).Grows :=
+  ⟨fun m => by constructor <;> intro a h <;> cases a <;> simp [alloc_absent, Mem.entry, Array.getElem?_push] at * <;> grind⟩
 
 theorem next_slot_grows : next_slot.Grows := look_grows _
 
-theorem may_write_grows (a : Address) : (may_write a).Grows := look_grows _
+theorem may_write_grows (p : Pointer) : (may_write p).Grows := look_grows _
 
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible first
-  | exact alloc_slot_grows _ | exact alloc_temp_grows _ _ | exact alloc_heap_grows _ | exact alloc_static_grows _ _
+  | exact alloc_slot_grows _ _ | exact alloc_temp_grows _ _ _ | exact alloc_heap_grows _ _ _
+  | exact alloc_static_grows _ _ _ _ | exact alloc_counted_grows _ _ | exact alloc_absent_grows _ _
   | exact next_slot_grows | exact may_write_grows _)
-
-theorem access_same {m m' : Mem} {a : Access} {p : Pointer} (h : m.access a p = some m') (b : Address) :
-    m'.entry b = m.entry b := by
-  simp only [Mem.access] at h
-  split at h
-  · simp at h; rw [h]
-  · split at h
-    · split at h <;> simp at h; rw [h]
-    · simp only [Option.map_eq_some_iff] at h
-      obtain ⟨_, _, rfl⟩ := h
-      cases b <;> rfl
 
 theorem access_grows (a : Access) (p : Pointer) : (access a p).Grows := by
   refine ⟨fun m => ?_⟩
   simp only [access, bind_eq, bind_v, get_mem]
   cases h : m.access a p with
   | none => exact .refl m
-  | some m₁ => exact .of_eq (access_same h)
+  | some m₁ =>
+    obtain ⟨_, rfl⟩ := access_same h
+    simp only [require_v, pure_eq]
+    split
+    · exact .refl m
+    · exact .of_eq fun a => by cases a <;> rfl
 
 theorem peek_place_grows (p : Pointer) : (peek_place p).Grows := by
-  refine ⟨fun m => ?_⟩; simp only [peek_place]; split <;> exact .refl m
+  refine ⟨fun m => ?_⟩
+  unfold peek_place
+  dsimp only
+  split <;> exact (Mem.Keeps.before_view m p).later
+
+theorem with_address_grows (a : Address) : (modify_mem (·.with_address a)).Grows :=
+  modify_same fun m => with_address_entry m a
+theorem with_addresses_grows (bs : List AByte) : (modify_mem (·.with_addresses bs)).Grows :=
+  modify_keeps fun m => .with_addresses m bs
+theorem with_function_grows (v : Val) : (modify_mem (·.with_function v)).Grows := modify_keeps fun m => .with_function m v
+theorem target_type_grows (p : Pointer) : (target_type p).Grows := look_grows _
 
 theorem write_grows (p : Pointer) (v : Val) : (modify_mem (·.write p v)).Grows :=
   modify_grows fun m => .write m p v
 
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible first
-  | exact access_grows _ _ | exact peek_place_grows _ | exact write_grows _ _)
+  | exact access_grows _ _ | exact peek_place_grows _ | exact write_grows _ _ | exact with_address_grows _
+  | exact with_addresses_grows _ | exact with_function_grows _ | exact target_type_grows _)
+
+theorem settle_grows (t : Ty) (v : Val) : (settle t v).Grows := by unfold settle; grows
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact settle_grows _ _)
 
 theorem read_place_grows (p : Pointer) : (read_place p).Grows := by
   unfold read_place; grows
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact read_place_grows _)
 
+theorem open_hole_grows (p : Pointer) : (open_hole p).Grows := by
+  unfold open_hole; grows
+  all_goals exact modify_same fun m a => by cases a <;> rfl
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact open_hole_grows _)
+
+theorem open_holes_grows (p : Pointer) : (open_holes p).Grows := by
+  unfold open_holes; grows
+  exact modify_same fun m a => by cases a <;> rfl
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact open_holes_grows _)
+
 theorem write_place_grows (p : Pointer) (v : Val) : (write_place p v).Grows := by
   unfold write_place; grows
 
+theorem moved_out_grows (p : Pointer) (v : Val) : (modify_mem fun m => (m.write p v).moved_out p).Grows :=
+  modify_grows fun m => .trans (.write m p v) (.of_eq fun a => by unfold Mem.moved_out; split <;> cases a <;> rfl)
+
 theorem move_place_grows (p : Pointer) : (move_place p).Grows := by
-  unfold move_place; grows
+  unfold move_place; grows; exact moved_out_grows _ _
+
+theorem disown_grows (p : Pointer) : (disown p).Grows := by
+  unfold disown; grows
+  all_goals
+    refine modify_same fun m a => ?_
+    split <;> cases a <;> rfl
+
+theorem Mem.Later.forget_unowned (m : Mem) (p : Pointer) : m.Later (m.forget_unowned p) := by
+  unfold Mem.forget_unowned
+  split
+  · exact .refl m
+  · dsimp only
+    generalize List.partition _ _ = parts
+    have : ∀ (xs : List (Address × List Member)) (m : Mem),
+        m.Later (xs.foldl (fun m (x : Address × List Member) => m.write { root := x.1, path := x.2 } .VHole) m) := by
+      intro xs
+      induction xs with
+      | nil => exact .refl
+      | cons x xs ih => exact fun m => .trans (.write m _ _) (ih _)
+    exact .trans (.of_eq fun a => by cases a <;> rfl) (this _ _)
+
+theorem forget_unowned_grows (p : Pointer) : (modify_mem (·.forget_unowned p)).Grows :=
+  modify_grows fun m => .forget_unowned m p
+
+theorem mark_aligned_grows (p : Pointer) : (mark_aligned p).Grows := by unfold mark_aligned; grows
+
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible first
+  | exact disown_grows _ | exact forget_unowned_grows _ | exact mark_aligned_grows _)
 
 theorem follow_grows (v : Val) : (follow v).Grows := by unfold follow; grows
 
-theorem reborrow_grows (m : Mut) (g : Option Guard) (ps : List (List Member × Bool)) (p : Pointer) :
+theorem set_mem_grows_of {α : Type} {f : Mem → Act α} (h : ∀ m : Mem, m.Later (f m m).2) : (get_mem >>= f).Grows := ⟨h⟩
+
+theorem not_null_grows (p : Pointer) : (not_null p).Grows := by unfold not_null; grows
+
+theorem expect_target_grows (p : Pointer) : (expect_target p).Grows := by unfold expect_target; grows
+
+theorem reborrow_grows (m : Mut) (g : Option Guard) (ps : List (Way × Bool)) (p : Pointer) :
     (reborrow m g ps p).Grows := by
   unfold reborrow
-  refine bind_grows (peek_place_grows p) fun _ => ⟨fun s => ?_⟩
-  simp only [bind_eq, bind_v, get_mem]
+  refine bind_grows (look_grows _) fun _ => ?_
   split
-  · exact .refl s
-  · generalize Borrows.reborrow _ _ _ _ _ _ _ = r
-    cases r <;> split <;> exact .of_eq fun a => by cases a <;> rfl
+  · exact pure_grows _
+  refine bind_grows (look_grows _) fun p => bind_grows (not_null_grows p) fun _ => bind_grows (expect_target_grows p) fun _ =>
+    bind_grows (mark_aligned_grows p) fun p => set_mem_grows_of fun s => ?_
+  split
+  · split <;> exact .refl s
+  · dsimp only
+    generalize Borrows.reborrow _ _ _ _ _ _ _ _ _ = r
+    cases r with
+    | none => exact .refl s
+    | some r =>
+      simp only [bind_eq, bind_v, require_v, pure_eq]
+      split
+      · exact .refl s
+      · exact .of_eq fun a => by cases a <;> rfl
 
-theorem retain_rc_grows (h : Nat) : (retain_rc h).Grows := by
-  refine ⟨fun m => ?_⟩
-  simp only [retain_rc, bind_eq, bind_v, get_mem]
-  split <;> exact .of_eq fun a => by cases a <;> rfl
+theorem write_counters_grows (p : Pointer) : (write_counters p).Grows := by unfold write_counters; grows
+
+theorem use_counters_grows (p : Pointer) : (use_counters p).Grows := by
+  unfold use_counters
+  refine set_mem_grows_of fun m => ?_
+  simp only [bind_eq, bind_v]
+  cases h : m.read_frozen p with
+  | none => exact .refl m
+  | some m₁ =>
+    obtain ⟨_, rfl⟩ := read_frozen_same h
+    exact .trans (.of_eq fun a => by cases a <;> rfl) ((write_counters_grows p).later _)
+
+theorem retain_rc_grows (p : Pointer) (weak : Bool) : (retain_rc p weak).Grows := by
+  have more : ∀ h, (modify_mem fun m => { m with rc_extra := h :: m.rc_extra }).Grows := fun h =>
+    modify_same fun m a => by cases a <;> rfl
+  unfold retain_rc
+  grows
+  all_goals first | exact write_counters_grows _ | exact use_counters_grows _ | exact more _
 
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible first
   | exact write_place_grows _ _ | exact move_place_grows _ | exact follow_grows _
-  | exact reborrow_grows _ _ _ _ | exact retain_rc_grows _)
+  | exact reborrow_grows _ _ _ _ | exact retain_rc_grows _ _ | exact write_counters_grows _
+  | exact use_counters_grows _)
 
 /-! ## Drop and the end of scopes -/
 
 /-- The `Drop` implementations only go forward. -/
-abbrev Dropper.Grows (d : Dropper) : Prop := ∀ c run, d.user c = some run → ∀ p, (run p).Grows
+structure Dropper.Grows (d : Dropper) : Prop where
+  user : ∀ c run, d.user c = some run → ∀ p, (run p).Grows
+  lend : ∀ p a, (∀ q, (a q).Grows) → (d.lend p a).Grows
+
+/-- A dropper for what has no implementation of `Drop`. -/
+theorem no_dropper_grows : ({ fuel := 0, user := fun _ => none } : Dropper).Grows :=
+  ⟨by simp, fun p _ h => h p⟩
 
 theorem free_cell_grows (h : Nat) (tag : Tag) : (free_cell h tag).Grows := by
   unfold free_cell
   have ends : (modify_mem fun m =>
-      { m with borrows := m.borrows.filter (·.1 != Address.HeapCell h) }.set_entry (.HeapCell h) .Dead).Grows :=
-    modify_grows fun m => .trans (.of_eq fun a => by cases a <;> rfl) (.set_entry _ _ _ fun _ => rfl)
+      ({ m with borrows := m.borrows.filter (·.1 != Address.HeapCell h) }.without_padding (.HeapCell h)).set_entry
+        (.HeapCell h) .Dead).Grows :=
+    modify_grows fun m => .trans (.of_eq fun a => by rw [without_padding_entry]; cases a <;> rfl)
+      (.set_entry _ _ _ fun _ => rfl)
   grows <;> exact ends
+
+theorem free_block_grows (p : Pointer) : (free_block p).Grows := by
+  unfold free_block; grows <;> exact free_cell_grows _ _
 
 theorem then_always_grows {a b : Act Unit} (ha : a.Grows) (hb : b.Grows) : (then_always a b).Grows := by
   refine ⟨fun m => ?_⟩
@@ -232,7 +378,21 @@ theorem then_always_grows {a b : Act Unit} (ha : a.Grows) (hb : b.Grows) : (then
     | _ => exact first
 
 macro_rules | `(tactic| grows_step) => `(tactic| with_reducible first
-  | exact free_cell_grows _ _ | apply then_always_grows)
+  | exact free_cell_grows _ _ | exact free_block_grows _ | apply then_always_grows)
+
+theorem release_weak_grows (h : Nat) (tag : Tag) : (release_weak h tag).Grows := by
+  have weak : (modify_mem fun m => { m with rc_weak := m.rc_weak.erase h }).Grows :=
+    modify_same fun m a => by cases a <;> rfl
+  have dead : (modify_mem fun m => { m with dying := m.dying.erase h }).Grows :=
+    modify_same fun m a => by cases a <;> rfl
+  unfold release_weak
+  grows <;> first | exact weak | exact dead
+
+theorem release_last_grows (h : Nat) (tag : Tag) {a : Act Unit} (ha : a.Grows) : (release_last h tag a).Grows := by
+  have dying : (modify_mem fun m => { m with dying := h :: m.dying, rc_weak := h :: m.rc_weak }).Grows :=
+    modify_same fun m a => by cases a <;> rfl
+  unfold release_last
+  grows <;> first | exact dying | exact ha | exact release_weak_grows _ _
 
 theorem end_guard_grows (m : Mut) (p : Pointer) : (end_guard m p).Grows := by
   unfold end_guard
@@ -246,17 +406,11 @@ theorem drop_at_grows {d : Dropper} (hd : d.Grows) : ∀ k p, (drop_at d k p).Gr
     have ih := drop_at_grows hd k
     have count : ∀ h, (modify_mem fun m => { m with rc_extra := m.rc_extra.erase h }).Grows := fun h =>
       modify_same fun m a => by cases a <;> rfl
-    have dying : ∀ h, (modify_mem fun m => { m with dying := h :: m.dying }).Grows := fun h =>
-      modify_same fun m a => by cases a <;> rfl
-    have dead : ∀ h, (modify_mem fun m => { m with dying := m.dying.erase h }).Grows := fun h =>
-      modify_same fun m a => by cases a <;> rfl
-    have weak : ∀ h, (modify_mem fun m => { m with rc_weak := m.rc_weak.erase h }).Grows := fun h =>
-      modify_same fun m a => by cases a <;> rfl
     simp only [drop_at]
-    grows
-    all_goals with_reducible first
-      | exact ih _ | exact count _ | exact dying _ | exact dead _ | exact weak _ | exact end_guard_grows _ _
-      | exact hd _ _ ‹_› _
+    repeat with_reducible first
+      | grows_step | intro _ | exact ih _ | exact count _ | exact release_last_grows _ _ (ih _)
+      | exact release_weak_grows _ _ | exact end_guard_grows _ _ | exact hd.user _ _ ‹_› _
+      | refine hd.lend _ _ fun _ => ?_
 
 theorem drop_place_grows {d : Dropper} (hd : d.Grows) (p : Pointer) : (drop_place d p).Grows := by
   unfold drop_place; grows; exact drop_at_grows hd _ _
@@ -314,6 +468,66 @@ theorem holding_grows {α : Type} {d : Dropper} {a : Act α} (hd : d.Grows) (v :
 theorem assign_place_grows {d : Dropper} (hd : d.Grows) (p : Pointer) (v : Val) : (assign_place d p v).Grows := by
   unfold assign_place; exact bind_grows (holding_grows hd _ (drop_place_grows hd _)) fun _ => write_place_grows _ _
 
+/-! ## The end of a call, and addresses -/
+
+theorem end_guards_grows : ∀ gs, (end_guards gs).Grows
+  | [] => pure_grows _
+  | (a, tag) :: rest => by
+    unfold end_guards
+    refine set_mem_grows_of fun m => ?_
+    have next := end_guards_grows rest
+    cases h : m.borrows.lookup a with
+    | none => exact (bind_grows (pure_grows ()) fun _ => next).later m
+    | some bs =>
+      cases h' : bs.end_call m.active (m.exposed_tags a) tag with
+      | none => simpa [h', require_v, bind_v] using Mem.Later.refl m
+      | some bs => simpa [h', require_v, bind_v, set_mem] using
+          Mem.Later.trans (Mem.Later.of_eq fun a => by cases a <;> rfl) (next.later _)
+
+theorem guarded_call_grows {α : Type} {a : Act α} (ha : a.Grows) : (guarded_call a).Grows := by
+  refine ⟨fun m => ?_⟩
+  have first : m.Later (a { m with guarded := [] }).2 := .trans (.of_eq fun a => by cases a <;> rfl) (ha.later _)
+  simp only [guarded_call]
+  cases h : a { m with guarded := [] } with | mk o m₁ => ?_
+  rw [h] at first
+  cases o
+  case ResTimeout | ResStuck => exact first
+  all_goals exact first.trans (.trans (.of_eq fun a => by cases a <;> rfl) (after_later (end_guards_grows _) _ _))
+
+theorem address_number_grows (p : Pointer) : (address_number p).Grows := by unfold address_number; grows
+theorem function_cell_grows (v : Val) : (function_cell v).Grows := by unfold function_cell; grows
+
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible first
+  | exact address_number_grows _ | exact function_cell_grows _ | apply guarded_call_grows)
+
+theorem expose_pointer_grows (p : Pointer) : (expose_pointer p).Grows := by
+  unfold expose_pointer; grows
+  exact modify_same fun m a => by cases a <;> rfl
+
+theorem from_exposed_grows (t : Ty) (n : Nat) (length : Option Nat) : (from_exposed t n length).Grows := by unfold from_exposed; grows
+
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible first
+  | exact expose_pointer_grows _ | exact from_exposed_grows _ _ _)
+
+/-! ## Copies of a storage -/
+
+theorem read_raw_grows (p : Pointer) : (read_raw p).Grows := by unfold read_raw; grows
+theorem copy_padding_grows (a b : Address) : (modify_mem (·.copy_padding a b)).Grows := by
+  refine modify_same fun m x => ?_
+  unfold Mem.copy_padding
+  split <;> cases x <;> rfl
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact copy_padding_grows _ _)
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact read_raw_grows _)
+theorem write_bytes_grows (a : Address) (o : Int) (bs : List AByte) : (modify_mem (·.write_bytes a o bs)).Grows :=
+  modify_grows fun m => .write_bytes m a o bs
+theorem load_bytes_grows (p : Pointer) : (load_bytes p).Grows := by unfold load_bytes; grows
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible first
+  | exact write_bytes_grows _ _ _ | exact load_bytes_grows _)
+theorem copy_cell_grows (c : Bool) (t : Ty) (p : Pointer) : (copy_cell c t p).Grows := by unfold copy_cell; grows
+macro_rules | `(tactic| grows_step) => `(tactic| with_reducible exact copy_cell_grows _ _ _)
+
+/-! ## Clone -/
+
 theorem clone_at_grows {user : AdtId → Option (Pointer → Act Val)} (hu : ∀ c run, user c = some run → ∀ p, (run p).Grows) :
     ∀ k p v, (clone_at user k p v).Grows
   | 0, _, _ => emit_grows _
@@ -323,6 +537,6 @@ theorem clone_at_grows {user : AdtId → Option (Pointer → Act Val)} (hu : ∀
       modify_same fun m a => by cases a <;> rfl
     simp only [clone_at]
     grows
-    all_goals with_reducible first | exact ih _ _ | exact weak _ | exact hu _ _ ‹_› _
+    all_goals with_reducible first | exact ih _ _ | exact weak _ | exact copy_cell_grows _ _ _ | exact hu _ _ ‹_› _
 
 end RustLight

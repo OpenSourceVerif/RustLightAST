@@ -38,33 +38,49 @@ inductive Builtin
   | PtrNull | PtrNullMut | PtrIsNull
   | PtrAdd | PtrSub | PtrOffset | PtrOffsetFrom | PtrWrappingAdd | PtrWrappingSub
   | PtrRead | PtrWrite | PtrReplace | PtrSwap | PtrCopy | PtrCopyNonoverlapping | PtrDropInPlace
+  | PtrReadUnaligned | PtrWriteUnaligned | PtrWriteBytes | PtrSwapNonoverlapping
+  -- pointers as numbers, and pointers to slices
+  | PtrAddr | PtrWithAddr | PtrWithoutProvenance | PtrSliceFrom | PtrSliceLen
   -- `NonNull<T>`
-  | NonNullNew | NonNullFrom | NonNullDangling | NonNullAsPtr | NonNullAsRef | NonNullAsMut
+  | NonNullNew | NonNullFrom | NonNullFromRef | NonNullDangling | NonNullAsPtr | NonNullAsRef | NonNullAsMut
   -- `Box<T>`
   | BoxIntoRaw | BoxFromRaw | BoxLeak
   -- `[T]` and `str`
   | Len | IsEmpty
   | SliceAsPtr | SliceAsMutPtr | SliceSwap | SplitAt | SplitAtMut | SliceFromRaw | SliceFromRawMut
   -- `std::mem`
-  | MemSwap | MemReplace | MemForget | MemDrop | MemTransmute
+  | MemSwap | MemReplace | MemForget | MemTransmute | MemTransmuteCopy | MemZeroed
+  | SizeOf | AlignOf | SizeOfVal | AlignOfVal | NeedsDrop | IsCopy
+  -- the number of the variant of an enum, from 0 on
+  | VariantOf
+  -- integers: arithmetic modulo a power of two, whether the result is out of range, and
+  -- operations on the bits
+  | WrappingAdd | WrappingSub | WrappingMul | AddOverflows | SubOverflows | MulOverflows
+  | SwapBytes | RotateLeft | CountOnes | LeadingZeros | TrailingZeros
+  -- `std::hint`
+  | UnreachableUnchecked
   -- `Cell<T>`
   | CellNew | CellGet | CellSet | CellReplace | CellSwap | CellIntoInner | CellGetMut | CellAsPtr
   -- `UnsafeCell<T>`
   | UnsafeCellNew | UnsafeCellGet | UnsafeCellGetMut | UnsafeCellIntoInner
   -- `MaybeUninit<T>`
-  | UninitNew | UninitUninit | UninitWrite | UninitAsPtr | UninitAsMutPtr
+  | UninitNew | UninitUninit | UninitZeroed | UninitWrite | UninitAsPtr | UninitAsMutPtr
   | UninitAssumeInit | UninitAssumeInitRef | UninitAssumeInitMut
   -- `ManuallyDrop<T>`
   | ManuallyDropNew | ManuallyDropIntoInner | ManuallyDropDrop | ManuallyDropTake
   -- `std::alloc`
-  | LayoutNew | LayoutArray | Alloc | Dealloc
-  -- `RefCell<T>`; `RefCellState`: 0, the number of readers, or -1 for a writer
-  | RefCellNew | RefCellBorrow | RefCellBorrowMut | RefCellIntoInner | RefCellGetMut | RefCellState
-  -- `Rc<T>` and `Weak<T>`; `RcGetMut` and `RcTake` want the only owner
-  | RcStrongCount | RcWeakCount | RcPtrEq | RcAsPtr | RcIntoRaw | RcFromRaw | RcGetMut | RcTake | RcDowngrade
-  | WeakNew | WeakStrongCount | WeakUpgrade
+  | LayoutNew | LayoutArray | LayoutFrom | LayoutSize | LayoutAlign | Alloc | AllocZeroed | Realloc | Dealloc
+  -- `RefCell<T>`; `RefCellState`: 0, the number of `Ref`s, or minus the number of `RefMut`s.
+  -- `RefParts`, `RefMutParts`: what a `Ref` or a `RefMut` leads to, and where it is counted
+  | RefCellNew | RefCellBorrow | RefCellBorrowMut | RefCellIntoInner | RefCellGetMut | RefCellAsPtr | RefCellState
+  | RefParts | RefMutParts | RefFrom | RefMutFrom
+  -- `Rc<T>` and `Weak<T>`; `RcGetMut` and `RcLeave` want the only owner. `RcLeave`: the value has been
+  -- moved out; `RcCopy`: a new block with the same bytes; `RcFromPlace`: one with the bytes of a place
+  | RcStrongCount | RcWeakCount | RcPtrEq | RcAsPtr | RcIntoRaw | RcFromRaw | RcGetMut | RcLeave | RcCopy | RcFromPlace
+  | RcDowngrade
+  | WeakNew | WeakStrongCount | WeakUpgrade | WeakAsPtr | WeakFromRaw
   -- `Vec<T>`
-  | VecNew | VecWithCapacity | VecFrom | VecLen | VecCapacity | VecReserve | VecSetLen | VecAsPtr | VecAsMutPtr
+  | VecNew | VecWithCapacity | VecFrom | VecFromRaw | VecLen | VecCapacity | VecReserve | VecSetLen | VecAsPtr | VecAsMutPtr
   -- `CatchUnwind f place`: runs `f`, and writes its result to the place unless it panics
   | CatchUnwind
   deriving Repr, BEq, DecidableEq, Inhabited
@@ -72,9 +88,11 @@ inductive Builtin
 /-- The functions that may only be called in an `unsafe` block or function. -/
 def Builtin.is_unsafe (f : Builtin) : Bool :=
   [.PtrAdd, .PtrSub, .PtrOffset, .PtrOffsetFrom, .PtrRead, .PtrWrite, .PtrReplace, .PtrSwap, .PtrCopy,
-   .PtrCopyNonoverlapping, .PtrDropInPlace, .NonNullNew, .NonNullAsRef, .NonNullAsMut, .BoxFromRaw,
-   .SliceFromRaw, .SliceFromRawMut, .MemTransmute, .UninitAssumeInit, .UninitAssumeInitRef,
-   .UninitAssumeInitMut, .ManuallyDropDrop, .ManuallyDropTake, .Alloc, .Dealloc, .RcFromRaw, .RcGetMut,
-   .RcTake, .WeakUpgrade, .VecSetLen].contains f
+   .PtrCopyNonoverlapping, .PtrDropInPlace, .PtrReadUnaligned, .PtrWriteUnaligned, .PtrWriteBytes,
+   .PtrSwapNonoverlapping, .NonNullNew, .NonNullAsRef, .NonNullAsMut, .BoxFromRaw, .SliceFromRaw,
+   .SliceFromRawMut, .MemTransmute, .MemTransmuteCopy, .MemZeroed, .UnreachableUnchecked, .UninitAssumeInit,
+   .UninitAssumeInitRef, .UninitAssumeInitMut, .ManuallyDropDrop, .ManuallyDropTake, .LayoutFrom, .Alloc,
+   .AllocZeroed, .Realloc, .Dealloc, .RcFromRaw, .RcGetMut, .RcLeave, .RcCopy, .RcFromPlace, .WeakUpgrade, .WeakFromRaw, .VecSetLen,
+   .VecFromRaw].contains f
 
 end RustLight

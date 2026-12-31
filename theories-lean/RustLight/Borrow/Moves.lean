@@ -74,8 +74,35 @@ def illegal_move (ge : Genv) : List Proj → List RTy → Option (String × Stri
     | _, _ => illegal_move ge xs ts
   | _, _ => none
 
+/-- The types around a place, from the root on. -/
+def Graph.around (g : Graph) (ge : Genv) (p : Place) : List RTy := heads ge (g.locals.getD p.root default).ty p.path
+
 def Graph.illegal_move (g : Graph) (ge : Genv) (p : Place) : Option (String × String) :=
-  Borrow.illegal_move ge p.path (heads ge (g.locals.getD p.root default).ty p.path)
+  Borrow.illegal_move ge p.path (g.around ge p)
+
+/-- What has no value after a move out of `p`: a union is moved as a whole. -/
+def Graph.moved (g : Graph) (ge : Genv) (p : Place) : Place :=
+  { p with path := ((p.path.zip (g.around ge p)).takeWhile fun (_, t) => !of_union ge t).map (·.1) }
+
+/-- `p` is a field of a union. -/
+def Graph.in_union (g : Graph) (ge : Genv) (p : Place) : Bool := (g.around ge p).getLast?.any (of_union ge)
+
+/-- What has a value after an assignment to `p`: the union, if it is a field of one. -/
+def Graph.filled (g : Graph) (ge : Genv) (p : Place) : Place :=
+  if g.in_union ge p then { p with path := p.path.dropLast } else p
+
+/-- What has to have a value before an assignment to `p`, if something is moved out of
+it: what is around `p`, but not a union that `p` is a field of, unless it is dropped by an
+implementation of `Drop`. -/
+def Graph.needed (g : Graph) (ge : Genv) : Nat → Place → Option Place
+  | 0, _ => none
+  | k + 1, p =>
+    let around := { p with path := p.path.dropLast }
+    let dropped := match (g.around ge p).getLast?.map (·.con) with
+      | some (.Adt q) => has_drop_impl ge q
+      | _ => false
+    if p.path.isEmpty then none
+    else if g.in_union ge p && !dropped then g.needed ge k around else some around
 
 /-- The places something is moved out of, by variable, each with a number and the
 point. A move that is an error by itself leaves the value where it is. -/
@@ -83,7 +110,7 @@ abbrev MoveTable := Array (List (Nat × Nat × Place))
 
 def move_table (ge : Genv) (g : Graph) : MoveTable :=
   let moves := g.nodes.toList.zipIdx.flatMap fun (n, point) => n.acts.filterMap fun a => match a with
-    | .Move p => if (g.illegal_move ge p).isNone then some (point, p) else none
+    | .Move p => if (g.illegal_move ge p).isNone then some (point, g.moved ge p) else none
     | _ => none
   moves.zipIdx.foldl (fun table (m, i) => table.modify m.2.root ((i, m) :: ·)) (Array.replicate g.locals.size [])
 
@@ -100,12 +127,15 @@ def set_variable (table : MoveTable) (x : Nat) (s : Known) : Known :=
   { gone := s.gone.without (moves_where table x fun _ => true), unset := s.unset.without one
     written := s.written ||| one, present := s.present ||| one }
 
-def known_step (table : MoveTable) (i : Nat) (s : Known) (a : Act) : Known :=
+def known_step (ge : Genv) (g : Graph) (table : MoveTable) (i : Nat) (s : Known) (a : Act) : Known :=
   match a with
-  | .Move p => { s with
+  | .Move p =>
+    let p := g.moved ge p
+    { s with
       gone := s.gone.without (moves_where table p.root p.contains) ||| move_at table i p
       present := if p.path.isEmpty then s.present.without (Bits.one p.root) else s.present }
   | .Assign p =>
+    let p := g.filled ge p
     if p.path.isEmpty then set_variable table p.root s
     else { s with gone := s.gone.without (moves_where table p.root p.contains) }
   | .Given x => set_variable table x s
@@ -117,11 +147,11 @@ def known_step (table : MoveTable) (i : Nat) (s : Known) (a : Act) : Known :=
   | _ => s
 
 /-- What is known before every point that is reached. -/
-def known_states (g : Graph) (table : MoveTable) : Array (Option Known) :=
+def known_states (ge : Genv) (g : Graph) (table : MoveTable) : Array (Option Known) :=
   let first : Known := { unset := (1 <<< g.locals.size) - 1 }
   let start := g.entries.foldl (fun (a : Array (Option Known)) i => a.setIfInBounds i (some first))
     (Array.replicate g.nodes.size none)
-  flow Known.join (fun n s => (g.nodes.getD n default).acts.foldl (known_step table n) s) g.succs g.order
+  flow Known.join (fun n s => (g.nodes.getD n default).acts.foldl (known_step ge g table n) s) g.succs g.order
     (g.nodes.size + 1) start
 
 /-! ## Uses without a value -/
@@ -144,7 +174,7 @@ def missing_value (ge : Genv) (g : Graph) (table : MoveTable) (s : Known) (i pos
   let moves := moves_where table p.root fun q =>
     q.overlaps known && (q.path.length ≤ known.path.length || !around && known == p)
   let unset := fun (_ : Unit) => s.unset.has p.root &&
-    let first := ((known_states g.forward table).getD i none).getD {}
+    let first := ((known_states ge g.forward table).getD i none).getD {}
     first.gone &&& moves == 0 && first.unset.has p.root
   if s.gone &&& moves != 0 && !unset () then
     [⟨pos, "E0382", s!"use of moved value: {show_place ge g p}", .Moved (s.gone &&& moves) p.used⟩]
@@ -191,7 +221,10 @@ def move_faults_at (ge : Genv) (g : Graph) (table : MoveTable) (i : Nat) (n : No
       else if owner.body != n.body then [err n.pos "E0594" s!"cannot assign to {show_place ge g p}, as it is not declared as mutable"]
       else if s.written.has p.root then [err n.pos "E0384" s!"cannot assign twice to immutable variable {show_place ge g p}"]
       else []
-    else missing_value ge g table s i n.pos { p with path := p.path.dropLast } true ++
+    else (match g.needed ge p.path.length p with
+        | some q => missing_value ge g table s i n.pos q true
+        -- A union that never had a value does not get one by a field.
+        | none => if s.gone &&& moves_where table p.root (fun _ => true) == 0 then missing ⟨p.root, []⟩ else []) ++
       if writable_place ge g p || !set p then []
       -- A closure that borrows the place already fails to do that.
       else if owner.body != n.body && g.loans.any fun l => l.closure && l.kind == .Mut && l.place.contains p &&
@@ -244,6 +277,6 @@ def move_faults (ge : Genv) (g : Graph) (table : MoveTable) (states : Array (Opt
     | some s =>
       let n := g.nodes.getD i default
       (n.acts.foldl (fun (s, faults) a =>
-        (known_step table i s a, faults ++ move_faults_at ge g table i n s a)) (s, [])).2
+        (known_step ge g table i s a, faults ++ move_faults_at ge g table i n s a)) (s, [])).2
 
 end RustLight.Borrow

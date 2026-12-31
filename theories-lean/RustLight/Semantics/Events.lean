@@ -39,10 +39,13 @@ only unsafe code has, or a program that rustc rejects:
 * `ReadOnly`: a write to a constant or an immutable `static`;
 * `BadFree`: freed twice, or not a block of the heap;
 * `Invalid`: a value its type does not have;
+* `Align`: the address is not a multiple of the alignment of the type;
+* `Contract`: a function was called although what it asks for does not hold, like
+  `unreachable_unchecked`;
 * `Unknown`: the semantics has no meaning for it. -/
 inductive Fault
   | Unknown
-  | Dangling | Uninit | Bounds | NoStorage | Alias | ReadOnly | BadFree | Invalid
+  | Dangling | Uninit | Bounds | NoStorage | Alias | ReadOnly | BadFree | Invalid | Align | Contract
   deriving Repr, DecidableEq, Inhabited
 
 /-- `RL_Events.outcome`. A jump may name the loop or the block it is for by a
@@ -160,8 +163,8 @@ def eval_bop (op : Bop) : Val → Val → Outcome Val
   | a, b =>
     let same := match a, b with
       | .VPtr p, .VPtr q => some ({ p with tag := 0 } == { q with tag := 0 })
-      | .VAddr m, .VAddr n => some (m == n)
-      | .VPtr _, .VAddr _ | .VAddr _, .VPtr _ => some false
+      | .VAddr m k _, .VAddr n l _ => some (m == n && k == l)
+      | .VPtr _, .VAddr .. | .VAddr .., .VPtr _ => some false
       | _, _ => none
     match op, same with
     | .OpEq, some r => .ResVal (.VBool r)
@@ -185,14 +188,13 @@ def eval_cast (t : IntTy) : Val → Outcome Val
   | .VBool b => .ResVal (.VInt t (if b then 1 else 0))
   | _ => .ResStuck
 
-/-- `RL_Events.literal_val`. An integer literal out of the range of its type is
-stuck (the checker rejects it); in Isabelle it panics. -/
+/-- `RL_Events.literal_val`, but not for strings, which are references. An integer literal out of
+the range of its type is stuck (the checker rejects it); in Isabelle it panics. -/
 def literal_val : Ty → Lit → Outcome Val
   | .TyInt t, .LInt n _ => if in_range t n then .ResVal (.VInt t n) else .ResStuck .Invalid
   | .TyInt .U8, .LByte b => .ResVal (.VInt .U8 b.toNat)
   | .TyBool, .LBool b => .ResVal (.VBool b)
   | .TyUnit, .LUnit => .ResVal .VUnit
-  | _, .LStr bs | _, .LByteStr bs => .ResVal (.VStr bs)
   | _, _ => .ResStuck
 
 end RustLight

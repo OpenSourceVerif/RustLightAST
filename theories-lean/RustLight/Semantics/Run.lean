@@ -1,5 +1,6 @@
 import RustLight.Frontend.Parser
 import RustLight.Semantics.Execute
+import RustLight.Semantics.Lengths
 import RustLight.Borrow.Check
 
 /-!
@@ -13,7 +14,7 @@ namespace RustLight
 /-! ## Crates -/
 
 /-- A crate from its files, each with the path of its module (`[]`: the root). -/
-def load_crate (files : List (List Bytes × Bytes)) : Option Genv := (parse_crate files).map build_genv
+def load_crate (files : List (List Bytes × Bytes)) : Option Genv := (parse_crate files).map (with_sizes ∘ build_genv)
 
 /-- A crate that consists of one file. -/
 def load_source (text : Bytes) : Option Genv := load_crate [([], text)]
@@ -34,9 +35,15 @@ inductive Execution
   | Stuck (why : Fault)
   deriving Repr, Inhabited
 
+/-- The memory at the start of a run. `aliasing`: the aliasing rules are checked. -/
+def Program.memory (prog : Program) (aliasing : Bool := true) : Mem :=
+  let ge := prog.ge
+  { aliasing, ge, packed := ge.adt_table.any fun (p, _) => (repr_of ge p).packed.isSome
+    voids := ge.adt_table.any (fun (_, i) => i matches .IEnum _ _ _ _ _ []) || ge.ctor_table.any fun (_, _, fs) => any_never_in (field_types fs) }
+
 /-- Run the function `key`, which has no parameters. -/
-def run (fuel : Nat) (prog : Program) (key : FnKey) (m : Mem := {}) : Execution :=
-  match call_function fuel prog key [] m with
+def run (fuel : Nat) (prog : Program) (key : FnKey) (aliasing : Bool := true) : Execution :=
+  match call_function fuel prog key [] (prog.memory aliasing) with
   | (.ResVal v, m) => match discard (dropper fuel prog) v m with
     | (.ResVal (), m) => .Finished v (memory_clean m)
     | (.ResPanic r, _) => .Panicked r
@@ -124,6 +131,8 @@ def show_fault : Fault → String
   | .ReadOnly => "ub readonly"
   | .BadFree => "ub free"
   | .Invalid => "ub invalid"
+  | .Align => "ub align"
+  | .Contract => "ub other"
 
 def show_execution (name : SymId → String) : Execution → String
   | .Finished v clean => if clean then show_val name v else s!"{show_val name v}, leaks"

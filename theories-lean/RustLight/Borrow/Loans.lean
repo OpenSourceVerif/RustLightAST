@@ -19,7 +19,7 @@ def used_variables (g : Graph) (known : Known) (n : Node) : Bits × Bits × Bits
   n.acts.foldl (fun (uses, drops, defs) a =>
     let use := fun (p : Place) => (uses ||| Bits.one p.root, drops, defs)
     match a with
-    | .Read p | .Move p | .Look p | .Check p | .Mention p => use p
+    | .Read p | .Move p | .Look p | .Check p | .Mention p _ => use p
     | .Borrow l => use (g.loans.getD l default).place
     | .Assign p => if p.path.isEmpty then (uses, drops, defs ||| Bits.one p.root) else use p
     | .Replace p => if p.path.isEmpty then
@@ -225,7 +225,7 @@ def loan_faults_at (ge : Genv) (g : Graph) (sol : Solution) (known : Known) (k :
     else against l (.Activated i k) (inForce.filter fun (old, o) => o != i && o != j && old.touches ge l.place .Deep)
   | .Drop x => if known.present.has x then ends (hits ⟨x, []⟩ .Dropping fun _ => true) else []
   | .Dead x => ends (hits ⟨x, []⟩ .Shallow fun _ => true)
-  | .Check _ | .Mention _ | .Given _ => []
+  | .Check _ | .Mention _ _ | .Given _ => []
 
 def loan_faults (ge : Genv) (g : Graph) (known : Array (Option Known)) (sol : Solution) : List Fault :=
   let force := loans_in_force g sol

@@ -35,7 +35,7 @@ def read_operator (s : String) : Option (Bop × Nat) :=
 def block_expression : Expr → Bool
   | .mk k _ => match k with
     | .EBlock _ | .EIf _ _ _ | .EIfLet _ _ _ _ | .EIfLetChain _ _ _ | .EMatch _ _ | .ELoop _
-    | .EWhile _ _ | .EUnsafe _ | .EFor _ _ _ | .ELabeled _ _ => true
+    | .EWhile _ _ | .EUnsafe _ | .EConst _ | .EFor _ _ _ | .ELabeled _ _ => true
     | _ => false
 
 /-- A range binds as an assignment does (Lean only). -/

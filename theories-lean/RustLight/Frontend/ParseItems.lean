@@ -1,10 +1,14 @@
-import RustLight.Frontend.ParseExpr
+import RustLight.Frontend.ParseTypes
 
 /-!
 # Items
 
-`theories/frontend/Parse_Items.thy`. Lean only: statics, `const` and `unsafe`
+`theories/frontend/Parse_Items.thy`. Lean only: statics, unions, discriminants, `const` and `unsafe`
 functions, `unsafe` traits and implementations, methods with a default body.
+
+An item can stand in a block, and has expressions and blocks in it. So the readers here
+get those of `Frontend/ParseExpr.lean` as parameters: `expr` reads an expression, and
+`block` the tokens between the braces of a block.
 -/
 
 namespace RustLight
@@ -16,11 +20,15 @@ def read_vis : Reader Vis := fun ts =>
     | rest => some (.Pub, rest)
   else some (.Priv, ts)
 
+def take_block : List Lexeme → Option (List Lexeme × List Lexeme)
+  | Group Curly body :: rest => some (body, rest)
+  | _ => none
+
 /-! ## Attributes -/
 
 def read_derive : List Lexeme → Option Derive
   | [Atom NameTok s] => [("Clone", Derive.DClone), ("Copy", .DCopy), ("PartialEq", .DPartialEq),
-      ("Eq", .DEq), ("Debug", .DDebug)].lookup s
+      ("Eq", .DEq), ("PartialOrd", .DPartialOrd), ("Ord", .DOrd), ("Hash", .DHash), ("Default", .DDefault), ("Debug", .DDebug)].lookup s
   | _ => none
 
 def read_lint_path : List Lexeme → Option (List String)
@@ -38,14 +46,23 @@ def read_lint_settings (tokens : List Lexeme) : Option LintSettings :=
     | _ => none
   | _ => (paths args).map (⟨·, none⟩)
 
+/-- One of the hints in `#[repr(..)]`. -/
+def read_repr : List Lexeme → Option ReprHint
+  | [Atom NameTok n] => ([("Rust", ReprHint.ReprRust), ("C", .ReprC), ("transparent", .ReprTransparent),
+      ("packed", .ReprPacked 1)].lookup n).orElse fun _ => (int_types.lookup n).map .ReprInt
+  | [Atom NameTok n, Group Round [size]] => match n, read_lit size with
+    | "packed", some (.LInt k none) => some (.ReprPacked k.toNat)
+    | "align", some (.LInt k none) => some (.ReprAlign k.toNat)
+    | _, _ => none
+  | _ => none
+
 def read_attr : List Lexeme → Option Attr
   | [Atom NameTok "inline"] => some .Inline
+  | [Atom NameTok "no_mangle"] => some (.NoMangle false)
+  | [Atom NameTok "unsafe", Group Round [Atom NameTok "no_mangle"]] => some (.NoMangle true)
   | [Atom NameTok "derive", Group Round args] => ((ty_csv args).mapM read_derive).map .Derive
   | [Atom NameTok "allow", Group Round args] => (read_lint_settings args).map .Allow
-  | [Atom NameTok "repr", Group Round args] => ((ty_csv args).mapM fun (a : List Lexeme) => match a with
-      | [Atom NameTok n] =>
-        if ["C", "transparent"].contains n || (int_types.lookup n).isSome then some n else none
-      | _ => none).map .Repr
+  | [Atom NameTok "repr", Group Round args] => ((ty_csv args).mapM read_repr).map .Repr
   | _ => none
 
 def read_attrs : Nat → Reader (List Attr)
@@ -59,6 +76,12 @@ def read_attrs : Nat → Reader (List Attr)
 def is_allow : Attr → Bool
   | .Allow _ => true
   | _ => false
+
+/-- `#[inline]` is only for functions, `#[derive(..)]` for types. -/
+def attr_fits (word : String) : Attr → Bool
+  | .Inline => word == "fn"
+  | .Derive _ => ["struct", "enum", "union"].contains word
+  | _ => true
 
 /-- `#![allow(..)]` at the head of a module. -/
 def read_module_lints : Reader (List LintSettings)
@@ -109,9 +132,15 @@ def read_fields (fuel : Nat) (tab : Symtab) : Reader Fields
   | Group Curly xs :: ts => ((ty_csv xs).mapM (named_field fuel tab)).map fun fs => (.FNamed fs, ts)
   | ts => some (.FUnit, ts)
 
-def read_variant (fuel : Nat) (tab : Symtab) (ts : List Lexeme) : Option (SymId × Fields) := do
+/-- A variant with the comma after it, and its discriminant if it is written. -/
+def read_variant (expr : Reader Expr) (fuel : Nat) (tab : Symtab) : Reader ((SymId × Fields) × Option (SymId × Expr)) := fun ts => do
   let (n, rest) ← take_name tab ts
-  (whole (read_fields fuel tab) rest).map (n, ·)
+  let (fs, rest) ← read_fields fuel tab rest
+  let (value, rest) ← match after_token (ty_sym "=") rest with
+    | some rhs => (expr rhs).map fun (e, r) => (some (n, e), r)
+    | none => some (none, rest)
+  let rest ← if rest.isEmpty then some [] else after_token (ty_sym ",") rest
+  some (((n, fs), value), rest)
 
 def struct_tail (fuel : Nat) (tab : Symtab) : Reader (List Wpred × Fields) := fun ts =>
   let semicolon := after_token (ty_sym ";")
@@ -127,31 +156,60 @@ def struct_tail (fuel : Nat) (tab : Symtab) : Reader (List Wpred × Fields) := f
       ((ty_csv body).mapM (named_field fuel tab)).map fun fs => ((ws, .FNamed fs), rest)
     | _ => (semicolon after).map fun rest => ((ws, .FUnit), rest)
 
-def read_fn_decl (fuel : Nat) (tab : Symtab) (attrs : List Attr) (v : Vis) : Reader FnDecl := fun ts => do
+abbrev BlockReader := List Lexeme → Option Blk
+
+def read_fn_decl (block : BlockReader) (fuel : Nat) (tab : Symtab) (attrs : List Attr) (v : Vis) : Reader FnDecl := fun ts => do
   let (sig, tail) ← read_signature fuel tab ts
   let (body, rest) ← take_block tail
-  (read_rust_block (expression_fuel body) tab body).map fun b => (.mk attrs v sig b, rest)
+  (block body).map fun b => (.mk attrs v sig b, rest)
 
-def read_method (fuel : Nat) (tab : Symtab) : Reader FnDecl := fun ts => do
+def read_method (block : BlockReader) (fuel : Nat) (tab : Symtab) : Reader FnDecl := fun ts => do
   let (attrs, rest) ← read_attrs fuel ts
   let (v, tail) ← read_vis rest
-  read_fn_decl fuel tab attrs v tail
+  read_fn_decl block fuel tab attrs v tail
+
+/-- An associated constant `const n: t = e;`, or `const n: t;`. -/
+def read_assoc_const (expr : Reader Expr) (fuel : Nat) (tab : Symtab) (attrs : List Attr) (v : Vis) :
+    Reader (FnSig × Option FnDecl) := fun ts => do
+  let (n, r) ← take_name tab (← after_token (token_name "const") ts)
+  let (t, r) ← read_type fuel tab (← after_token (ty_sym ":") r)
+  let sig : FnSig := { name := n, gparams := [], args := [], ret := some t, preds := [], is_value := true }
+  match after_token (ty_sym ";") r with
+  | some r => some ((sig, none), r)
+  | none => do
+    let (e, r) ← expr (← after_token (ty_sym "=") r)
+    (after_token (ty_sym ";") r).map ((sig, some (.mk attrs v sig (.mk [] (some e)))), ·)
+
+/-- What begins an associated constant, after the attributes and `pub`. -/
+def begins_const (ts : List Lexeme) : Bool := ty_starts (token_name "const") ts && (read_fn_word ts).isNone
 
 /-- A method of a trait: a signature, and the function if it has a body. -/
-def read_trait_method (fuel : Nat) (tab : Symtab) : Reader (FnSig × Option FnDecl) := fun ts => do
+def read_trait_method (expr : Reader Expr) (block : BlockReader) (fuel : Nat) (tab : Symtab) :
+    Reader (FnSig × Option FnDecl) := fun ts => do
+  let (attrs, ts) ← read_attrs fuel ts
+  if begins_const ts then
+    guard (attrs.all is_allow)
+    return ← read_assoc_const expr fuel tab attrs .Priv ts
   let (sig, tail) ← read_signature fuel tab ts
   match after_token (ty_sym ";") tail with
   | some rest => some ((sig, none), rest)
-  | none => (read_fn_decl fuel tab [] .Priv ts).map fun (f, rest) => ((sig, some f), rest)
+  | none => (read_fn_decl block fuel tab attrs .Priv ts).map fun (f, rest) => ((sig, some f), rest)
 
-/-- What is in an implementation: a method, or `type n = t;`. -/
-def read_impl_item (fuel : Nat) (tab : Symtab) : Reader (FnDecl ⊕ Wpred) := fun ts =>
-  match ts with
+/-- What is in an implementation: a method, a constant, or `type n = t;`. -/
+def read_impl_item (expr : Reader Expr) (block : BlockReader) (fuel : Nat) (tab : Symtab) : Reader (FnDecl ⊕ Wpred) := fun ts =>
+  let after_lints := (read_attrs fuel ts).filter (·.1.all is_allow)
+  match (after_lints.map (·.2)).getD ts with
   | Atom NameTok "type" :: rest => do
     let (n, r) ← take_name tab rest
     let (t, r) ← read_type fuel tab (← after_token (ty_sym "=") r)
     (after_token (ty_sym ";") r).map (.inr (assoc_type n t), ·)
-  | _ => (read_method fuel tab ts).map fun (f, r) => (.inl f, r)
+  | ts' => match after_lints.map (·.1), read_vis ts' with
+    | some attrs, some (v, tail) =>
+      if begins_const tail then do
+        let ((_, some f), r) ← read_assoc_const expr fuel tab attrs v tail | none
+        some (.inl f, r)
+      else (read_method block fuel tab ts).map fun (f, r) => (.inl f, r)
+    | _, _ => (read_method block fuel tab ts).map fun (f, r) => (.inl f, r)
 
 def read_many {α} : Nat → Reader α → List Lexeme → Option (List α)
   | 0, _, ts => if ts.isEmpty then some [] else none
@@ -175,7 +233,7 @@ def read_impl_head (fuel : Nat) (tab : Symtab) : Reader (Option TraitId × Ty) :
 
 /-! ## Items -/
 
-def read_item : Nat → Symtab → Reader Item
+def read_item_with (expr : Reader Expr) (block : BlockReader) : Nat → Symtab → Reader Item
   | 0, _, _ => none
   | fuel + 1, tab, ts => do
     let (attrs, rest) ← read_attrs (fuel + 1) ts
@@ -185,31 +243,42 @@ def read_item : Nat → Symtab → Reader Item
         if word == "impl" || word == "trait" then (attrs ++ [.Unsafe], Atom NameTok word :: more) else (attrs, tail)
       | _ => (attrs, tail)
     let Atom NameTok tag :: tokens := tail | none
+    guard (attrs.all (attr_fits (if (read_fn_word tail).isSome then "fn" else tag)))
     let ty := read_type fuel tab
     let name := take_name tab
     let generic := read_generics fuel tab
     let predicates := read_where fuel tab
     let semicolon := after_token (ty_sym ";")
-    if (read_fn_word tail).isSome then (read_fn_decl fuel tab attrs v tail).map fun (f, r) => (.IFn f, r)
+    if (read_fn_word tail).isSome then (read_fn_decl block fuel tab attrs v tail).map fun (f, r) => (.IFn f, r)
     else if tag == "struct" then do
       let (n, r) ← name tokens
       let ((gs, bs), r) ← generic r
       let ((ws, fs), more) ← struct_tail fuel tab r
       some (.IStruct attrs v n gs (bs ++ ws) fs, more)
+    -- `union` is only a word of its own before a name.
+    else if tag == "union" then do
+      let (n, r) ← name tokens
+      let ((gs, bs), r) ← generic r
+      let ((ws, fs), more) ← struct_tail fuel tab r
+      match fs with
+      | .FNamed _ => some (.IUnion attrs v n gs (bs ++ ws) fs, more)
+      | _ => none
     else if tag == "enum" then do
       let (n, r) ← name tokens
       let ((gs, bs), r) ← generic r
       let (ws, r) ← predicates r
       let (body, more) ← take_block r
-      let variants ← (ty_csv body).mapM (read_variant fuel tab)
-      some (.IEnum attrs v n gs (bs ++ ws) variants, more)
+      let variants ← read_many (body.length + 1) (read_variant expr fuel tab) body
+      let item := Item.IEnum attrs v n gs (bs ++ ws) (variants.map (·.1))
+      let values := variants.filterMap (·.2)
+      some (if values.isEmpty then item else .IDiscriminants values item, more)
     else if tag == "use" && attrs.all is_allow then do
       let (tree, r) ← read_use_tree fuel tab tokens
       (semicolon r).map (attributed_item attrs (.IUse v tree), ·)
     else if tag == "mod" && attrs.all is_allow then do
       let (n, r) ← name tokens
       match r with
-      | Group Curly body :: more => (read_module_items fuel (read_item fuel tab) body).map fun xs =>
+      | Group Curly body :: more => (read_module_items fuel (read_item_with expr block fuel tab) body).map fun xs =>
           (attributed_item attrs (.IMod v n (some xs)), more)
       | _ => (semicolon r).map (attributed_item attrs (.IMod v n none), ·)
     else if tag == "impl" && v == .Priv then do
@@ -217,7 +286,7 @@ def read_item : Nat → Symtab → Reader Item
       let ((tr, t), r) ← read_impl_head fuel tab r
       let (ws, r) ← predicates r
       let (body, more) ← take_block r
-      let fns ← read_many fuel (read_impl_item fuel tab) body
+      let fns ← read_many fuel (read_impl_item expr block fuel tab) body
       let types := fns.filterMap (·.getRight?)
       guard (types.isEmpty || tr.isSome)
       some (.IImpl attrs gs tr t (bs ++ ws ++ types) (fns.filterMap (·.getLeft?)), more)
@@ -231,7 +300,7 @@ def read_item : Nat → Symtab → Reader Item
         else some ([], r)
       let (ws, r) ← predicates r
       let (body, more) ← take_block r
-      let methods ← read_many fuel (read_trait_method fuel tab) body
+      let methods ← read_many fuel (read_trait_method expr block fuel tab) body
       some (.ITrait attrs v tr gs bounds (ps ++ ws) (methods.map (·.1)) (methods.filterMap (·.2)), more)
     else if tag == "type" && attrs.all is_allow then do
       let (n, r) ← name tokens
@@ -245,7 +314,7 @@ def read_item : Nat → Symtab → Reader Item
       let ts ← after_token (ty_sym ":") r
       let (t, r) ← ty ts
       let rhs ← after_token (ty_sym "=") r
-      let (e, r) ← read_expr (expression_fuel rhs) tab true 0 rhs
+      let (e, r) ← expr rhs
       (semicolon r).map (attributed_item attrs (.IConst v n t e), ·)
     else if tag == "static" then do
       let (m, r) := take_mut tokens
@@ -253,7 +322,7 @@ def read_item : Nat → Symtab → Reader Item
       let ts ← after_token (ty_sym ":") r
       let (t, r) ← ty ts
       let rhs ← after_token (ty_sym "=") r
-      let (e, r) ← read_expr (expression_fuel rhs) tab true 0 rhs
+      let (e, r) ← expr rhs
       (semicolon r).map (.IStatic attrs v m n t e, ·)
     else none
 

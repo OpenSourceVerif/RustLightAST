@@ -1,4 +1,4 @@
-import RustLight.Elab.Env
+import RustLight.Elab.Constants
 import RustLight.Surface.Mono
 
 /-!
@@ -43,8 +43,6 @@ abbrev Scope := List (SymId × Nat)
 def distinct {α} [BEq α] : List α → Bool
   | [] => true
   | x :: xs => !xs.contains x && distinct xs
-
-def show_path (ge : Genv) (p : PathId) : String := "::".intercalate (path_names ge.symbols p)
 
 def value_paths (ge : Genv) : PathTable Unit :=
   (ge.fn_table.map (·.1) ++ ge.ctor_table.filterMap (fun (p, _, fs) => match fs with
@@ -92,8 +90,7 @@ def local_symbol : Name → Option SymId
 def resolve_ident (ge : Genv) (m : PathId) (env : Scope) (x : Name) : Fresh Name :=
   let get := fun s => match env.lookup s with
     | some y => some (Name.Local s y)
-    | none => (((local_fn_path ge s).orElse fun _ => function_item ge s).orElse fun _ =>
-        find_item ge (value_paths ge) m [s]).map (Name.Global s)
+    | none => ((local_fn_path ge s).orElse fun _ => find_item ge (value_paths ge) m [s]).map (Name.Global s)
   match x with
   | .Raw s | .Local s _ | .Global s _ =>
     lift_f (get s) s!"E0425: cannot find value `{symbol_name ge.symbols s}` in this scope"
@@ -142,7 +139,7 @@ def bound_ident (env : Scope) (x : Name) : Fresh Name :=
 def can_bind_name (ge : Genv) (m : PathId) (x : Name) : Bool :=
   match local_symbol x with
   | none => false
-  | some n => (function_item ge n).isNone && match lookup_path_hits ge (value_paths ge) m [n] with
+  | some n => match lookup_path_hits ge (value_paths ge) m [n] with
     | [] => true
     | [p] => !has_key ge.const_table p && !has_key ge.ctor_table p && !has_key ge.static_table p
     | _ => false
@@ -168,6 +165,9 @@ def bind_pat : Nat → Genv → PathId → Scope → Pat → Fresh Pat
     | .PVar u x => do
       name_ok x
       return .PVar u (← bound_ident env x)
+    | .PByRef u x => do
+      name_ok x
+      return .PByRef u (← bound_ident env x)
     | .PAt u x q => do
       name_ok x
       return .PAt u (← bound_ident env x) (← sub q)
@@ -183,9 +183,13 @@ def bind_pat : Nat → Genv → PathId → Scope → Pat → Fresh Pat
       return .PCtor target none
     | .PStruct path fs rest => do
       let (target, shape) ← ctor path
+      let union := target.resolved_path.any (is_union ge)
+      if union then
+        require_f (!rest) "`..` cannot be used in union patterns"
+        require_f (fs.length == 1) "union patterns should have exactly one field"
       require_f (match shape with
         | .FNamed members => distinct (fs.map (·.1)) && (fs.map (·.1)).all ((members.map (·.2.1)).contains ·) &&
-            (rest || members.length == fs.length)
+            (rest || union || members.length == fs.length)
         | _ => false) (match shape with
           | .FNamed members => if (fs.map (·.1)).all ((members.map (·.2.1)).contains ·)
               then "E0027: the pattern does not mention all fields" else "E0026: the struct has no such field"
@@ -197,6 +201,8 @@ def bind_pat : Nat → Genv → PathId → Scope → Pat → Fresh Pat
         | [] => false
         | bs :: bss => distinct bs && bss.all fun xs => distinct xs && same_set xs bs)
         "E0408: the alternatives of a pattern bind different variables"
+      require_f (qs.all fun q => same_set (ref_bindings q) (ref_bindings (qs.headD .PWild)))
+        "E0409: a variable is bound in different ways in the alternatives of a pattern"
       return .POr qs
     | .PSlice before rest after => do
       if let some (some x, _) := rest then name_ok x
@@ -286,9 +292,9 @@ def path_call (ge : Genv) (m p : PathId) (ts : List Ty) (es : List Expr) : Fresh
 /-- A call of `p::<ts>::n`. -/
 def assoc_call (ge : Genv) (m : PathId) (p : PathId) (ts : List Ty) (n : SymId) (es : List Expr) : Fresh EKind :=
   let path := p ++ [n]
-  match find_item ge ge.ctor_table m path with
+  match if p.isEmpty then none else find_item ge ge.ctor_table m path with
   | some q => return .ECall (.mk (.EPath ⟨path, some q⟩ ts) none) [] es
-  | none => match library_function_at ge m path with
+  | none => match if p.isEmpty then none else library_function_at ge m path with
     | some g => library_call g path ts es
     | none => return .ECall (.mk (.EAssocPath (source_path p) ts n) none) [] es
 
@@ -297,15 +303,6 @@ def phantom_value (ge : Genv) (m p : PathId) (ts : List Ty) : Option EKind :=
   if ge.late_types && (find_item ge (value_paths ge) m p).isNone &&
       (std_item ge m p == some (container_names .CPhantom) || standard_container ge m p .CPhantom)
   then some (.ECast (.mk (.ELit .LUnit) none) (.TyPhantom (ts.headD .TyInfer))) else none
-
-/-- `Layout::array::<T>(n).unwrap()`, which is one function here. -/
-def layout_of_array (ge : Genv) (m : PathId) (e : Expr) (n : SymId) : Option (List Ty × Expr) :=
-  match e with
-  | .mk (.ECall (.mk (.EPath p ts) _) _ [x]) _ =>
-    if symbol_name ge.symbols n == "unwrap" &&
-        (library_function_at ge m p.written_path).any (·.call == .Call .LayoutArray)
-    then some (ts, x) else none
-  | _ => none
 
 /-! ## Forms that are replaced
 
@@ -431,25 +428,66 @@ def field_binds_mutably (x : Name) : List (SymId × Pat) → Bool
 
 end
 
+def is_static (ge : Genv) (p : PathRef) : Bool := p.resolved_path.any (has_key ge.static_table)
+
+/-- The expression stands for a place in memory, not for a value. -/
+def place_expr (ge : Genv) (e : Expr) : Bool :=
+  match e.kind with
+  | .EVar (.Global _ _) => false
+  | .EVar _ | .EField _ _ | .EIndex _ _ | .EUnOp .OpDeref _ => true
+  | .EPath p _ => is_static ge p
+  | _ => false
+
 /-- `let p: t = e else { els };` with the variables `x, ..` of `p`:
 
-    let (x, ..) = match e { p => (x, ..), _ => { els } };
+    let (x, ..) = 'l: { match e { p => break 'l (x, ..), _ => {} } let _: ! = els; };
 
-`inner` is `p` with other variables. With a type, `e` is `{ let y: t = e; y }`. -/
-def let_else (ge : Genv) (p inner : Pat) (t : Option Ty) (e : Expr) (els : Blk) : Fresh Stmt := do
-  let e ← match t with
-    | none => pure e
-    | some t => do
-      let y ← hidden_name ge
-      pure (bare (.EBlock (.mk [.SLet (.PVar .Shared y) (some t) (some e)] (some (bare (.EVar y))))))
+What `e` leaves behind is dropped before `els` runs. `inner` is `p` with other
+variables, and `l` is no label of a program. With a type, `e` is `{ let y: t = e; y }`.
+
+A value lives as long as the variables if `p` has a `ref`, or if `e` borrows the
+result of a call:
+
+    let y = e;
+    let (x, ..) = 'l: { match y { p => break 'l (x, ..), _ => {} } { let _z = y; } let _: ! = els; }; -/
+def let_else (ge : Genv) (p inner : Pat) (t : Option Ty) (e : Expr) (els : Blk) : Fresh (List Stmt) := do
+  let y ← hidden_name ge
+  let var := bare (.EVar y)
+  let borrowed := fun m (a : Expr) u =>
+    if a.kind matches .ECall _ _ _ | .EMethod _ _ _ _ _ then some (a, u, bare (.EBorrow m var)) else none
+  let kept := match e.kind, t with
+    | .EBorrow m a, none => borrowed m a none
+    | .EBorrow m a, some (.TyRef _ _ u) => borrowed m a (some u)
+    | _, _ => none
+  let kept := if (ref_bindings p).isEmpty || place_expr ge e then kept else some (e, t, var)
+  let z ← hidden_name ge
+  let (before, e, after) ← match kept, t with
+    | some (a, u, e), _ => do
+      let drop := bare (.EBlock (.mk [.SLet (.PVar .Shared z) none (some var)] none))
+      pure ([Stmt.SLet (.PVar .Mut y) u (some a)], e, [Stmt.SExpr drop true])
+    | none, none => pure ([], e, [])
+    | none, some t =>
+      pure ([], bare (.EBlock (.mk [.SLet (.PVar .Shared y) (some t) (some e)] (some var))), [])
   let outer := (pat_bindings p).map fun x => Pat.PVar (if binds_mutably x p then .Mut else .Shared) x
   let values := (pat_bindings inner).map fun x => bare (.EVar x)
-  let arms := fun v => [Arm.mk inner none v, .mk .PWild none (bare (.EBlock els))]
-  return match outer, values with
-    | [x], [v] => .SLet x none (some (bare (.EMatch e (arms v))))
-    | xs, vs => .SLet (if xs.isEmpty then .PWild else .PTuple xs) none (some (bare (.EMatch e (arms (bare (.ETuple vs))))))
+  let (x, v) := match outer, values with
+    | [x], [v] => (x, v)
+    | xs, vs => (if xs.isEmpty then .PWild else .PTuple xs, bare (.ETuple vs))
+  let l := (symbol ge.symbols "").getD 0
+  let test := bare (.EMatch e [.mk inner none (bare (.EBreak (some l) (some v))), .mk .PWild none (bare (.ETuple []))])
+  return before ++ [.SLet x none (some (bare (.ELabeled l (bare (.EBlock
+    (.mk (.SExpr test true :: after ++ [.SLet (.PVar .Shared z) (some .TyNever) (some (bare (.EBlock els)))]) none))))))]
 
 /-! ## Expressions and blocks -/
+
+/-- `enter_block` with the variables that the names of the block do not hide. -/
+def enter_scope (ge : Genv) (m : PathId) (env : Scope) (b : Blk) : Fresh (Genv × PathId × Scope) := do
+  let (ge, inner) := enter_block ge m b
+  if inner == m then return (ge, m, env)
+  let types := names_of_types ge inner
+  let values := ((value_paths ge).map (·.1)).filter (·.dropLast == inner)
+  require_f (distinct types && distinct values) "E0428: two items of a block have the same name"
+  return (ge, inner, env.filter fun (s, _) => home ge inner [s] != inner)
 
 def resolve_decl_with (visit : Genv → PathId → Scope → Blk → Fresh Blk) (ge : Genv) (m : PathId) (f : FnDecl) :
     Fresh FnDecl := do
@@ -458,8 +496,13 @@ def resolve_decl_with (visit : Genv → PathId → Scope → Blk → Fresh Blk) 
   let scope := args.flatMap fun (p, _) => bindings p
   require_f (distinct (scope.map (·.1))) "E0415: two parameters have the same name"
   let out ← opt_f (resolved_ty ge m) sig.ret
-  let ge := enter_function ge m f
-  let body ← visit (enter_block ge m f.body) m scope f.body
+  -- Without their values, which `check_instance` knows, the parameters are only names.
+  let names := f.sig.gparams.filterMap fun g => match g with
+    | .GPConst n => some (n, 0)
+    | _ => none
+  let ge := { ge with const_params := ge.const_params ++ names }
+  let (ge, m, scope) ← enter_scope ge m scope f.body
+  let body ← visit ge m scope f.body
   return .mk f.attrs f.vis { sig with args := args, ret := out } body
 
 /-- The clauses of a let chain, each in the scope of those before it. -/
@@ -484,7 +527,6 @@ def resolve_for (visit : Expr → Fresh Expr) (ge : Genv) (m : PathId) (label : 
     let hi ← visit hi
     let q ← resolve_pattern ge m p
     for_range ge label q lo hi k (← body q)
-  | .ERange _ _ _ => throw "`for` over a range without a start or an end is not supported"
   | _ => do
     require_f ge.late_types "`for` is not in the monomorphic fragment"
     let x ← visit e
@@ -498,7 +540,9 @@ def resolve_expr (fuel : Nat) (ge : Genv) (m : PathId) (env : Scope) (e : Expr) 
   | 0 => throw "fuel"
   | k + 1 => do
     let sub := fun e => resolve_expr k ge m env e
-    let block := fun env b => resolve_block k (enter_block ge m b) m env b
+    let block := fun env b => do
+      let (ge, m, env) ← enter_scope ge m env b
+      resolve_block k ge m env b
     let typ := resolved_ty ge m
     let ctor := resolve_ref ge ge.ctor_table m
     let struct := fun (p : PathRef) => match find_struct ge m p.written_path with
@@ -509,14 +553,24 @@ def resolve_expr (fuel : Nat) (ge : Genv) (m : PathId) (env : Scope) (e : Expr) 
       | [s] => local_fn_path ge s
       | _ => none
     let local_name := fun s => (env.lookup s).isSome || (local_fn_path ge s).isSome
+    -- An element that is a constant need not be `Copy`.
+    let repeated := fun (e : Expr) (n : Nat) => do
+      let x ← sub e
+      let constant : Bool := match e.kind, x.kind with
+        | _, .EPath ⟨_, some q⟩ _ | _, .EVar (.Global _ q) =>
+          (ge.const_table.lookup q).any fun (t, _) => !(t matches .TyInt _ | .TyBool | .TyChar)
+        | _, _ => false
+      return .ERepeat (if constant then .mk (.EConst (.mk [] (some x))) none else x) n
     let node : EKind ← match e.kind with
       | .ELit l => pure (.ELit l)
       | .EVar x =>
         let phantom := (local_symbol x).bind fun s =>
           if (env.lookup s).isSome || (local_fn_path ge s).isSome then none else phantom_value ge m [s] []
-        match phantom with
-        | some k => pure k
-        | none => do pure (.EVar (← resolve_ident ge m env x))
+        let parameter := (local_symbol x).bind fun s => if local_name s then none else ge.const_params.lookup s
+        match phantom, parameter with
+        | some k, _ => pure k
+        | none, some n => pure (.ELit (.LInt n (some .Usize)))
+        | none, none => do pure (.EVar (← resolve_ident ge m env x))
       | .EPath p ts =>
         if !ge.late_types then do pure (.EPath (← value p) ts)
         else if let some k := phantom_value ge m p.written_path ts then pure k
@@ -524,6 +578,7 @@ def resolve_expr (fuel : Nat) (ge : Genv) (m : PathId) (env : Scope) (e : Expr) 
         else match ← path_call ge m p.written_path ts [] with
           | .ECall (.mk (.EAssocPath q us n) _) [] _ => pure (.EAssocPath q us n)
           | .ECall (.mk k _) [] _ => pure k
+          | .ETraitCall tr t n ts _ => pure (.ETraitPath tr t n ts)
           | _ => throw s!"`{show_path ge p.written_path}` is not supported as a value"
       | .EAssocPath p ts n =>
         if !ge.late_types then do pure (.EPath (← value (source_path (p.written_path ++ [n]))) ts)
@@ -537,6 +592,8 @@ def resolve_expr (fuel : Nat) (ge : Genv) (m : PathId) (env : Scope) (e : Expr) 
       | .ETraitCall tr t n ts es => do
         let path ← lift_f (find_item ge ge.trait_table m tr) s!"E0405: cannot find trait `{show_path ge tr}`"
         pure (.ETraitCall path t n ts (← es.mapM sub))
+      | .ETraitPath tr t n ts => do
+        pure (.ETraitPath (← lift_f (find_item ge ge.trait_table m tr) s!"E0405: cannot find trait `{show_path ge tr}`") t n ts)
       | .EClosure mv args ret e => do
         let params ← args.mapM fun (p, t) => return (← resolve_pattern ge m p, t)
         let bs := params.flatMap fun (p, _) => bindings p
@@ -569,9 +626,7 @@ def resolve_expr (fuel : Nat) (ge : Genv) (m : PathId) (env : Scope) (e : Expr) 
           if !ge.late_types then do pure (.ECall (← sub f) ts (← es.mapM sub))
           else do assoc_call ge m p.written_path us n (← es.mapM sub)
         | _ => do pure (.ECall (← sub f) ts (← es.mapM sub))
-      | .EMethod e n ts es _ => match if ge.late_types then layout_of_array ge m e n else none with
-        | some (us, x) => do pure (.EBuiltin .LayoutArray us [← sub x])
-        | none => do pure (.EMethod (← sub e) n ts (← es.mapM sub) none)
+      | .EMethod e n ts es _ => do pure (.EMethod (← sub e) n ts (← es.mapM sub) none)
       | .EIdentity p ts e => do
         require_f (standard_path ge m p ["std", "convert", "identity"] false ||
           (ge.late_types && std_item ge m p == some ["convert", "identity"])) "`identity` is not that of std"
@@ -608,21 +663,25 @@ def resolve_expr (fuel : Nat) (ge : Genv) (m : PathId) (env : Scope) (e : Expr) 
       | .EAssignOp op l r => do pure (.EAssignOp op (← sub l) (← sub r))
       | .EAddrOf u e => do pure (.EAddrOf u (← sub e))
       | .EUnsafe b => do pure (.EUnsafe (← block env b))
+      | .EConst b => do pure (.EConst (← block [] b))
       | .ERange lo hi kind => do pure (.ERange (← opt_f sub lo) (← opt_f sub hi) kind)
-      | .ERepeat e n => do pure (.ERepeat (← sub e) n)
+      | .ERepeat e n => repeated e n
       | .ERepeatOf e n => do
-        let length ← lift_f (const_length ge m n.written_path)
-          s!"the length `{show_path ge n.written_path}` of an array is not a constant with a literal value"
-        pure (.ERepeat (← sub e) length)
+        match const_length ge m n with
+        | .ok n => repeated e n
+        | .error why => throw why
       | .EBuiltin f ts es => do pure (.EBuiltin f ts (← es.mapM sub))
       | .EBreak l e => do pure (.EBreak l (← opt_f sub e))
       | .EContinue l => pure (.EContinue l)
+      | .EOffsetOf t fs => pure (.EOffsetOf t fs)
       | .EReturn e => do pure (.EReturn (← opt_f sub e))
+      | .ETry e => do pure (.ETry (← sub e))
       | .ELabeled l e => match e.kind with
         | .EFor p e b => resolve_for sub ge m (some l) p e fun q => block (bindings q ++ env) b
         | _ => do pure (.ELabeled l (← sub e))
       | .EFor p e b => resolve_for sub ge m none p e fun q => block (bindings q ++ env) b
-    return .mk node none
+    -- The number of a closure stays.
+    return .mk node (typeof_expr e)
 termination_by structural fuel
 
 def resolve_block (fuel : Nat) (ge : Genv) (m : PathId) (env : Scope) (b : Blk) : Fresh Blk :=
@@ -633,32 +692,32 @@ def resolve_block (fuel : Nat) (ge : Genv) (m : PathId) (env : Scope) (b : Blk) 
     match b with
     | .mk [] tail => return .mk [] (← opt_f sub tail)
     | .mk (s :: ss) tail => do
-      let (stmt, scope) ← match s with
+      let (stmts, scope) ← match s with
         | .SLet p ann init => do
           let x ← opt_f sub init
           let q ← resolve_pattern ge m p
           let t ← opt_f (resolved_ty ge m) ann
-          pure (Stmt.SLet q t x, bindings q ++ env)
-        | .SExpr e semi => do pure (.SExpr (← sub e) semi, env)
-        | .SReturn e => do pure (.SReturn (← opt_f sub e), env)
-        | .SBreak => pure (.SBreak, env)
-        | .SContinue => pure (.SContinue, env)
+          pure ([Stmt.SLet q t x], bindings q ++ env)
+        | .SExpr e semi => do pure ([.SExpr (← sub e) semi], env)
+        | .SReturn e => do pure ([.SReturn (← opt_f sub e)], env)
+        | .SBreak => pure ([.SBreak], env)
+        | .SContinue => pure ([.SContinue], env)
         | .SLocalFn f => do
-          require_f (!((local_fns ss).map (·.1)).contains (function_name f)) "E0428: two functions have the same name"
+          require_f (!((local_fns ge.symbols ss).map (·.1)).contains (function_name f)) "E0428: two functions have the same name"
           -- It is resolved when it is called.
-          if ge.late_types then pure (.SLocalFn f, env) else
+          if ge.late_types then pure ([.SLocalFn f], env) else
           let g ← resolve_decl_with (fun ge m env b => resolve_block k ge m env b) ge m f
-          pure (.SLocalFn g, env)
+          pure ([.SLocalFn g], env)
         | .SLetElse p ann init els => do
           let x ← sub init
           let q ← resolve_pattern ge m p
           let inner ← resolve_pattern ge m p
-          let els ← resolve_block k (enter_block ge m els) m env els
+          let (inside, module, outer) ← enter_scope ge m env els
+          let els ← resolve_block k inside module outer els
           pure (← let_else ge q inner ann x els, bindings q ++ env)
-        | .SLocalStatic u n t e => pure (.SLocalStatic u n t e, env)
-        | .SLocalConst n t e => pure (.SLocalConst n t e, env)
+        | .SLocalItem i => pure ([.SLocalItem i], env)
       let rest ← resolve_block k ge m scope (.mk ss tail)
-      return .mk (stmt :: rest.stmts) rest.tail
+      return .mk (stmts ++ rest.stmts) rest.tail
 termination_by structural fuel
 
 end
